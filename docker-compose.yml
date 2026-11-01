@@ -1,0 +1,16 @@
+# Postgres local para desenvolvimento:  docker compose up -d
+# Liga com: postgresql://ridematch:ridematch@localhost:5432/ridematch  (igual ao .env.example)
+# Pode também ligar o DBeaver/pgAdmin com estes mesmos dados.
+services:
+  db:
+    image: postgres:16
+    environment:
+      POSTGRES_USER: ridematch
+      POSTGRES_PASSWORD: ridematch
+      POSTGRES_DB: ridematch
+    ports:
+      - "5432:5432"
+    volumes:
+      - ridematch_pgdata:/var/lib/postgresql/data
+volumes:
+  ridematch_pgdata:

@@ -1,0 +1,6 @@
+.env
+*.db
+__pycache__/
+private_uploads/
+static/uploads/
+node_modules/

@@ -1,0 +1,70 @@
+# Base de dados da RideMatch — guia rápido
+
+## Onde está
+
+A RideMatch usa **PostgreSQL** em todo o lado (computador e servidor), definido pela variável `DATABASE_URL`. Sem ela a app **não arranca** e explica o que falta — já não cai em silêncio para SQLite.
+
+| Ambiente | Como obter o Postgres | `RIDEMATCH_ENV` |
+|---|---|---|
+| Local | `docker compose up -d` (usa o `docker-compose.yml`), **ou** instalar o PostgreSQL, **ou** uma base grátis na nuvem (Neon/Supabase) — não exige instalar nada | `development` |
+| Produção | Postgres do fornecedor (Render, Railway, VPS…) | não definir (ou `production`) |
+
+**Arranque local, passo a passo:**
+1. `docker compose up -d` (ou use outro Postgres e ajuste a `DATABASE_URL`)
+2. `cp .env.example .env`
+3. `pip install -r requirements.txt` e `python3 app.py`
+
+Com `RIDEMATCH_ENV=development` a app cria contas de demonstração e aceita segredos de teste. **Em produção isso fica desligado** e a app recusa arrancar sem `SECRET_KEY` e `ADMIN_INVITE_CODE` fortes.
+
+> O código ainda contém o suporte antigo a SQLite apenas como recurso de teste (`ALLOW_SQLITE=1`). Não é usado em produção.
+
+Datas são guardadas como texto UTC `AAAA-MM-DD HH:MM:SS`. Bases criadas por versões anteriores são atualizadas sozinhas ao arrancar (só valores por defeito e índices — nenhum dado é apagado).
+
+## Como funciona ao arrancar
+
+1. `init_db()` cria as tabelas que faltam (`CREATE TABLE IF NOT EXISTS`).
+2. `migrate_db()` / `migrate_db_postgres()` acrescenta colunas novas a bases já existentes (só adiciona, nunca apaga dados).
+3. `seed_data()` só corre se a base estiver vazia: cria 3 contas de demonstração, 6 veículos e 1 reserva de exemplo.
+
+Contas de demonstração: `admin@ridematch.co.mz / admin123`, `operador@ridematch.co.mz / operador123`, `cliente@ridematch.co.mz / cliente123` — **mudar ou apagar antes de ir para produção**.
+
+## As 20 tabelas
+
+**Pessoas e verificação:** `users` (todos os papéis: cliente, operador/Dono, admin; guarda também BI, NUIT, carta, telefone, estado de verificação), `companies` (dados da empresa de um Dono do tipo empresa), `documents` (registo dos documentos enviados), `verification_audit_log` (histórico de quem aprovou/rejeitou quem), `document_rules` (nº mínimo/máximo de dígitos por documento).
+
+**Veículos:** `vehicles` (dados do carro + estado de aprovação), `vehicle_photos`, `maintenance_records`.
+
+**Reservas e dinheiro:** `bookings` (inclui com/sem motorista, início/fim da viagem com GPS), `payments` (`provider`: paysuite / manual / simulado; no modo manual, `external_id` guarda o código da transação M-Pesa/e-Mola), `ledger_entries` (contabilidade por Dono), `payouts` (levantamentos dos Donos), `coupons`, `fines` (multas), `inspections` (inspeções de entrega/devolução).
+
+**Comunicação e segurança:** `messages` (chat por reserva), `notifications`, `email_log`, `security_logs` (logins, tentativas falhadas, acções importantes), `reviews`.
+
+## Como as tabelas se ligam
+
+```
+users ──┬─< vehicles (owner_id) ──┬─< vehicle_photos
+        │                         ├─< maintenance_records
+        │                         └─< bookings (vehicle_id) >── users (user_id = cliente)
+        ├─< companies, documents, verification_audit_log
+        ├─< notifications, payouts, ledger_entries
+        └─< fines, messages, reviews
+bookings ──< payments, messages, inspections, reviews, fines, ledger_entries
+```
+
+Regra de ouro do sistema: um Dono só vê e altera o que tem `owner_id` igual ao seu; o Admin vê tudo.
+
+## O que NÃO está na base de dados (importante)
+
+A base guarda só **referências**; os ficheiros ficam em disco:
+
+- Fotos de veículos → `static/uploads/vehicles/` (públicas, a base guarda o caminho).
+- Documentos (BI, carta…) → `private_uploads/documents/` (fora da pasta pública; só o próprio Dono e o Admin acedem através da API).
+
+⚠️ Em serviços como o Render (plano gratuito) o disco é **apagado a cada novo deploy** — as fotos e documentos desapareceriam, ficando a base a apontar para ficheiros que já não existem. Antes de produção é preciso um **disco persistente** ou armazenamento de ficheiros externo (ex: Supabase Storage, S3, Cloudinary). A base PostgreSQL em si é persistente.
+
+## Como ver os dados
+
+- **PostgreSQL:** `psql "$DATABASE_URL"` → `\dt`, `SELECT * FROM users;`; ou pgAdmin / painel do Supabase/Render.
+
+## Cópias de segurança
+
+- PostgreSQL: `pg_dump "$DATABASE_URL" > backup.sql` (e restaurar com `psql "$DATABASE_URL" < backup.sql`); a maioria dos serviços gerida (Render, Supabase) faz backups automáticos nos planos pagos.

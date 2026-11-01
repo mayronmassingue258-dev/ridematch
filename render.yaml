@@ -1,0 +1,54 @@
+# Blueprint do Render: cria sozinho a app web, a base PostgreSQL e o disco persistente.
+# No Render: New → Blueprint → escolher este repositório.
+services:
+  - type: web
+    name: ridematch
+    runtime: python
+    region: frankfurt        # mais perto de Moçambique (o padrão é nos EUA); tem de ser igual à da base de dados
+    plan: starter            # pago (~7 USD/mês): só os planos pagos têm disco persistente e não "adormecem"
+    buildCommand: pip install -r requirements.txt
+    startCommand: gunicorn app:app --preload --workers 2 --threads 4 --timeout 60
+    healthCheckPath: /healthz
+    envVars:
+      - key: PYTHON_VERSION
+        value: 3.12.7
+      - key: DATABASE_URL
+        fromDatabase:
+          name: ridematch-db
+          property: connectionString
+      - key: SECRET_KEY
+        generateValue: true  # o Render gera uma chave aleatória forte
+      - key: ADMIN_INVITE_CODE
+        sync: false          # o Render pede-lhe este valor ao criar (escolha um código secreto, 12+ caracteres)
+      - key: ADMIN_PATH
+        sync: false          # endereço SECRETO do painel de Admin (10+ letras/números/-/_), ex: gestao-q7x2m9k4
+      - key: PUBLIC_BASE_URL
+        sync: false          # o endereço do site, ex: https://ridematch.onrender.com
+      - key: DATA_DIR
+        value: /var/data
+      - key: GOOGLE_CLIENT_ID
+        sync: false          # opcional: botão "Continuar com Google" (ver DEPLOY.md secção 9)
+      - key: MANUAL_PAYMENT_INSTRUCTIONS
+        sync: false          # ex: "Envie o valor por M-Pesa para 84 000 0000 (RideMatch Lda) e escreva o código da SMS."
+      # Emails reais (obrigatório para a recuperação de senha funcionar) — preencha em Environment:
+      - key: SMTP_HOST
+        sync: false
+      - key: SMTP_PORT
+        value: "587"
+      - key: SMTP_USER
+        sync: false
+      - key: SMTP_PASSWORD
+        sync: false
+      - key: SMTP_FROM
+        sync: false
+    disk:
+      name: ridematch-data
+      mountPath: /var/data
+      sizeGB: 1
+
+databases:
+  - name: ridematch-db
+    region: frankfurt
+    plan: basic-256mb
+    databaseName: ridematch
+    user: ridematch

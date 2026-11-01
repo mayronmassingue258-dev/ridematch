@@ -1,0 +1,138 @@
+# RideMatch — Aluguer de carros em Moçambique
+
+Marketplace de aluguer de carros: **Clientes** reservam e pagam, **Donos** (particulares ou rent-a-car)
+publicam veículos e recebem o valor líquido, e o **Admin** aprova anúncios, confirma pagamentos e
+processa levantamentos.
+
+- Backend: **Flask + PostgreSQL** (`app.py`)
+- Frontend: HTML/CSS/JS sem build (`static/index.html`), com modo escuro e versão mobile
+- Deploy: `render.yaml` (Render) ou qualquer servidor com Python 3.12 + Postgres
+
+## Correr no seu computador
+
+```bash
+docker compose up -d            # Postgres local (ou use outro e ajuste DATABASE_URL)
+cp .env.example .env            # já traz RIDEMATCH_ENV=development
+pip install -r requirements.txt
+python3 app.py                  # http://localhost:5000
+```
+
+Em desenvolvimento são criadas contas de demonstração (nunca em produção):
+
+| Papel | Email | Senha | Onde entrar |
+|---|---|---|---|
+| Admin | admin@ridematch.co.mz | admin123 | http://localhost:5000/admin |
+| Dono | operador@ridematch.co.mz | operador123 | http://localhost:5000 |
+| Cliente | cliente@ridematch.co.mz | cliente123 | http://localhost:5000 |
+
+## Publicar (produção)
+
+Ver **DEPLOY.md** (passo a passo no Render) e **DATABASE.md** (base de dados).
+A app **recusa arrancar** em produção sem `SECRET_KEY`, `ADMIN_INVITE_CODE` e `ADMIN_PATH` fortes.
+
+## Pagamentos — 3 modos
+
+| Modo | Quando | Como funciona |
+|---|---|---|
+| `paysuite` | `PAYSUITE_TOKEN` + `PAYSUITE_WEBHOOK_SECRET` definidos | Cliente paga na página da PaySuite (M-Pesa, e-Mola, cartão); a reserva confirma-se sozinha pelo webhook. **Dinheiro real.** |
+| `manual` | Produção **sem** PaySuite (automático) | Cliente envia o valor por M-Pesa/e-Mola para o número da empresa e escreve o código da transação; o Admin confirma em **Pagamentos → Confirmar**. Configure `MANUAL_PAYMENT_INSTRUCTIONS` com o número e nome da conta. |
+| `simulado` | Só desenvolvimento | Confirma na hora sem dinheiro. Em produção só com `ALLOW_SIMULATED_PAYMENTS=1` (não use com clientes reais). |
+
+Regras de dinheiro:
+- Total da reserva = aluguer − desconto + motorista + entrega + caução (`DEPOSIT_DAYS` × preço/dia).
+- Comissão da plataforma (8–15%, 12% por defeito, ajustável por Dono) incide sobre aluguer − desconto + motorista.
+  A entrega fica para a plataforma; a caução não é receita (é devolvida ou retida no fim).
+- O saldo do Dono vem do livro-razão (`ledger_entries`), que só recebe inserções. Cancelar uma reserva paga
+  cria lançamentos de anulação e avisa o Admin para reembolsar o cliente.
+- Reservas por pagar há mais de `PENDING_BOOKING_HOURS` (24h) são canceladas e libertam as datas.
+
+## Aprovação automática de anúncios
+
+Um veículo é **publicado sozinho** quando tudo está conforme:
+- Dono ativo e com cadastro completo (BI + carta em formato oficial, ou dados da empresa);
+- Dono enviou a foto do **BI** (particular) ou do **registo da empresa / comprovativo de NUIT** (empresa);
+- pelo menos **3 fotos reais** do carro (verificadas pelo conteúdo do ficheiro, sem repetidas nem miniaturas);
+- todos os campos válidos (matrícula AAA-000-XX única, ano, cilindrada, província, descrição…).
+
+Vai para **revisão manual do Admin** (e o Admin é avisado) quando algo foge do normal: preço/dia fora do
+habitual para a categoria, carro com mais de 25 anos, ou anúncio que o Admin já rejeitou antes (um anúncio
+rejeitado nunca volta a ser aprovado sozinho). O Admin vê todos os publicados automaticamente e pode
+rejeitar a qualquer momento. Limite honesto: a plataforma confirma formatos e conteúdo dos ficheiros, mas
+não consegue saber se as fotos são mesmo daquele carro ou se o BI é verdadeiro — faça verificações por
+amostragem em Donos → Documentos.
+
+## Regras dos formulários
+
+O servidor recusa dados mal preenchidos e indica o campo (que fica a vermelho no ecrã):
+nome e apelido só com letras; email válido; senha com 8+ caracteres, letras e números; telefone
+moçambicano com 9 dígitos começados por 82–87 (outros países: indicativo + 6–12 dígitos); BI 12 dígitos +
+1 letra; NUIT 9 dígitos; carta 6–15 letras/números; matrícula AAA-000-XX; província da lista; moradas por
+extenso. Os formatos dos documentos podem ser ajustados pelo Admin em **Regras de documentos** (se a
+realidade for diferente do que está configurado, mude lá — não é preciso alterar código).
+
+## Entrar com Google
+
+Aparece o botão "Continuar com Google" quando `GOOGLE_CLIENT_ID` está definido (ver DEPLOY.md, secção 9).
+Uma conta nova criada com Google pede logo o telefone (cliente) ou o cadastro completo (Dono). Contas de
+Admin nunca entram com Google.
+
+## Fluxo de uma reserva
+
+`pendente` (criada, por pagar) → `confirmada` (paga) → `em_curso` (Dono carrega "Iniciar viagem") →
+`concluida` (devolução) → caução devolvida/retida pelo Dono → cliente avalia.
+O Dono não consegue marcar uma reserva como confirmada sem pagamento; só o Admin pode forçar estados.
+A disponibilidade é por **datas**: um carro com reserva para dezembro continua reservável para novembro.
+
+## Variáveis de ambiente
+
+| Variável | Obrigatória | Para quê |
+|---|---|---|
+| `DATABASE_URL` | sim | Postgres |
+| `SECRET_KEY` | produção | Assinar logins (32+ caracteres aleatórios) |
+| `ADMIN_INVITE_CODE` | produção | Criar a 1.ª conta de Admin (12+ caracteres) |
+| `ADMIN_PATH` | produção | Endereço secreto do painel de Admin (10+ caracteres, não "admin") |
+| `PUBLIC_BASE_URL` | produção | Endereço público (links de email, retorno da PaySuite) |
+| `DATA_DIR` | produção | Disco persistente para fotos e documentos |
+| `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASSWORD`, `SMTP_FROM` | recomendado | Emails reais (recuperação de senha!) |
+| `PAYSUITE_TOKEN`, `PAYSUITE_WEBHOOK_SECRET` | opcional | Pagamentos automáticos |
+| `GOOGLE_CLIENT_ID` | opcional | Botão "Continuar com Google" |
+| `MIN_VEHICLE_PHOTOS` | não (3) | Fotos mínimas para publicar um anúncio |
+| `MANUAL_PAYMENT_INSTRUCTIONS` | se modo manual | Texto mostrado ao cliente (número M-Pesa/e-Mola e titular) |
+| `PENDING_BOOKING_HOURS` | não (24) | Tempo para pagar antes de a reserva expirar |
+| `DEFAULT_COMMISSION_RATE` | não (12) | Comissão por defeito |
+| `TRUSTED_PROXIES` | não (1) | Nº de proxies à frente da app (Render = 1) |
+| `MAX_UPLOAD_MB` | não (16) | Tamanho máximo de upload |
+
+## Estrutura
+
+```
+app.py              API Flask + serve o frontend
+static/index.html   Interface (cliente, dono, admin)
+render.yaml         Blueprint do Render (web + Postgres + disco)
+DEPLOY.md           Guia de publicação
+DATABASE.md         Tabelas e cópias de segurança
+docs/HISTORICO.md   Histórico antigo de desenvolvimento
+```
+
+## Revisão de lançamento (Novembro 2026)
+
+Corrigido nesta revisão:
+- **Segurança:** XSS em notificações, chat, registos de segurança, emails, nomes e moradas (um cliente
+  conseguia correr código no painel do Admin); Donos viam veículos, pagamentos, multas, comprovativos e
+  inspeções de outros Donos e podiam cancelar reservas alheias; o webhook de pagamentos aceitava pedidos
+  sem assinatura; tokens e cabeçalhos de autenticação iam parar aos logs; anúncios por aprovar apareciam na
+  página pública.
+- **Dinheiro:** o valor do motorista era mostrado mas **não era cobrado**; em produção sem PaySuite os
+  pagamentos eram "simulados" (reservas grátis com saldo falso para o Dono) — agora há o modo manual;
+  webhook repetido não credita duas vezes; valor diferente do esperado não confirma; cancelamentos de
+  reservas pagas anulam o saldo do Dono; cupões só contam quando a reserva é paga.
+- **Reservas:** validação de datas (passado, fim antes do início), bloqueio de reservas sobrepostas,
+  disponibilidade por datas (antes uma reserva por pagar escondia o carro para sempre), expiração de
+  reservas não pagas, Dono não pode confirmar sem pagamento.
+- **Produção:** IP real atrás do proxy (antes o limite de pedidos bloqueava o site inteiro de uma vez),
+  limite de upload, erros sempre em JSON, `/healthz` com verificação da base de dados, datas no formato
+  certo no Postgres (as notificações mostravam "há NaN d"), média de avaliações como número (partia a
+  página quando existia a primeira avaliação), `.env` com comentários na linha.
+- **Interface:** estimativa do preço ao reservar, pagamento manual com código da transação, Admin confirma
+  pagamentos, multas ligadas a uma reserva, contestar multa, caução no fim da viagem, números reais na
+  página inicial (os anteriores eram inventados).

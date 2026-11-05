@@ -2067,7 +2067,9 @@ def list_vehicles():
     params = []
     # Quem vê o quê: o Dono só vê a SUA frota no painel; o Admin vê tudo; o público e os
     # clientes só veem anúncios aprovados, com foto e de Donos ativos (nunca rascunhos).
-    if request.args.get("public_only") or viewer_role not in ("admin", "operador"):
+    public_view = bool(request.args.get("public_only") or viewer_role not in ("admin", "operador"))
+    out = public_vehicle_dict if public_view else row_to_dict
+    if public_view:
         q += PUBLIC_VEHICLE_SQL
     elif viewer_role == "operador":
         q += " AND v.owner_id=?"
@@ -2131,7 +2133,7 @@ def list_vehicles():
         q_exact = q + " AND (LOWER(name) LIKE ? OR LOWER(marca) LIKE ? OR LOWER(description) LIKE ?)"
         rows = db.execute(q_exact, params + [term, term, term]).fetchall()
         if rows:
-            resp = jsonify([row_to_dict(r) for r in rows])
+            resp = jsonify([out(r) for r in rows])
             resp.headers["X-Search-Fuzzy"] = "0"
             return resp
         # Nada encontrado com correspondência exata — tenta encontrar o mais parecido
@@ -2139,13 +2141,25 @@ def list_vehicles():
         # respeitam os outros filtros escolhidos (categoria, província, etc.).
         candidates = db.execute(q, params).fetchall()
         fuzzy_rows, suggestion = fuzzy_match_vehicles(raw_q, candidates)
-        resp = jsonify([row_to_dict(r) for r in fuzzy_rows])
+        resp = jsonify([out(r) for r in fuzzy_rows])
         resp.headers["X-Search-Fuzzy"] = "1" if fuzzy_rows else "0"
         if suggestion:
             resp.headers["X-Search-Suggestion"] = suggestion
         return resp
     rows = db.execute(q + " ORDER BY v.id DESC", params).fetchall()
-    return jsonify([row_to_dict(r) for r in rows])
+    return jsonify([out(r) for r in rows])
+
+
+# Campos que NUNCA saem na API pública: a posição GPS do carro (só o cliente com reserva ativa,
+# o Dono e o Admin a veem, por /api/vehicles/<id>/location) e notas internas da aprovação.
+PRIVATE_VEHICLE_FIELDS = ("lat", "lng", "last_location_update", "approval_reason", "approved_by", "approved_at")
+
+
+def public_vehicle_dict(row):
+    d = row_to_dict(row)
+    for k in PRIVATE_VEHICLE_FIELDS:
+        d.pop(k, None)
+    return d
 
 
 def fuzzy_match_vehicles(term, candidates, threshold=0.55, limit=12):
@@ -2232,7 +2246,7 @@ def get_vehicle(vid):
         """SELECT r.rating, r.comment, r.created_at, u.name AS customer_name FROM reviews r
            JOIN users u ON u.id=r.user_id WHERE r.vehicle_id=? ORDER BY r.id DESC LIMIT 20""", (vid,)
     ).fetchall()
-    d = row_to_dict(row)
+    d = row_to_dict(row) if can_manage else public_vehicle_dict(row)
     d["photos"] = [row_to_dict(p) for p in photos]
     d["reviews"] = [row_to_dict(r) for r in reviews]
     return jsonify(d)

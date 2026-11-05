@@ -1,4 +1,6 @@
-# RideMatch — Aluguer de carros em Moçambique
+# RideMatch — Smart Mobility Marketplace
+
+*Your ride. Your match.*
 
 Marketplace de aluguer de carros: **Clientes** reservam e pagam, **Donos** (particulares ou rent-a-car)
 publicam veículos e recebem o valor líquido, e o **Admin** aprova anúncios, confirma pagamentos e
@@ -7,6 +9,36 @@ processa levantamentos.
 - Backend: **Flask + PostgreSQL** (`app.py`)
 - Frontend: HTML/CSS/JS sem build (`static/index.html`), com modo escuro e versão mobile
 - Deploy: `render.yaml` (Render) ou qualquer servidor com Python 3.12 + Postgres
+
+## SmartMatch — encontrar o veículo certo
+
+O cliente (ou um visitante sem conta) diz o que precisa — finalidade, nº de passageiros, malas, datas,
+motorista, tipo de estrada, carga e orçamento — e recebe veículos **reais** do catálogo, explicados.
+
+- **Motor:** `services/recommendation.py` (Python puro, sem base de dados, testado em `tests/`).
+- **Requisitos obrigatórios = filtros:** lugares, datas livres, motorista, 4x4 para areia/mato, província,
+  carga/bagagem e orçamento máximo. Nenhuma pontuação os ultrapassa.
+- **Dados em falta nunca são assumidos:** se o Dono não indicou a bagagem/carga, o veículo aparece em
+  "Possivelmente adequados — confirme com o Dono", nunca nas recomendações principais.
+- **Pontuação** (0–100%) com pesos configuráveis em `SMARTMATCH_WEIGHTS` (JSON), por defeito
+  `{"purpose":25,"capacity":25,"budget":20,"rating":10,"location":10,"features":10}`.
+- **Sem resultados:** o sistema diz o que mudar (ex: "3 veículos estão ocupados nessas datas").
+- **API:** `POST /api/smartmatch` (aberta a visitantes) e `GET /api/vehicles/<id>/availability`.
+- Cada pedido fica em `smartmatch_requests` (critérios e resultados, sem dados pessoais) para melhorar
+  as recomendações. A IA conversacional (Fase 4) vai usar este mesmo motor.
+
+Visitantes podem pesquisar a frota e usar o SmartMatch **sem conta**; o login só é pedido ao reservar e,
+depois de entrar, a reserva continua com as datas e a opção de motorista já preenchidas.
+
+## Testes
+
+```bash
+pip install -r requirements-dev.txt
+pytest tests/test_recommendation.py            # motor SmartMatch (não precisa de base de dados)
+TEST_DATABASE_URL=postgresql://ridematch:ridematch@localhost:5432/ridematch_test pytest tests/
+```
+Os testes de integração **apagam** a base indicada em `TEST_DATABASE_URL`; por segurança só correm se o
+nome da base contiver "test". Nunca aponte para a base de produção.
 
 ## Correr no seu computador
 
@@ -97,6 +129,7 @@ A disponibilidade é por **datas**: um carro com reserva para dezembro continua 
 | `PAYSUITE_TOKEN`, `PAYSUITE_WEBHOOK_SECRET` | opcional | Pagamentos automáticos |
 | `GOOGLE_CLIENT_ID` | opcional | Botão "Continuar com Google" |
 | `MIN_VEHICLE_PHOTOS` | não (3) | Fotos mínimas para publicar um anúncio |
+| `SMARTMATCH_WEIGHTS` | não | Pesos da pontuação do SmartMatch (JSON) |
 | `MANUAL_PAYMENT_INSTRUCTIONS` | se modo manual | Texto mostrado ao cliente (número M-Pesa/e-Mola e titular) |
 | `PENDING_BOOKING_HOURS` | não (24) | Tempo para pagar antes de a reserva expirar |
 | `DEFAULT_COMMISSION_RATE` | não (12) | Comissão por defeito |
@@ -107,6 +140,8 @@ A disponibilidade é por **datas**: um carro com reserva para dezembro continua 
 
 ```
 app.py              API Flask + serve o frontend
+services/           Lógica independente do Flask (motor de recomendação SmartMatch)
+tests/              Testes (pytest)
 static/index.html   Interface (cliente, dono, admin)
 render.yaml         Blueprint do Render (web + Postgres + disco)
 DEPLOY.md           Guia de publicação

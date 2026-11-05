@@ -466,6 +466,73 @@
   .land-footer a{ color:var(--text-soft); font-weight:500; }
   .land-footer a:hover{ color:var(--text); }
   @media(max-width:600px){ .land-footer{ padding:28px 18px; flex-direction:column; align-items:flex-start; } }
+
+  /* ================= SMARTMATCH, MODO VISITANTE, DISPONIBILIDADE ================= */
+  .auth-back{ font-size:13px; font-weight:600; color:var(--text-soft); margin-bottom:14px; padding:0; }
+  .auth-back:hover{ color:var(--azure-600); }
+  .muted-year{ font-weight:500; color:var(--text-soft); font-size:.8em; }
+  .check-row{ display:flex; align-items:center; gap:8px; font-size:13.5px; margin-top:10px; cursor:pointer; }
+  .sm-layout{ display:grid; grid-template-columns:minmax(300px,380px) 1fr; gap:24px; align-items:start; }
+  @media(max-width:900px){ .sm-layout{ grid-template-columns:1fr; } }
+  .sm-form{ position:sticky; top:84px; }
+  @media(max-width:900px){ .sm-form{ position:static; } }
+  .sm-purposes{ display:grid; grid-template-columns:1fr 1fr; gap:8px; border-radius:12px; }
+  .sm-purposes.invalid{ box-shadow:0 0 0 2px var(--danger); }
+  .sm-purpose{ text-align:left; border:1px solid var(--border); background:var(--surface); border-radius:10px; padding:9px 11px; transition:border-color .15s, background .15s; }
+  .sm-purpose b{ display:block; font-size:13px; }
+  .sm-purpose span{ display:block; font-size:11.5px; color:var(--text-soft); margin-top:1px; }
+  .sm-purpose:hover{ border-color:#BFCDF2; }
+  .sm-purpose.active{ border-color:var(--azure-600); background:var(--surface-2); box-shadow:inset 0 0 0 1px var(--azure-600); }
+  .sm-purpose.active b{ color:var(--azure-600); }
+  .seg{ display:flex; background:var(--surface-2); border-radius:10px; padding:3px; gap:3px; }
+  .seg button{ flex:1; padding:8px 6px; border-radius:8px; font-size:12.5px; font-weight:600; color:var(--text-soft); }
+  .seg button.active{ background:var(--surface); color:var(--text); box-shadow:var(--shadow-sm); }
+  .sm-intro h3{ font-size:16px; margin-bottom:10px; }
+  .sm-intro ol{ padding-left:18px; display:grid; gap:8px; font-size:13.5px; color:var(--text-soft); margin-bottom:12px; }
+  .sm-intro ol b{ color:var(--text); }
+  .sm-summary{ display:flex; justify-content:space-between; align-items:flex-end; gap:12px; flex-wrap:wrap; margin-bottom:14px; }
+  .sm-summary b{ display:block; font-size:16px; font-family:'Plus Jakarta Sans','Inter',sans-serif; }
+  .sm-summary span{ font-size:13px; color:var(--text-soft); }
+  .sm-card{ display:grid; grid-template-columns:200px 1fr; background:var(--surface); border:1px solid var(--border); border-radius:var(--radius); overflow:hidden; margin-bottom:14px; box-shadow:var(--shadow-sm); }
+  .sm-card.possible{ border-style:dashed; }
+  @media(max-width:640px){ .sm-card{ grid-template-columns:1fr; } .sm-photo{ height:170px; } }
+  .sm-photo{ background:#DCE5FA center/cover no-repeat; min-height:160px; }
+  .sm-photo-empty{ display:flex; align-items:center; justify-content:center; background:linear-gradient(135deg,#1B54F0,#5C89FF); }
+  .sm-photo-empty svg{ width:56px; height:56px; color:#fff; }
+  .sm-body{ padding:16px 18px; display:flex; flex-direction:column; gap:10px; min-width:0; }
+  .sm-head{ display:flex; justify-content:space-between; align-items:flex-start; gap:12px; }
+  .sm-head h3{ font-size:16px; margin-bottom:4px; }
+  .sm-score{ text-align:center; background:var(--ok-bg); color:var(--ok); border-radius:10px; padding:6px 10px; flex-shrink:0; }
+  .sm-card.possible .sm-score{ background:var(--warn-bg); color:var(--warn); }
+  .sm-score b{ display:block; font-size:17px; line-height:1.1; font-family:'Plus Jakarta Sans','Inter',sans-serif; }
+  .sm-score span{ font-size:10.5px; font-weight:600; }
+  .sm-reasons, .sm-warnings{ list-style:none; display:grid; gap:4px; font-size:13px; }
+  .sm-reasons li{ display:flex; align-items:flex-start; }
+  .sm-reasons .ic{ color:var(--ok); margin-top:2px; }
+  .sm-warnings li{ display:flex; align-items:flex-start; color:var(--warn); }
+  .sm-warnings .ic{ margin-top:2px; }
+  .sm-foot{ display:flex; justify-content:space-between; align-items:flex-end; gap:10px; flex-wrap:wrap; border-top:1px solid var(--border); padding-top:10px; margin-top:auto; }
+  .sm-section-title{ margin:22px 0 10px; }
+  .sm-section-title h3{ font-size:15px; }
+  .sm-section-title p{ font-size:13px; color:var(--text-soft); }
+  .sm-empty h3{ font-size:16px; margin-bottom:4px; }
+  .sm-tips{ margin:12px 0 14px 18px; display:grid; gap:6px; font-size:13.5px; }
+  .sm-excluded{ margin-top:14px; font-size:13px; color:var(--text-soft); }
+  .sm-excluded summary{ cursor:pointer; font-weight:600; }
+  .sm-excluded ul{ margin:8px 0 0 18px; }
+  .mini-cals{ display:grid; grid-template-columns:1fr 1fr; gap:16px; margin-top:8px; }
+  @media(max-width:600px){ .mini-cals{ grid-template-columns:1fr; } }
+  .mini-cal b{ display:block; font-size:12.5px; text-transform:capitalize; margin-bottom:6px; }
+  .mc-grid{ display:grid; grid-template-columns:repeat(7,1fr); gap:3px; font-size:11.5px; text-align:center; }
+  .mc-grid i{ font-style:normal; color:var(--text-soft); font-weight:600; font-size:10.5px; }
+  .mc-grid span{ padding:4px 0; border-radius:6px; font-variant-numeric:tabular-nums; }
+  .mc-grid span.free{ background:var(--ok-bg); color:var(--ok); font-weight:600; }
+  .mc-grid span.busy{ background:var(--surface-2); color:var(--text-soft); text-decoration:line-through; }
+  .mc-grid span.past{ color:var(--border); }
+  .avail-legend{ display:flex; gap:12px; align-items:center; font-size:12px; color:var(--text-soft); margin-top:8px; }
+  .avail-legend span{ display:inline-block; width:12px; height:12px; border-radius:3px; margin-right:-6px; }
+  .avail-legend .free{ background:var(--ok-bg); border:1px solid var(--ok); }
+  .avail-legend .busy{ background:var(--surface-2); border:1px solid var(--border); }
 </style>
 </head>
 <body>
@@ -480,7 +547,8 @@
     <div class="land-nav-links">
       <a href="#land-how">Como funciona</a>
       <a href="#land-features">Funcionalidades</a>
-      <a href="#land-fleet">Veículos</a>
+      <a href="#" onclick="enterGuest('browse'); return false;">Veículos</a>
+      <a href="#" onclick="enterGuest('smartmatch'); return false;">Encontrar veículo</a>
     </div>
     <div class="land-nav-actions">
       <button class="darktoggle" id="darkToggleLand"></button>
@@ -498,8 +566,9 @@
       <h1>Alugue o carro certo, <span class="hl">onde quer que vá</span> em Moçambique</h1>
       <p class="sub">Reserve em minutos, pague com M-Pesa, e-Mola ou cartão, e acompanhe tudo — do levantamento à devolução — num único lugar, com total segurança e transparência.</p>
       <div class="land-hero-ctas">
-        <button class="btn-primary btn-lg" id="heroSignupBtn">Criar conta grátis</button>
-        <button class="btn-ghost btn-lg" id="heroLoginBtn" style="width:auto;">Já tenho conta</button>
+        <button class="btn-primary btn-lg" id="heroSmartBtn" onclick="enterGuest('smartmatch')">Encontrar o meu veículo</button>
+        <button class="btn-ghost btn-lg" id="heroBrowseBtn" style="width:auto;" onclick="enterGuest('browse')">Ver todos os veículos</button>
+        <button class="hidden" id="heroSignupBtn"></button><button class="hidden" id="heroLoginBtn"></button>
       </div>
       <!-- números reais, preenchidos por /api/public/stats (cada um só aparece se houver dados) -->
       <div class="land-hero-stats hidden" id="heroStats">
@@ -546,7 +615,7 @@
     <div class="land-section-head reveal">
       <div class="land-eyebrow">Frota em destaque</div>
       <h2>Alguns dos veículos disponíveis agora</h2>
-      <p>Crie conta para ver a frota completa, comparar veículos e reservar.</p>
+      <p>Veja a frota completa sem criar conta — só precisa de conta para reservar.</p>
     </div>
     <div class="land-fleet-grid reveal" id="landFleetGrid"><div class="empty">A carregar frota…</div></div>
   </section>
@@ -579,6 +648,7 @@
 <!-- ===================== AUTH ===================== -->
 <div id="screen-auth" class="hidden">
   <div class="auth-card">
+    <button type="button" id="authBack" class="auth-back hidden" onclick="authGoBack()">← Voltar</button>
     <div class="auth-top">
       <div class="brand">
         <svg viewBox="0 0 32 32" fill="none"><path d="M16 2C9 2 4 8 4 15c0 8 12 15 12 15s12-7 12-15c0-7-5-13-12-13z" fill="url(#g)"/><circle cx="16" cy="15" r="6" fill="white" fill-opacity=".9"/><defs><linearGradient id="g" x1="4" y1="2" x2="28" y2="30"><stop stop-color="#1B54F0"/><stop offset="1" stop-color="#5C89FF"/></linearGradient></defs></svg>
@@ -724,6 +794,7 @@
         </div>
         <button class="darktoggle" id="darkToggle3"></button>
         <button class="btn-ghost" id="logoutBtnClient">Sair</button>
+        <button class="btn-primary hidden" id="guestSignupBtn" onclick="authRole='cliente'; goToAuth('signup')">Criar conta</button>
       </div>
     </div>
 
@@ -947,9 +1018,11 @@ const ICONS = {
   sedan:`<svg viewBox="0 0 24 24" fill="currentColor"><path d="M2.5 13.5L4 9.8A2 2 0 0 1 5.9 8.5h4.6l3 2.2h6a1.5 1.5 0 0 1 1.5 1.5v2.3a1 1 0 0 1-1 1h-1v-1a1 1 0 0 0-1-1H6.5a1 1 0 0 0-1 1v1h-1a1 1 0 0 1-1-1v-.5z"/><circle cx="6.5" cy="16.5" r="1.5"/><circle cx="17" cy="16.5" r="1.5"/></svg>`,
 };
 ICONS.carrinha = ICONS.suv; ICONS.camiao = ICONS.pickup; ICONS.minivan = ICONS.suv;
+ICONS.minibus = `<svg viewBox="0 0 24 24" fill="currentColor"><path d="M3 6.5A2.5 2.5 0 0 1 5.5 4h11.8a2 2 0 0 1 1.8 1.1l2.4 4.8a2 2 0 0 1 .2.9V16a1 1 0 0 1-1 1h-1.2a2.5 2.5 0 0 0-4.9 0H9.4a2.5 2.5 0 0 0-4.9 0H4a1 1 0 0 1-1-1zm2 .5v3h3V7zm4.5 0v3h3V7zm4.5 0v3h4.6l-1.5-3z"/><circle cx="7" cy="17.5" r="1.6"/><circle cx="17" cy="17.5" r="1.6"/></svg>`;
+ICONS.autocarro = ICONS.minibus;
 ICONS.coupe = ICONS.sedan; ICONS.cabrio = ICONS.sedan; ICONS.outro = ICONS.hatchback;
 // carroçaria (categoria comercial) — NUNCA misturar com tração
-const CAT_LABEL = {hatchback:"Hatchback", sedan:"Sedan", suv:"SUV", pickup:"Pickup", carrinha:"Carrinha", camiao:"Camião", minivan:"Minivan", coupe:"Coupé", cabrio:"Convertível", outro:"Outros"};
+const CAT_LABEL = {hatchback:"Hatchback", sedan:"Sedan", suv:"SUV", pickup:"Pickup", carrinha:"Carrinha", minivan:"Minivan", minibus:"Minibus / Hiace", autocarro:"Autocarro / Coaster", camiao:"Camião", coupe:"Coupé", cabrio:"Convertível", outro:"Outros"};
 const PROVINCIAS = ["Maputo Cidade","Maputo Província","Gaza","Inhambane","Sofala","Manica","Tete","Zambézia","Nampula","Cabo Delgado","Niassa"];
 const STATUS_LABEL = {pendente:"Pendente", confirmada:"Confirmada", em_curso:"Em curso", concluida:"Concluída", cancelada:"Cancelada", paga:"Paga", contestada:"Contestada", disponivel:"Disponível", alugado:"Alugado", manutencao:"Manutenção", ativo:"Ativo", suspenso:"Suspenso", pending:"Pendente", under_review:"Em análise", verified:"Verificado", rejected:"Rejeitado", suspended:"Suspenso"};
 const STATUS_TONE = {pendente:"warn", confirmada:"ok", em_curso:"ok", concluida:"neutral", cancelada:"danger", paga:"ok", contestada:"warn", disponivel:"ok", alugado:"warn", manutencao:"danger", ativo:"ok", suspenso:"danger", pending:"warn", under_review:"warn", verified:"ok", rejected:"danger", suspended:"danger"};
@@ -1189,9 +1262,20 @@ function startSession(data){
   refreshNotifications();
   if(__notifTimer) clearInterval(__notifTimer);
   __notifTimer = setInterval(refreshNotifications, 15000);
+  const intent = window.__afterLogin; window.__afterLogin = null;
   if(data.needs_profile || data.user.needs_profile){
     setView('profile');
     toast(state.user.role==='operador' ? 'Complete o seu cadastro (telefone, BI e carta) para poder publicar veículos.' : 'Indique o seu telefone para poder reservar.');
+    return;
+  }
+  if(intent && state.user.role==='cliente' && intent.vehicle_id){
+    // continuar a reserva que o visitante tinha começado
+    api(`/api/vehicles/${intent.vehicle_id}`).then(v=>{
+      window.__vehicles = [v, ...(window.__vehicles||[]).filter(x=>x.id!==v.id)];
+      openBooking(v.id, intent);
+    }).catch(()=>{});
+  } else if(intent && intent.view && state.user.role==='cliente'){
+    setView(intent.view);
   }
 }
 
@@ -1264,11 +1348,29 @@ const NAV = {
     ["profile","Perfil / Cadastro", `<circle cx="12" cy="8" r="4"/><path d="M4 21c0-4 3.5-7 8-7s8 3 8 7"/>`],
   ],
   cliente: [
-    ["browse","Veículos"], ["mybookings","Minhas reservas"], ["myfines","Multas"], ["profile","Perfil"],
+    ["smartmatch","Encontrar veículo"], ["browse","Veículos"], ["mybookings","Minhas reservas"], ["myfines","Multas"], ["profile","Perfil"],
+  ],
+  // visitante sem conta: pode pesquisar e usar o SmartMatch; o login só é pedido ao reservar
+  visitante: [
+    ["smartmatch","Encontrar veículo"], ["browse","Veículos"],
   ]
 };
+const GUEST = {role:'visitante', name:'Visitante', id:null};
+function isGuest(){ return !!(state.user && state.user.role==='visitante'); }
+window.enterGuest = (view)=>{
+  if(state.user && state.user.role!=='visitante'){ setView(view); return; }
+  state.user = GUEST;
+  enterApp(view);
+};
+// guarda o que o visitante queria fazer e pede login; depois do login a reserva continua
+function requireLogin(intent, message){
+  window.__afterLogin = intent || null;
+  authRole = 'cliente';
+  goToAuth('login');
+  toast(message || 'Entre ou crie uma conta de cliente para reservar — demora menos de um minuto.');
+}
 
-function enterApp(){
+function enterApp(startView){
   const landing = document.getElementById('screen-landing');
   if(landing) landing.classList.add('hidden');
   document.getElementById('screen-auth').classList.add('hidden');
@@ -1276,14 +1378,20 @@ function enterApp(){
   const role = state.user.role;
   document.getElementById('avatarLetter').textContent = state.user.name.charAt(0).toUpperCase();
 
-  if(role === 'cliente'){
+  if(role === 'cliente' || role === 'visitante'){
     document.getElementById('sidebar').classList.add('hidden');
     document.getElementById('topbarAdmin').classList.add('hidden');
     document.getElementById('topbarClient').classList.remove('hidden');
     const nav = document.getElementById('clientNav');
-    nav.innerHTML = NAV.cliente.map(([id,label])=>`<button data-view="${id}">${label}</button>`).join('');
+    nav.innerHTML = NAV[role].map(([id,label])=>`<button data-view="${id}">${label}</button>`).join('');
     nav.querySelectorAll('button').forEach(b=> b.onclick=()=> setView(b.dataset.view));
-    setView('browse');
+    const guest = role === 'visitante';
+    document.querySelector('#topbarClient .notif-wrap').classList.toggle('hidden', guest);
+    document.getElementById('guestSignupBtn').classList.toggle('hidden', !guest);
+    const out = document.getElementById('logoutBtnClient');
+    out.textContent = guest ? 'Entrar' : 'Sair';
+    out.onclick = guest ? ()=>{ authRole='cliente'; goToAuth('login'); } : logout;
+    setView(startView || (guest ? 'smartmatch' : 'browse'));
   } else {
     document.getElementById('sidebar').classList.remove('hidden');
     document.getElementById('topbarClient').classList.add('hidden');
@@ -1306,7 +1414,7 @@ async function setView(view){
   state.view = view;
   setActiveNav(view);
   if(window.__viewRefreshTimer){ clearInterval(window.__viewRefreshTimer); window.__viewRefreshTimer = null; }
-  const titles = {overview:"Visão geral", vehicles:"Frota de veículos", bookings:"Reservas", calendar:"Calendário de ocupação", maintenance:"Manutenção da frota", customers:"Clientes", operators:"Donos", payouts:"Levantamentos", wallet:"A minha carteira", fines:"Multas & infrações", payments:"Pagamentos", coupons:"Cupões & descontos", messages:"Mensagens", emails:"Registo de emails", reviews:"Avaliações", location:"Localização em tempo real", security:"Segurança & auditoria", docrules:"Regras de documentos", browse:"Veículos disponíveis", mybookings:"Minhas reservas", myfines:"Minhas multas", profile:"Perfil"};
+  const titles = {smartmatch:"Encontrar veículo", overview:"Visão geral", vehicles:"Frota de veículos", bookings:"Reservas", calendar:"Calendário de ocupação", maintenance:"Manutenção da frota", customers:"Clientes", operators:"Donos", payouts:"Levantamentos", wallet:"A minha carteira", fines:"Multas & infrações", payments:"Pagamentos", coupons:"Cupões & descontos", messages:"Mensagens", emails:"Registo de emails", reviews:"Avaliações", location:"Localização em tempo real", security:"Segurança & auditoria", docrules:"Regras de documentos", browse:"Veículos disponíveis", mybookings:"Minhas reservas", myfines:"Minhas multas", profile:"Perfil"};
   const pt = document.getElementById('pageTitle'); if(pt) pt.textContent = titles[view]||"";
   const content = document.getElementById('content');
   content.innerHTML = `<div class="empty">A carregar…</div>`;
@@ -1361,6 +1469,9 @@ function specGridHtml(v){
     ["Combustível", SPEC_LABELS.fuel_type[v.fuel_type] || "—"],
     ["Ar condicionado", v.air_conditioning ? "Sim" : "Não"],
     ["Ano", v.year || "—"],
+    ...(v.luggage_capacity!=null ? [["Bagagem", `${v.luggage_capacity} malas grandes`]] : []),
+    ...(v.cargo_capacity_kg!=null ? [["Carga útil", `${money(v.cargo_capacity_kg)} kg`]] : []),
+    ...(v.with_driver ? [["Motorista", v.driver_fee_per_day ? `Opcional, +MT ${money(v.driver_fee_per_day)}/dia` : "Disponível"]] : [["Motorista", "Não — conduz o cliente"]]),
   ];
   return `<div class="spec-grid">${items.map(([k,val])=>`<div class="spec-item"><span>${k}</span><b>${esc(val)}</b></div>`).join('')}</div>`;
 }
@@ -1372,13 +1483,14 @@ window.openVehicleDetail = async (vid)=>{
   const mainImg = photos[0];
   const backdrop = document.createElement('div'); backdrop.className='modal-backdrop';
   backdrop.innerHTML = `<div class="modal wide">
-    <h3>${escapeHtml(v.name)}</h3>
-    <div class="sub">${esc(v.plate)} · ${esc(v.location)} · ${CAT_LABEL[v.category]||''}</div>
+    <h3>${v.marca? esc(v.marca)+' ' : ''}${escapeHtml(v.name)}${v.year? ` <span class="muted-year">${v.year}</span>`:''}</h3>
+    <div class="sub">${CAT_LABEL[v.category]||''} · ${esc(v.location && v.location!==v.provincia ? v.location+', '+(v.provincia||'') : (v.provincia||v.location||''))}${v.owner_type? ' · '+(v.owner_type==='company'?'Rent-a-car verificada':'Particular verificado') : ''}</div>
     ${mainImg
       ? `<img class="gallery-main" id="galleryMain" src="${esc(mainImg)}" alt="${esc(v.name)}">
          <div class="gallery-thumbs">${photos.map((p,i)=>`<img src="${esc(p)}" class="${i===0?'active':''}" onclick="document.getElementById('galleryMain').src=this.src; this.parentElement.querySelectorAll('img').forEach(x=>x.classList.remove('active')); this.classList.add('active');">`).join('')}</div>`
       : `<div class="car-media" style="height:180px;border-radius:12px;">${ICONS[v.category]||ICONS.hatchback}</div>`}
     ${specGridHtml(v)}
+    <div id="vd_avail" class="avail-wrap"></div>
     ${v.description ? `<p style="margin-top:16px; font-size:13.5px; color:var(--text-soft); line-height:1.6;">${escapeHtml(v.description)}</p>` : ''}
     <div style="display:flex; justify-content:space-between; align-items:center; margin-top:18px;">
       <div class="price" style="font-size:20px;">MT ${v.price_per_day.toLocaleString('pt-PT')}<span>/dia</span></div>
@@ -1388,14 +1500,48 @@ window.openVehicleDetail = async (vid)=>{
       ${v.reviews.map(r=>`<div class="review-item"><span class="review-stars">${'★'.repeat(r.rating)}${'☆'.repeat(5-r.rating)}</span> <b>${escapeHtml(r.customer_name)}</b>${r.comment? ' — '+escapeHtml(r.comment) : ''}</div>`).join('')}` : ''}
     <div style="display:flex; gap:10px; margin-top:20px;">
       <button class="btn-ghost" style="flex:1" id="vd_close">Fechar</button>
-      ${v.status!=='manutencao' && v.approval_status==='approved' && state.user && state.user.role==='cliente' ? `<button class="btn-primary" style="flex:1" id="vd_book">Reservar</button>` : (state.user && state.user.role==='cliente' ? `<button class="btn-primary" style="flex:1" disabled>Indisponível</button>` : '')}
+      ${v.status!=='manutencao' && v.approval_status==='approved' && state.user && ['cliente','visitante'].includes(state.user.role) ? `<button class="btn-primary" style="flex:1" id="vd_book">${isGuest()?'Entrar para reservar':'Reservar'}</button>` : (state.user && state.user.role==='cliente' ? `<button class="btn-primary" style="flex:1" disabled>Indisponível</button>` : '')}
     </div>
   </div>`;
   document.body.appendChild(backdrop);
   backdrop.querySelector('#vd_close').onclick = ()=> backdrop.remove();
   const bookBtn = backdrop.querySelector('#vd_book');
-  if(bookBtn) bookBtn.onclick = ()=>{ backdrop.remove(); if(!window.__vehicles) window.__vehicles=[v]; else if(!window.__vehicles.find(x=>x.id===v.id)) window.__vehicles.push(v); openBooking(v.id); };
+  if(bookBtn) bookBtn.onclick = ()=>{
+    backdrop.remove();
+    if(!window.__vehicles) window.__vehicles=[v]; else if(!window.__vehicles.find(x=>x.id===v.id)) window.__vehicles.push(v);
+    const sc = window.__smart && window.__smart.criteria;
+    openBooking(v.id, sc ? {start: sc.start_date, end: sc.end_date, withDriver: sc.driver==='com'?1:(sc.driver==='sem'?0:null)} : {});
+  };
+  // calendário de disponibilidade (só anúncios publicados; sem dados de outros clientes)
+  if(v.approval_status==='approved'){
+    api(`/api/vehicles/${v.id}/availability`).then(av=>{
+      const box = backdrop.querySelector('#vd_avail'); if(box) box.innerHTML = availabilityHtml(av);
+    }).catch(()=>{});
+  }
 };
+
+// dois meses de calendário: dias ocupados riscados (a data de devolução fica livre para o próximo cliente)
+function localIso(d){ return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`; }
+function availabilityHtml(av){
+  const busy = new Set();
+  (av.busy||[]).forEach(b=>{ const d = new Date(b.start+'T00:00:00'); const end = new Date(b.end+'T00:00:00');
+    while(d < end){ busy.add(localIso(d)); d.setDate(d.getDate()+1); } });
+  const today = new Date(); today.setHours(0,0,0,0);
+  const month = (y, m)=>{
+    const first = new Date(y, m, 1), days = new Date(y, m+1, 0).getDate(), lead = (first.getDay()+6)%7;
+    let cells = Array(lead).fill('<span></span>').join('');
+    for(let dd=1; dd<=days; dd++){
+      const iso = `${y}-${String(m+1).padStart(2,'0')}-${String(dd).padStart(2,'0')}`;
+      const past = new Date(y, m, dd) < today;
+      cells += `<span class="${past?'past':busy.has(iso)?'busy':'free'}">${dd}</span>`;
+    }
+    return `<div class="mini-cal"><b>${MESES[m]} ${y}</b><div class="mc-grid">${['S','T','Q','Q','S','S','D'].map(x=>`<i>${x}</i>`).join('')}${cells}</div></div>`;
+  };
+  const n = new Date(today.getFullYear(), today.getMonth()+1, 1);
+  return `<h3 style="margin-top:18px; font-size:14px;">Disponibilidade</h3>
+    <div class="mini-cals">${month(today.getFullYear(), today.getMonth())}${month(n.getFullYear(), n.getMonth())}</div>
+    <div class="avail-legend"><span class="free"></span>Livre <span class="busy"></span>Reservado</div>`;
+}
 
 /* ---------- comparação lado a lado ---------- */
 window.__compareList = window.__compareList || [];
@@ -1453,7 +1599,7 @@ window.openCompareModal = ()=>{
 /* ================= CLIENTE ================= */
 /* ---------- filtros de veículos (barra de pesquisa) ---------- */
 window.__vehicleFilters = window.__vehicleFilters || {q:'', category:'', traction:'', provincia:'', marca:'', start_date:'', end_date:'',
-  transmission:'', fuel_type:'', color:'', seats:'', cilindrada:'', with_driver:'', owner_type:'', min_price:'', max_price:''};
+  transmission:'', fuel_type:'', color:'', min_seats:'', cilindrada:'', with_driver:'', owner_type:'', min_price:'', max_price:''};
 
 function buildVehicleQuery(extra={}){
   const f = Object.assign({}, window.__vehicleFilters, extra);
@@ -1479,6 +1625,191 @@ async function reloadBrowseGrid(){
   if(countEl) countEl.textContent = `${vehicles.length} veículo${vehicles.length===1?'':'s'} encontrado${vehicles.length===1?'':'s'}`;
   renderCompareTray();
 }
+
+/* ================= SMARTMATCH — encontrar o veículo certo ================= */
+const SM_PURPOSES = [
+  ["cidade","Cidade","Deslocações do dia a dia"],
+  ["viagem","Viagem","Estrada e longas distâncias"],
+  ["grupo","Grupo / equipa","Funcionários, excursões"],
+  ["familia","Família / turismo","Férias e passeios"],
+  ["evento","Evento","Casamento, executivo"],
+  ["carga","Carga / mudança","Mercadorias, mudanças"],
+  ["obra","Obra / campo","Terra, mato, estaleiro"],
+];
+const SM_DRIVER = [["indiferente","Tanto faz"],["com","Com motorista"],["sem","Eu conduzo"]];
+const SM_TERRAIN = [["asfalto","Alcatrão"],["terra","Terra batida"],["todo_terreno","Areia / mato"]];
+window.__smart = window.__smart || {criteria:null, result:null};
+
+function smSeg(name, options, current){
+  return `<div class="seg" data-name="${name}">${options.map(([v,l])=>`<button type="button" data-v="${v}" class="${v===current?'active':''}">${l}</button>`).join('')}</div>`;
+}
+
+RENDERERS.smartmatch = async (el)=>{
+  const today = new Date().toISOString().slice(0,10);
+  const c = window.__smart.criteria || {purpose:'', passengers:1, luggage:0, driver:'indiferente', terrain:'asfalto'};
+  el.innerHTML = `
+  <div class="sectionhead"><div><h2>Encontre o veículo certo</h2>
+    <p>Diga-nos o que precisa — recomendamos veículos reais, livres nas suas datas, e explicamos porquê.</p></div></div>
+  <div class="sm-layout">
+    <form class="card sm-form" id="smForm" novalidate>
+      <label class="field-label" style="margin-top:0;">Para que precisa do veículo?</label>
+      <div class="sm-purposes" id="smPurposes">${SM_PURPOSES.map(([v,l,d])=>`<button type="button" class="sm-purpose ${c.purpose===v?'active':''}" data-v="${v}"><b>${l}</b><span>${d}</span></button>`).join('')}</div>
+      <div class="row-2">
+        <div><label class="field-label">Passageiros</label><input class="input" type="number" min="1" max="80" id="sm_passengers" value="${esc(c.passengers)}"></div>
+        <div><label class="field-label">Malas grandes</label><input class="input" type="number" min="0" max="100" id="sm_luggage" value="${esc(c.luggage||0)}"></div>
+      </div>
+      <div class="row-2">
+        <div><label class="field-label">Levantamento</label><input class="input" type="date" id="sm_start" min="${today}" value="${esc(c.start_date||'')}"></div>
+        <div><label class="field-label">Devolução</label><input class="input" type="date" id="sm_end" min="${today}" value="${esc(c.end_date||'')}"></div>
+      </div>
+      <div class="row-2">
+        <div><label class="field-label">Onde levanta <span>(opcional)</span></label><select class="input" id="sm_province"><option value="">Qualquer província</option>${PROVINCIAS_LIST.map(p=>`<option ${p===c.province?'selected':''}>${p}</option>`).join('')}</select></div>
+        <div><label class="field-label">Cidade / bairro <span>(opcional)</span></label><input class="input" id="sm_city" maxlength="80" placeholder="Ex: Matola" value="${esc(c.city||'')}"></div>
+      </div>
+      <label class="field-label">Destino <span>(opcional)</span></label>
+      <input class="input" id="sm_destination" maxlength="120" placeholder="Ex: Xai-Xai" value="${esc(c.destination||'')}">
+      <label class="field-label">Motorista</label>${smSeg('driver', SM_DRIVER, c.driver||'indiferente')}
+      <label class="field-label">Tipo de estrada</label>${smSeg('terrain', SM_TERRAIN, c.terrain||'asfalto')}
+      <div id="sm_cargo_wrap" class="${['carga','obra'].includes(c.purpose)?'':'hidden'}">
+        <label class="field-label">Peso da carga <span>(kg, opcional)</span></label>
+        <input class="input" type="number" min="0" max="60000" id="sm_cargo" placeholder="Ex: 800" value="${c.cargo_kg? esc(c.cargo_kg) : ''}">
+      </div>
+      <label class="field-label">Orçamento total <span>(MT, opcional)</span></label>
+      <input class="input" type="number" min="100" id="sm_budget" placeholder="Ex: 20000" value="${c.budget? esc(c.budget) : ''}">
+      <label class="check-row"><input type="checkbox" id="sm_budget_strict" ${c.budget_strict?'checked':''}> É o meu limite máximo</label>
+      <label class="check-row ${c.driver==='com'?'hidden':''}" id="sm_auto_wrap"><input type="checkbox" id="sm_auto" ${c.automatic_only?'checked':''}> Só conduzo caixa automática</label>
+      <div id="sm_error" class="auth-error hidden"></div>
+      <button class="btn-primary" type="submit" style="width:100%; margin-top:18px;" id="smSubmit">Encontrar veículos</button>
+    </form>
+    <div id="smResults">${window.__smart.result ? '' : smIntroHtml()}</div>
+  </div>`;
+  const form = el.querySelector('#smForm');
+  let purpose = c.purpose || '';
+  const segVal = {driver: c.driver||'indiferente', terrain: c.terrain||'asfalto'};
+  form.querySelectorAll('.sm-purpose').forEach(b=> b.onclick = ()=>{
+    purpose = b.dataset.v;
+    form.querySelectorAll('.sm-purpose').forEach(x=> x.classList.toggle('active', x===b));
+    form.querySelector('#sm_cargo_wrap').classList.toggle('hidden', !['carga','obra'].includes(purpose));
+    form.querySelector('#smPurposes').classList.remove('invalid');
+  });
+  form.querySelectorAll('.seg').forEach(seg=> seg.querySelectorAll('button').forEach(b=> b.onclick = ()=>{
+    segVal[seg.dataset.name] = b.dataset.v;
+    seg.querySelectorAll('button').forEach(x=> x.classList.toggle('active', x===b));
+    if(seg.dataset.name==='driver') form.querySelector('#sm_auto_wrap').classList.toggle('hidden', b.dataset.v==='com');
+  }));
+  form.querySelector('#sm_start').onchange = (e)=>{
+    const end = form.querySelector('#sm_end');
+    if(e.target.value){ const n = new Date(e.target.value); n.setDate(n.getDate()+1); end.min = n.toISOString().slice(0,10); if(end.value && end.value<=e.target.value) end.value = end.min; }
+  };
+  form.onsubmit = async (ev)=>{
+    ev.preventDefault();
+    const errBox = form.querySelector('#sm_error'); errBox.classList.add('hidden');
+    const val = id => form.querySelector('#'+id).value.trim();
+    const pax = parseInt(val('sm_passengers'));
+    const checks = [
+      [purpose ? null : 'Escolha para que precisa do veículo.', 'smPurposes'],
+      [pax>=1 && pax<=80 ? null : 'Indique o número de passageiros (1 a 80).', 'sm_passengers'],
+      [val('sm_start') ? null : 'Escolha a data de levantamento.', 'sm_start'],
+      [val('sm_end') && val('sm_end') > val('sm_start') ? null : 'A devolução tem de ser depois do levantamento.', 'sm_end'],
+    ];
+    if(firstError(checks, errBox, form)) return;
+    const payload = {purpose, passengers: pax, luggage: parseInt(val('sm_luggage'))||0,
+      start_date: val('sm_start'), end_date: val('sm_end'), province: val('sm_province'), city: val('sm_city'),
+      destination: val('sm_destination'), driver: segVal.driver, terrain: segVal.terrain,
+      cargo_kg: ['carga','obra'].includes(purpose) ? (parseInt(val('sm_cargo'))||0) : 0,
+      budget: val('sm_budget') || null, budget_strict: form.querySelector('#sm_budget_strict').checked,
+      automatic_only: segVal.driver!=='com' && form.querySelector('#sm_auto').checked};
+    const btn = form.querySelector('#smSubmit'); btn.disabled = true; btn.textContent = 'A procurar…';
+    try{
+      const r = await api('/api/smartmatch', {method:'POST', body:JSON.stringify(payload)});
+      window.__smart = {criteria: r.criteria, result: r};
+      renderSmartResults(el.querySelector('#smResults'));
+      if(window.innerWidth < 900) el.querySelector('#smResults').scrollIntoView({behavior:'smooth', block:'start'});
+    }catch(err){
+      showFormError(errBox, err, {purpose:'smPurposes', passengers:'sm_passengers', start_date:'sm_start', end_date:'sm_end',
+        province:'sm_province', luggage:'sm_luggage', cargo_kg:'sm_cargo', budget:'sm_budget'}, form);
+    }
+    btn.disabled = false; btn.textContent = 'Encontrar veículos';
+  };
+  if(window.__smart.result) renderSmartResults(el.querySelector('#smResults'));
+};
+
+function smIntroHtml(){
+  return `<div class="card sm-intro">
+    <h3>Como funciona</h3>
+    <ol>
+      <li><b>Diga o que precisa</b> — finalidade, pessoas, malas, datas e se quer motorista.</li>
+      <li><b>Filtramos o catálogo real</b> — só veículos publicados, verificados e livres nas suas datas.</li>
+      <li><b>Explicamos cada sugestão</b> — capacidade, preço total, localização e avaliações reais.</li>
+    </ol>
+    <p class="sub">Nada é inventado: se não houver veículos adequados, dizemos-lhe o que pode alterar.</p>
+  </div>`;
+}
+
+function smResultCard(it, criteria, tone){
+  const v = it.vehicle, pr = it.pricing;
+  const img = v.cover_photo ? `<div class="sm-photo" style="background-image:url('${esc(v.cover_photo)}')"></div>`
+                            : `<div class="sm-photo sm-photo-empty">${ICONS[v.category]||ICONS.hatchback}</div>`;
+  return `<article class="sm-card ${tone}">
+    ${img}
+    <div class="sm-body">
+      <div class="sm-head">
+        <div><h3>${esc(v.marca? v.marca+' ' : '')}${esc(v.name)}${v.year? ` <span class="muted-year">${v.year}</span>`:''}</h3>
+          <span class="badge neutral">${CAT_LABEL[v.category]||esc(v.category)}</span></div>
+        <div class="sm-score" title="Compatibilidade com o seu pedido"><b>${it.score}%</b><span>compatível</span></div>
+      </div>
+      <ul class="sm-reasons">${it.reasons.map(r=>`<li>${IC.check}${esc(r)}</li>`).join('')}</ul>
+      ${it.warnings.length ? `<ul class="sm-warnings">${it.warnings.map(w=>`<li>${IC.alert}${esc(w)}</li>`).join('')}</ul>` : ''}
+      <div class="sm-foot">
+        <div><div class="price">MT ${money(pr.total)}</div>
+          <span class="sub" style="margin:0;">${pr.days} dia${pr.days===1?'':'s'}${pr.includes_driver?' · com motorista':''} · + caução reembolsável MT ${money(pr.deposit)}</span></div>
+        <div style="display:flex; gap:6px; flex-wrap:wrap;">
+          <button class="btn-mini" onclick="openVehicleDetail(${v.id})">Ver detalhes</button>
+          <button class="btn-mini solid-primary" onclick="smBook(${v.id})">Reservar</button>
+        </div>
+      </div>
+    </div>
+  </article>`;
+}
+
+function renderSmartResults(box){
+  const r = window.__smart.result, c = window.__smart.criteria;
+  if(!r || !box) return;
+  window.__vehicles = [...r.recommended, ...r.possible].map(it=>it.vehicle);
+  const purposeLabel = (SM_PURPOSES.find(p=>p[0]===c.purpose)||[])[1] || '';
+  const summary = `${purposeLabel} · ${c.passengers} pessoa${c.passengers===1?'':'s'} · ${fmtPeriod(c.start_date, c.end_date).replace(/<br>.*/,'')}${c.province? ' · '+esc(c.province) : ''}`;
+  const excluded = Object.entries(r.excluded||{});
+  let html = `<div class="sm-summary"><div><b>${r.recommended.length} recomendação${r.recommended.length===1?'':'ões'}</b><span>${summary}</span></div>
+    <span class="sub" style="margin:0;">${r.total_candidates} veículos analisados</span></div>`;
+  if(r.recommended.length){
+    html += r.recommended.map(it=> smResultCard(it, c, '')).join('');
+  } else {
+    html += `<div class="card sm-empty"><h3>Não encontrámos um veículo que cumpra tudo</h3>
+      <p class="sub">Só recomendamos veículos que cumprem todos os requisitos obrigatórios.</p>
+      ${r.suggestions.length ? `<ul class="sm-tips">${r.suggestions.map(s=>`<li>${esc(s)}</li>`).join('')}</ul>` : ''}
+      <button class="btn-secondary" onclick="document.getElementById('smForm').scrollIntoView({behavior:'smooth'})">Ajustar critérios</button></div>`;
+  }
+  if(r.possible.length){
+    html += `<div class="sm-section-title"><h3>Possivelmente adequados</h3><p>O Dono não indicou a bagagem ou a carga — confirme pelo chat antes de pagar.</p></div>`;
+    html += r.possible.map(it=> smResultCard(it, c, 'possible')).join('');
+  }
+  if(r.recommended.length && r.suggestions.length){
+    html += `<p class="sub" style="margin-top:12px;">${r.suggestions.map(esc).join(' ')}</p>`;
+  }
+  if(excluded.length){
+    html += `<details class="sm-excluded"><summary>Porque é que outros veículos não aparecem?</summary><ul>${excluded.map(([k,e])=>`<li>${e.count} ${esc(e.label)}</li>`).join('')}</ul></details>`;
+  }
+  box.innerHTML = html;
+}
+
+window.smBook = (vid)=>{
+  const c = window.__smart.criteria || {};
+  const intent = {vehicle_id: vid, start: c.start_date, end: c.end_date,
+                  withDriver: c.driver==='com' ? 1 : (c.driver==='sem' ? 0 : null)};
+  if(isGuest()){ requireLogin(intent); return; }
+  if(state.user.role !== 'cliente'){ toast('Só contas de cliente podem reservar.', true); return; }
+  openBooking(vid, intent);
+};
 
 RENDERERS.browse = async (el)=>{
   const f = window.__vehicleFilters;
@@ -1534,9 +1865,9 @@ RENDERERS.browse = async (el)=>{
             ${opts.cilindradas.map(c=>`<option value="${esc(c)}" ${f.cilindrada===c?'selected':''}>${esc(c)}</option>`).join('')}</select></div>
       </div>
       <div class="row-2">
-        <div><label class="field-label">Lugares</label>
-          <select class="input" id="searchSeats"><option value="">Todos</option>
-            ${opts.lugares.map(s=>`<option value="${s}" ${String(f.seats)===String(s)?'selected':''}>${s} lugares</option>`).join('')}</select></div>
+        <div><label class="field-label">Lugares (mínimo)</label>
+          <select class="input" id="searchSeats"><option value="">Qualquer</option>
+            ${[2,4,5,7,8,12,15,20,30].map(s=>`<option value="${s}" ${String(f.min_seats)===String(s)?'selected':''}>${s} ou mais</option>`).join('')}</select></div>
         <div><label class="field-label">Com/sem motorista</label>
           <select class="input" id="searchDriver"><option value="">Tanto faz</option>
             <option value="1" ${f.with_driver==='1'?'selected':''}>Com motorista</option>
@@ -1563,7 +1894,7 @@ RENDERERS.browse = async (el)=>{
     document.getElementById('advancedCaret').textContent = document.getElementById('advancedFilters').classList.contains('hidden') ? '▾' : '▴';
   };
 
-  const ADVANCED_KEYS = ['category','traction','marca','transmission','fuel_type','color','cilindrada','seats','with_driver','owner_type','min_price','max_price'];
+  const ADVANCED_KEYS = ['category','traction','marca','transmission','fuel_type','color','cilindrada','min_seats','with_driver','owner_type','min_price','max_price'];
   const updateAdvancedBadge = ()=>{
     const n = ADVANCED_KEYS.filter(k=> window.__vehicleFilters[k]).length;
     const badge = document.getElementById('advancedCount');
@@ -1584,7 +1915,7 @@ RENDERERS.browse = async (el)=>{
       fuel_type: document.getElementById('searchFuel').value,
       color: document.getElementById('searchColor').value,
       cilindrada: document.getElementById('searchCilindrada').value,
-      seats: document.getElementById('searchSeats').value,
+      min_seats: document.getElementById('searchSeats').value,
       with_driver: document.getElementById('searchDriver').value,
       owner_type: document.getElementById('searchOwnerType').value,
       min_price: document.getElementById('searchMinPrice').value,
@@ -1599,11 +1930,15 @@ RENDERERS.browse = async (el)=>{
   await reloadBrowseGrid();
 };
 
-window.openBooking = (vid)=>{
+window.openBooking = (vid, pre={})=>{
   const v = (window.__vehicles||[]).find(x=>x.id===vid);
   if(!v){ toast('Veículo não encontrado. Atualize a página.', true); return; }
+  if(isGuest()){ requireLogin({vehicle_id: vid, start: pre.start || window.__vehicleFilters.start_date, end: pre.end || window.__vehicleFilters.end_date, withDriver: pre.withDriver}); return; }
   const todayIso = new Date().toISOString().slice(0,10);
   const offersDriver = !!v.with_driver;
+  const startDriver = offersDriver ? (pre.withDriver===0 ? 0 : 1) : 0;
+  const preStart = pre.start || window.__vehicleFilters.start_date || '';
+  const preEnd = pre.end || window.__vehicleFilters.end_date || '';
   const driverFeeLabel = offersDriver && v.driver_fee_per_day ? ` (+MT ${Number(v.driver_fee_per_day).toLocaleString('pt-PT')}/dia)` : '';
   const backdrop = document.createElement('div');
   backdrop.className = 'modal-backdrop';
@@ -1611,17 +1946,17 @@ window.openBooking = (vid)=>{
     <h3>Reservar ${esc(v.name)}</h3>
     <div class="sub">${esc(v.location)} · MT ${money(v.price_per_day)}/dia</div>
     <label class="field-label">Data de levantamento</label>
-    <input class="input" type="date" id="bk_start" min="${todayIso}" value="${esc(window.__vehicleFilters.start_date||'')}">
+    <input class="input" type="date" id="bk_start" min="${todayIso}" value="${esc(preStart)}">
     <label class="field-label">Data de devolução</label>
-    <input class="input" type="date" id="bk_end" min="${todayIso}" value="${esc(window.__vehicleFilters.end_date||'')}">
+    <input class="input" type="date" id="bk_end" min="${todayIso}" value="${esc(preEnd)}">
     <label class="field-label">Modalidade</label>
     ${offersDriver ? `
     <div class="role-tabs" id="bk_driver_tabs" style="margin-bottom:6px;">
-      <button type="button" class="role-tab active" data-driver="1">Com motorista${driverFeeLabel}</button>
-      <button type="button" class="role-tab" data-driver="0">Sem motorista</button>
+      <button type="button" class="role-tab ${startDriver===1?'active':''}" data-driver="1">Com motorista${driverFeeLabel}</button>
+      <button type="button" class="role-tab ${startDriver===0?'active':''}" data-driver="0">Sem motorista</button>
     </div>` : `
     <div class="sub" style="margin-bottom:10px;">Este veículo só está disponível sem motorista.</div>`}
-    <div id="bk_license_wrap" class="${offersDriver?'hidden':''}" style="margin-bottom:14px;">
+    <div id="bk_license_wrap" class="${startDriver===1?'hidden':''}" style="margin-bottom:14px;">
       <label class="field-label">Nº da carta de condução do condutor</label>
       <input class="input" id="bk_license" data-doctype="carta_conducao" maxlength="15" value="${esc(state.user.license_number||'')}" placeholder="Como aparece na carta">
     </div>
@@ -1646,7 +1981,7 @@ window.openBooking = (vid)=>{
     </div>
   </div>`;
   document.body.appendChild(backdrop);
-  let withDriver = offersDriver ? 1 : 0;
+  let withDriver = startDriver;
   if(offersDriver){
     backdrop.querySelectorAll('#bk_driver_tabs .role-tab').forEach(btn=>{
       btn.onclick = ()=>{
@@ -2424,9 +2759,14 @@ function openAddVehicle(existing){
       <div><label class="field-label">Cidade / bairro</label><input class="input" id="v_location" maxlength="120" placeholder="Ex: Matola, Sommerschield" value="${escapeHtml(v.location && v.location!==v.provincia ? v.location : '')}"></div>
     </div>
     <div class="row-2">
-      <div><label class="field-label">Lugares</label><input class="input" type="number" min="1" max="60" id="v_seats" placeholder="5" value="${v.seats||''}"></div>
-      <div><label class="field-label">Portas (opcional)</label><input class="input" type="number" min="2" max="6" id="v_doors" placeholder="4" value="${v.doors||''}"></div>
+      <div><label class="field-label">Lugares <span>(com o condutor)</span></label><input class="input" type="number" min="1" max="80" id="v_seats" placeholder="5" value="${v.seats||''}"></div>
+      <div><label class="field-label">Portas (opcional)</label><input class="input" type="number" min="1" max="6" id="v_doors" placeholder="4" value="${v.doors||''}"></div>
     </div>
+    <div class="row-2">
+      <div><label class="field-label">Malas grandes (opcional)</label><input class="input" type="number" min="0" max="100" id="v_luggage" placeholder="Ex: 3" value="${v.luggage_capacity ?? ''}"></div>
+      <div><label class="field-label">Carga útil em kg (opcional)</label><input class="input" type="number" min="0" max="60000" id="v_cargo" placeholder="Ex: 1000" value="${v.cargo_capacity_kg ?? ''}"></div>
+    </div>
+    <div class="field-hint">Indicar a bagagem e a carga ajuda o SmartMatch a recomendar o seu veículo a quem viaja com malas ou faz mudanças. Se ficar em branco, nunca é assumido.</div>
     <div class="row-2">
       <div><label class="field-label">Transmissão</label><select class="input" id="v_trans"><option value="manual" ${v.transmission==='manual'?'selected':''}>Manual</option><option value="automatica" ${v.transmission==='automatica'?'selected':''}>Automática</option></select></div>
       <div><label class="field-label">Combustível</label><select class="input" id="v_fuel">${['gasolina','diesel','hibrido','eletrico'].map(f=>`<option value="${f}" ${v.fuel_type===f?'selected':''}>${SPEC_LABELS.fuel_type[f]}</option>`).join('')}</select></div>
@@ -2472,7 +2812,9 @@ function openAddVehicle(existing){
       [year>=1980 && year<=maxYear ? null : `Ano do veículo entre 1980 e ${maxYear}.`, 'v_year'],
       [num('#v_provincia') ? null : 'Escolha a província.', 'v_provincia'],
       [num('#v_location').trim().length>=3 ? null : 'Indique a cidade/bairro onde o carro está.', 'v_location'],
-      [seats>=1 && seats<=60 ? null : 'Número de lugares entre 1 e 60.', 'v_seats'],
+      [seats>=1 && seats<=80 ? null : 'Número de lugares entre 1 e 80.', 'v_seats'],
+      [num('#v_luggage')==='' || (parseInt(num('#v_luggage'))>=0 && parseInt(num('#v_luggage'))<=100) ? null : 'Malas grandes: número entre 0 e 100.', 'v_luggage'],
+      [num('#v_cargo')==='' || (parseInt(num('#v_cargo'))>=0 && parseInt(num('#v_cargo'))<=60000) ? null : 'Carga útil: número entre 0 e 60 000 kg.', 'v_cargo'],
       [withDriver!=='1' || parseFloat(num('#v_driver_fee'))>=200 ? null : 'Custo do motorista por dia: mínimo MT 200.', 'v_driver_fee'],
       [num('#v_desc').trim().length>=20 && num('#v_desc').trim().split(/\s+/).length>=4 ? null : 'Escreva uma descrição com pelo menos 20 caracteres.', 'v_desc'],
     ];
@@ -2482,13 +2824,16 @@ function openAddVehicle(existing){
       traction: num('#v_traction'), cilindrada: num('#v_cilindrada').trim(),
       provincia: num('#v_provincia'), location: num('#v_location').trim(),
       price_per_day: price, seats, doors: parseInt(num('#v_doors'))||null, year,
+      luggage_capacity: num('#v_luggage')==='' ? null : parseInt(num('#v_luggage')),
+      cargo_capacity_kg: num('#v_cargo')==='' ? null : parseInt(num('#v_cargo')),
       transmission: num('#v_trans'), fuel_type: num('#v_fuel'),
       with_driver: parseInt(withDriver), driver_fee_per_day: withDriver==='1' ? parseFloat(num('#v_driver_fee')) : null,
       air_conditioning: parseInt(num('#v_ac')), description: num('#v_desc').trim(),
     };
     if(!isEdit) payload.plate = normalizeDoc('matricula', num('#v_plate'));
     const fieldMap = {name:'v_name', marca:'v_marca', plate:'v_plate', color:'v_color', cilindrada:'v_cilindrada', price_per_day:'v_price',
-      year:'v_year', provincia:'v_provincia', location:'v_location', seats:'v_seats', doors:'v_doors', driver_fee_per_day:'v_driver_fee', description:'v_desc'};
+      year:'v_year', provincia:'v_provincia', location:'v_location', seats:'v_seats', doors:'v_doors', driver_fee_per_day:'v_driver_fee', description:'v_desc',
+      luggage_capacity:'v_luggage', cargo_capacity_kg:'v_cargo', category:'v_cat'};
     try{
       if(isEdit){
         await api(`/api/vehicles/${v.id}`, {method:'PUT', body:JSON.stringify(payload)});
@@ -3196,9 +3541,18 @@ document.addEventListener('click', (e)=>{
 /* ---------------- landing page ---------------- */
 function goToAuth(mode){
   document.getElementById('screen-landing').classList.add('hidden');
+  document.getElementById('screen-app').classList.add('hidden');
   document.getElementById('screen-auth').classList.remove('hidden');
+  document.getElementById('authBack').classList.toggle('hidden', !!ADMIN_ENTRY);
   authMode = mode; syncAuthUI();
+  window.scrollTo({top:0});
 }
+window.authGoBack = ()=>{
+  window.__afterLogin = null;
+  document.getElementById('screen-auth').classList.add('hidden');
+  if(isGuest()) document.getElementById('screen-app').classList.remove('hidden');
+  else document.getElementById('screen-landing').classList.remove('hidden');
+};
 document.getElementById('landLoginBtn').onclick = ()=> goToAuth('login');
 document.getElementById('landSignupBtn').onclick = ()=> goToAuth('signup');
 document.getElementById('heroLoginBtn').onclick = ()=> goToAuth('login');
@@ -3272,7 +3626,7 @@ if(new URLSearchParams(location.search).has('pagamento')){
   try{
     const vehicles = await api('/api/vehicles?public_only=1');
     const top3 = vehicles.slice(0,3);
-    const landingCard = v => vehicleCard(v, {action:`<button class="btn-mini solid-primary" onclick="event.stopPropagation(); goToAuth('signup')">Reservar</button>`}).replace(`onclick="openVehicleDetail(${v.id})"`, `onclick="goToAuth('signup')"`);
+    const landingCard = v => vehicleCard(v, {action:`<button class="btn-mini solid-primary" onclick="event.stopPropagation(); enterGuest('browse'); openVehicleDetail(${v.id})">Ver disponibilidade</button>`}).replace(`onclick="openVehicleDetail(${v.id})"`, `onclick="enterGuest('browse'); openVehicleDetail(${v.id})"`);
     grid.innerHTML = top3.length ? top3.map(landingCard).join('') : '<div class="empty">Sem veículos disponíveis neste momento.</div>';
     // destaque no topo: o veículo mais bem avaliado (ou o mais recente), com foto
     const best = [...vehicles].filter(v=>v.cover_photo).sort((a,b)=>(b.avg_rating||0)-(a.avg_rating||0))[0];

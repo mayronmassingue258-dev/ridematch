@@ -28,11 +28,15 @@ Datas são guardadas como texto UTC `AAAA-MM-DD HH:MM:SS`. Bases criadas por ver
 
 Contas de demonstração: `admin@ridematch.co.mz / admin123`, `operador@ridematch.co.mz / operador123`, `cliente@ridematch.co.mz / cliente123` — **mudar ou apagar antes de ir para produção**.
 
-## As 20 tabelas
+## As tabelas
 
 **Pessoas e verificação:** `users` (todos os papéis: cliente, operador/Dono, admin; guarda também BI, NUIT, carta, telefone, estado de verificação), `companies` (dados da empresa de um Dono do tipo empresa), `documents` (registo dos documentos enviados), `verification_audit_log` (histórico de quem aprovou/rejeitou quem), `document_rules` (nº mínimo/máximo de dígitos por documento).
 
-**Veículos:** `vehicles` (dados do carro + estado de aprovação), `vehicle_photos`, `maintenance_records`.
+**Veículos:** `vehicles` (dados do carro + estado de aprovação; `luggage_capacity` = nº de malas grandes e `cargo_capacity_kg` = carga útil, ambos opcionais e indicados pelo Dono), `vehicle_photos`, `maintenance_records`. Categorias: hatchback, sedan, suv, pickup, carrinha, minivan, minibus (Hiace), autocarro (Coaster), camião, coupé, cabrio, outro.
+
+**SmartMatch:** `smartmatch_requests` — cada pesquisa (critérios em JSON, veículos recomendados/possíveis). Não guarda dados pessoais além do id do utilizador, quando autenticado.
+
+**Sistema:** `app_meta` — versão do esquema (as migrações só correm quando o esquema muda).
 
 **Reservas e dinheiro:** `bookings` (inclui com/sem motorista, início/fim da viagem com GPS), `payments` (`provider`: paysuite / manual / simulado; no modo manual, `external_id` guarda o código da transação M-Pesa/e-Mola), `ledger_entries` (contabilidade por Dono), `payouts` (levantamentos dos Donos), `coupons`, `fines` (multas), `inspections` (inspeções de entrega/devolução).
 

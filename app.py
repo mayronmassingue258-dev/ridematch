@@ -44,6 +44,9 @@ from werkzeug.utils import secure_filename
 from werkzeug.exceptions import HTTPException
 from werkzeug.middleware.proxy_fix import ProxyFix
 
+from services.recommendation import (CriteriaError, parse_criteria, recommend as smartmatch_recommend,
+                                     load_weights as smartmatch_weights)
+
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 DB_PATH = os.path.join(BASE_DIR, "ridematch.db")  # só usado com ALLOW_SQLITE=1 (testes rápidos)
 
@@ -490,7 +493,7 @@ CREATE TABLE IF NOT EXISTS vehicles (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     owner_id INTEGER REFERENCES users(id),
     name TEXT NOT NULL,
-    category TEXT NOT NULL CHECK(category IN ('hatchback','sedan','suv','pickup','carrinha','camiao','minivan','coupe','cabrio','outro')),
+    category TEXT NOT NULL CHECK(category IN ('hatchback','sedan','suv','pickup','carrinha','minivan','minibus','autocarro','camiao','coupe','cabrio','outro')),
     tier TEXT NOT NULL DEFAULT 'economico' CHECK(tier IN ('economico','conforto','luxo')),
     marca TEXT,
     cilindrada TEXT,
@@ -518,6 +521,8 @@ CREATE TABLE IF NOT EXISTS vehicles (
     price_per_month REAL,
     km_limit INTEGER,
     fuel_policy TEXT,
+    luggage_capacity INTEGER,
+    cargo_capacity_kg INTEGER,
     approval_status TEXT NOT NULL DEFAULT 'pending' CHECK(approval_status IN ('pending','approved','rejected')),
     approval_reason TEXT,
     approved_by INTEGER REFERENCES users(id),
@@ -830,6 +835,17 @@ CREATE TABLE IF NOT EXISTS verification_audit_log (
     created_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
 
+CREATE TABLE IF NOT EXISTS smartmatch_requests (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id INTEGER REFERENCES users(id),
+    source TEXT NOT NULL DEFAULT 'form',
+    criteria TEXT NOT NULL,
+    recommended_ids TEXT,
+    possible_ids TEXT,
+    recommended_count INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
 CREATE TABLE IF NOT EXISTS document_rules (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     document_type TEXT NOT NULL,
@@ -922,7 +938,7 @@ def migrate_db():
     # rever manualmente, sem apagar nenhum dado.
     legacy = db.execute(
         "SELECT id, category, body_type FROM vehicles WHERE category NOT IN "
-        "('hatchback','sedan','suv','pickup','carrinha','camiao','minivan','coupe','cabrio','outro')"
+        "('hatchback','sedan','suv','pickup','carrinha','minivan','minibus','autocarro','camiao','coupe','cabrio','outro')"
     ).fetchall()
     for row in legacy:
         old_category = row[1]
@@ -1076,6 +1092,8 @@ def migrate_db_postgres():
         ("bookings", "trip_ended_lng", "REAL"),
         ("vehicles", "driver_fee_per_day", "REAL"),
         ("vehicles", "traction", "TEXT"),
+        ("vehicles", "luggage_capacity", "INTEGER"),      # nº de malas grandes (indicado pelo Dono)
+        ("vehicles", "cargo_capacity_kg", "INTEGER"),     # carga útil em kg (indicada pelo Dono)
         ("payments", "external_id", "TEXT"),
         ("payments", "error", "TEXT"),
         ("users", "commission_rate", "REAL"),
@@ -1112,7 +1130,7 @@ def migrate_db_postgres():
     # defeito — fica registado em segurança para o Admin rever manualmente.
     legacy = db.execute(
         "SELECT id, category, body_type FROM vehicles WHERE category NOT IN "
-        "('hatchback','sedan','suv','pickup','carrinha','camiao','minivan','coupe','cabrio','outro')"
+        "('hatchback','sedan','suv','pickup','carrinha','minivan','minibus','autocarro','camiao','coupe','cabrio','outro')"
     ).fetchall()
     for row in legacy:
         old_category = row["category"]
@@ -1129,7 +1147,7 @@ def migrate_db_postgres():
     db.execute("ALTER TABLE vehicles DROP CONSTRAINT IF EXISTS vehicles_category_check")
     db.execute(
         "ALTER TABLE vehicles ADD CONSTRAINT vehicles_category_check "
-        "CHECK (category IN ('hatchback','sedan','suv','pickup','carrinha','camiao','minivan','coupe','cabrio','outro'))"
+        "CHECK (category IN ('hatchback','sedan','suv','pickup','carrinha','minivan','minibus','autocarro','camiao','coupe','cabrio','outro'))"
     )
     db.execute("ALTER TABLE vehicles DROP CONSTRAINT IF EXISTS vehicles_tier_check")
     db.execute(
@@ -1284,6 +1302,9 @@ def seed_data():
         ("Pajero", "suv", "AAB-606-MP", 7500, "Beira", -19.8300, 34.8500,
          7, 5, "automatica", "diesel", 1, 2022, "SUV de luxo com 7 lugares, tração 4x4 e acabamento premium.",
          "Mitsubishi", "Sofala", "Preto", "3.2L", "suv", 1, "luxo", "4x4", 1800),
+        ("Hiace", "minibus", "AAB-707-MP", 6000, "Maputo", -25.9650, 32.5800,
+         15, 4, "manual", "diesel", 1, 2021, "Minibus de 15 lugares, ideal para grupos, funcionários e excursões.",
+         "Toyota", "Maputo Cidade", "Branco", "2.5L", "minibus", 1, "conforto", "2wd", 1500),
     ]
     for (name, cat, plate, price, loc, lat, lng, seats, doors, trans, fuel, ac, year, desc,
          marca, provincia, color, cilindrada, body_type, with_driver, tier, traction, driver_fee) in vehicles:
@@ -1308,6 +1329,11 @@ def seed_data():
             (cur.lastrowid, _demo_photo_svg(f"{marca} {name}", color)),
         )
 
+    # bagagem/carga indicadas pelo "Dono" de demonstração (para experimentar o SmartMatch)
+    for plate, bags, cargo in (("AAB-101-MP", 2, None), ("AAB-202-MP", 3, 1000), ("AAB-303-MP", 3, None),
+                               ("AAB-404-MP", 2, None), ("AAB-505-MP", 3, None), ("AAB-606-MP", 4, None),
+                               ("AAB-707-MP", 12, None)):
+        db.execute("UPDATE vehicles SET luggage_capacity=?, cargo_capacity_kg=? WHERE plate=?", (bags, cargo, plate))
     db.commit()
 
     # reserva de exemplo
@@ -2108,6 +2134,9 @@ def list_vehicles():
     if request.args.get("seats"):
         q += " AND seats=?"
         params.append(int(request.args["seats"]))
+    if request.args.get("min_seats"):
+        q += " AND seats>=?"
+        params.append(int(request.args["min_seats"]))
     if request.args.get("year"):
         q += " AND year=?"
         params.append(int(request.args["year"]))
@@ -2196,7 +2225,63 @@ def fuzzy_match_vehicles(term, candidates, threshold=0.55, limit=12):
 
 CAT_LABEL_PT = {"hatchback": "Hatchback", "sedan": "Sedan", "suv": "SUV", "pickup": "Pickup",
                 "carrinha": "Carrinha", "camiao": "Camião", "minivan": "Minivan",
+                "minibus": "Minibus / Hiace", "autocarro": "Autocarro / Coaster",
                 "coupe": "Coupé", "cabrio": "Convertível", "outro": "Outros"}
+
+
+# ---------------------------------------------------------------------------
+# SmartMatch — recomendação de veículos (regras; a IA da Fase 4 usa o mesmo motor)
+# ---------------------------------------------------------------------------
+SMARTMATCH_WEIGHTS = smartmatch_weights()
+
+
+@app.post("/api/smartmatch")
+def smartmatch():
+    """Aberto a visitantes: recebe a necessidade do cliente (formulário guiado) e devolve
+    veículos REAIS do catálogo, só anúncios publicados e livres nas datas, com justificação."""
+    data = request.get_json(force=True, silent=True) or {}
+    try:
+        criteria = parse_criteria(data, PROVINCIAS)
+    except CriteriaError as e:
+        raise ValidationError(e.message, e.field)
+    db = get_db()
+    expire_stale_bookings(db)
+    rows = db.execute(
+        f"""SELECT v.*,
+                  (SELECT ROUND(AVG(rating),1) FROM reviews r WHERE r.vehicle_id=v.id) AS avg_rating,
+                  (SELECT COUNT(*) FROM reviews r WHERE r.vehicle_id=v.id) AS review_count,
+                  (SELECT url FROM vehicle_photos p WHERE p.vehicle_id=v.id ORDER BY p.id ASC LIMIT 1) AS cover_photo,
+                  (SELECT owner_type FROM users u WHERE u.id=v.owner_id) AS owner_type
+           FROM vehicles v WHERE 1=1 {PUBLIC_VEHICLE_SQL}""").fetchall()
+    busy = {r["vehicle_id"] for r in db.execute(
+        "SELECT DISTINCT vehicle_id FROM bookings WHERE status IN ('pendente','confirmada','em_curso') "
+        "AND start_date < ? AND end_date > ?", (criteria["end_date"], criteria["start_date"])).fetchall()}
+    result = smartmatch_recommend(criteria, [public_vehicle_dict(r) for r in rows], busy,
+                                  deposit_days=DEPOSIT_DAYS, weights=SMARTMATCH_WEIGHTS)
+    viewer = current_user()
+    db.execute(
+        "INSERT INTO smartmatch_requests (user_id, source, criteria, recommended_ids, possible_ids, recommended_count) "
+        "VALUES (?,?,?,?,?,?)",
+        (viewer["id"] if viewer is not None else None, "form", json.dumps(criteria, ensure_ascii=False),
+         ",".join(str(it["vehicle"]["id"]) for it in result["recommended"]),
+         ",".join(str(it["vehicle"]["id"]) for it in result["possible"]), len(result["recommended"])))
+    db.commit()
+    return jsonify({"criteria": criteria, **result})
+
+
+@app.get("/api/vehicles/<int:vid>/availability")
+def vehicle_availability(vid):
+    """Períodos ocupados de um anúncio público nos próximos 4 meses (sem dados de clientes)."""
+    db = get_db()
+    if not db.execute("SELECT v.id FROM vehicles v WHERE v.id=?" + PUBLIC_VEHICLE_SQL, (vid,)).fetchone():
+        return jsonify({"error": "Veículo não encontrado."}), 404
+    today = datetime.date.today()
+    horizon = today + datetime.timedelta(days=120)
+    rows = db.execute(
+        "SELECT start_date, end_date FROM bookings WHERE vehicle_id=? AND status IN ('pendente','confirmada','em_curso') "
+        "AND end_date > ? AND start_date < ? ORDER BY start_date", (vid, today.isoformat(), horizon.isoformat())).fetchall()
+    return jsonify({"vehicle_id": vid, "from": today.isoformat(), "to": horizon.isoformat(),
+                    "busy": [{"start": r["start_date"], "end": r["end_date"]} for r in rows]})
 
 
 @app.get("/api/vehicles/filters")
@@ -2258,7 +2343,7 @@ VEHICLE_SPEC_FIELDS = ["seats", "doors", "transmission", "fuel_type", "air_condi
                        "traction", "driver_fee_per_day"]
 
 
-VALID_CATEGORIES = ('hatchback', 'sedan', 'suv', 'pickup', 'carrinha', 'camiao', 'minivan', 'coupe', 'cabrio', 'outro')
+VALID_CATEGORIES = ('hatchback', 'sedan', 'suv', 'pickup', 'carrinha', 'minivan', 'minibus', 'autocarro', 'camiao', 'coupe', 'cabrio', 'outro')
 VALID_TIERS = ('economico', 'conforto', 'luxo')
 # secção 11 do spec — lista fechada de cores, para os filtros conseguirem sempre
 # encontrar o que o dono realmente preencheu (nada de "preto", "Black", "preto escuro"…)
@@ -2271,6 +2356,7 @@ MIN_VEHICLE_PHOTOS = int(os.environ.get("MIN_VEHICLE_PHOTOS", "3"))
 # Preço/dia considerado normal por carroçaria (MT). Fora disto o anúncio vai para revisão manual.
 PRICE_RANGES = {"hatchback": (800, 15000), "sedan": (900, 20000), "suv": (1500, 40000), "pickup": (1500, 35000),
                 "carrinha": (1500, 30000), "minivan": (1500, 30000), "camiao": (3000, 80000),
+                "minibus": (2500, 50000), "autocarro": (5000, 120000),
                 "coupe": (2000, 60000), "cabrio": (2000, 60000), "outro": (500, 80000)}
 OWNER_ID_DOCUMENTS = {"individual": ("bi",), "company": ("registo_empresa", "nuit_comprovativo")}
 
@@ -2300,8 +2386,21 @@ def validate_vehicle_payload(data):
         out[field] = data[field]
     out["tier"] = data.get("tier") if data.get("tier") in VALID_TIERS else "economico"
     out["cilindrada"] = v_cilindrada(data.get("cilindrada"), out["fuel_type"])
-    out["seats"] = v_number(data.get("seats"), "seats", "o número de lugares", 1, 60, integer=True)
-    out["doors"] = v_number(data.get("doors"), "doors", "o número de portas", 2, 6, integer=True, required=False)
+    out["seats"] = v_number(data.get("seats"), "seats", "o número de lugares", 1, 80, integer=True)
+    seat_rules = {"minibus": (8, 35, "Um minibus tem normalmente entre 8 e 35 lugares."),
+                  "autocarro": (16, 80, "Um autocarro tem normalmente entre 16 e 80 lugares.")}
+    if out["category"] in seat_rules:
+        lo, hi, msg = seat_rules[out["category"]]
+        if not lo <= out["seats"] <= hi:
+            raise ValidationError(msg + " Confirme a categoria ou o número de lugares.", "seats")
+    elif out["seats"] > 15 and out["category"] not in ("camiao", "outro"):
+        raise ValidationError("Mais de 15 lugares: escolha a categoria Minibus ou Autocarro.", "category")
+    out["doors"] = v_number(data.get("doors"), "doors", "o número de portas", 1, 6, integer=True, required=False)
+    # Capacidades indicadas pelo Dono (opcionais). O SmartMatch nunca assume valores em falta.
+    out["luggage_capacity"] = v_number(data.get("luggage_capacity"), "luggage_capacity",
+                                       "o número de malas grandes", 0, 100, integer=True, required=False)
+    out["cargo_capacity_kg"] = v_number(data.get("cargo_capacity_kg"), "cargo_capacity_kg",
+                                        "a carga útil (kg)", 0, 60000, integer=True, required=False)
     this_year = datetime.date.today().year
     out["year"] = v_number(data.get("year"), "year", "o ano do veículo", 1980, this_year + 1, integer=True)
     out["price_per_day"] = v_number(data.get("price_per_day"), "price_per_day", "o preço por dia (MT)", 500, 200000)

@@ -2719,10 +2719,15 @@ def get_vehicle_location(vid):
         ).fetchone()
         if not booking:
             return jsonify({"error": "Só pode ver a localização de um veículo que reservou."}), 403
-    row = db.execute("SELECT id,name,plate,lat,lng,last_location_update FROM vehicles WHERE id=?", (vid,)).fetchone()
+    row = db.execute("SELECT id,name,plate,lat,lng,last_location_update,owner_id FROM vehicles WHERE id=?", (vid,)).fetchone()
     if not row:
         return jsonify({"error": "Veículo não encontrado."}), 404
-    return jsonify(row_to_dict(row))
+    # um Dono só vê a posição dos veículos da sua frota (antes via a de qualquer veículo)
+    if user["role"] == "operador" and row["owner_id"] != user["id"]:
+        return jsonify({"error": "Este veículo não é da sua frota."}), 403
+    d = row_to_dict(row)
+    d.pop("owner_id", None)
+    return jsonify(d)
 
 
 # ---------------------------------------------------------------------------

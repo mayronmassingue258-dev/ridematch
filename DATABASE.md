@@ -36,6 +36,8 @@ Contas de demonstração: `admin@ridematch.co.mz / admin123`, `operador@ridematc
 
 **Gestão do Dono (Fase 2):** `vehicle_blocks` (dias indisponíveis; "até" inclusive), `vehicle_expenses` (despesas por veículo). Novas colunas: `vehicles.reservation_mode` ('instant' ou 'request'), `vehicles.odometer_km`, `bookings.owner_decision` ('aguarda', 'aceite', 'recusado'), `bookings.owner_decided_at`, `bookings.owner_decision_note`.
 
+**Equipas de empresa (Fase 2B):** `business_members` (liga um utilizador `operador` à empresa de um Dono: `owner_id`, `user_id` único, `role` = admin_empresa / gestor_frota / operador_reservas / motorista, `status` ativo/suspenso, `invited_by`). Nova coluna `bookings.assigned_driver_id` (motorista da equipa atribuído à viagem).
+
 **SmartMatch:** `smartmatch_requests` — cada pesquisa (critérios em JSON, veículos recomendados/possíveis). Não guarda dados pessoais além do id do utilizador, quando autenticado.
 
 **Sistema:** `app_meta` — versão do esquema (as migrações só correm quando o esquema muda).
@@ -56,7 +58,7 @@ users ──┬─< vehicles (owner_id) ──┬─< vehicle_photos
 bookings ──< payments, messages, inspections, reviews, fines, ledger_entries
 ```
 
-Regra de ouro do sistema: um Dono só vê e altera o que tem `owner_id` igual ao seu; o Admin vê tudo.
+Regra de ouro do sistema: um Dono — ou um funcionário da sua empresa, dentro das permissões da função — só vê e altera o que tem `owner_id` igual ao do Dono; o Admin vê tudo.
 
 ## O que NÃO está na base de dados (importante)
 

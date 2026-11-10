@@ -1369,6 +1369,7 @@ const NAV = {
     ["messages","Mensagens", `<path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/>`],
     ["reviews","Avaliações", `<path d="M12 3l2.6 5.6 6 .8-4.4 4.2 1.1 6-5.3-3-5.3 3 1.1-6-4.4-4.2 6-.8z"/>`],
     ["location","Localização", `<path d="M12 21s7-6.5 7-12a7 7 0 1 0-14 0c0 5.5 7 12 7 12z"/><circle cx="12" cy="9" r="2.5"/>`],
+    ["team","Equipa", `<circle cx="9" cy="8" r="3.2"/><path d="M2.5 20c0-3.6 3-6 6.5-6s6.5 2.4 6.5 6M16 8.5a3 3 0 1 1 4 2.8M21.5 20c0-2.7-1.8-4.7-4-5.5"/>`],
     ["profile","Perfil / Cadastro", `<circle cx="12" cy="8" r="4"/><path d="M4 21c0-4 3.5-7 8-7s8 3 8 7"/>`],
   ],
   cliente: [
@@ -1378,6 +1379,28 @@ const NAV = {
   visitante: [
     ["smartmatch","Encontrar veículo"], ["browse","Veículos"],
   ]
+};
+// RideMatch Business: cada função da equipa só vê o que pode usar (o servidor volta a verificar tudo)
+const NAV_PERM = {dashboard:'dashboard', profitability:'finance.reports', wallet:'finance.wallet', vehicles:'vehicles.view',
+  bookings:'bookings.view', calendar:'calendar', maintenance:'maintenance', fines:'fines', payments:'bookings.manage',
+  messages:'messages', reviews:'reviews', location:'location.view', team:'members'};
+function teamInfo(){ return (state.user && state.user.team) || null; }
+function can(perm){ const t = teamInfo(); return !t || (t.permissions||[]).includes(perm); }
+function isTeamMember(){ const t = teamInfo(); return !!(t && t.member); }
+function isDriver(){ const t = teamInfo(); return !!(t && t.role==='motorista'); }
+function navItemsFor(role){
+  if(role !== 'operador') return NAV[role];
+  const t = teamInfo();
+  if(t && !t.active) return NAV.operador.filter(([id])=> id==='profile').map(it=> ['profile','O meu perfil',it[2]]);
+  return NAV.operador.filter(([id])=> id==='profile' ? true : id==='team' ? !!(t && t.is_company) && can('members') : can(NAV_PERM[id]))
+    .map(it=> it[0]==='profile' && isTeamMember() ? ['profile','O meu perfil',it[2]]
+            : it[0]==='bookings' && isDriver() ? ['bookings','As minhas viagens',it[2]] : it);
+}
+const TEAM_ROLE_HELP = {
+  admin_empresa: 'Tudo menos o cadastro da empresa: frota, reservas, finanças, carteira e equipa.',
+  gestor_frota: 'Veículos, reservas, calendário, manutenção e rentabilidade. Sem carteira nem equipa.',
+  operador_reservas: 'Reservas, calendário, inspeções e mensagens. Sem finanças nem edição de veículos.',
+  motorista: 'Só as viagens que lhe forem atribuídas: iniciar/concluir, inspeções, chat e GPS.',
 };
 const GUEST = {role:'visitante', name:'Visitante', id:null};
 function isGuest(){ return !!(state.user && state.user.role==='visitante'); }
@@ -1420,7 +1443,7 @@ function enterApp(startView){
     document.getElementById('sidebar').classList.remove('hidden');
     document.getElementById('topbarClient').classList.add('hidden');
     document.getElementById('topbarAdmin').classList.remove('hidden');
-    const items = NAV[role];
+    const items = navItemsFor(role);
     document.getElementById('sidebarNav').innerHTML = items.map(([id,label,icon])=>`
       <button class="navitem" data-view="${id}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">${icon}</svg>${label}</button>`).join('');
     document.getElementById('sidebarNav').querySelectorAll('button').forEach(b=> b.onclick=()=>{ setView(b.dataset.view); document.getElementById('sidebar').classList.remove('open'); });
@@ -1438,7 +1461,9 @@ async function setView(view){
   state.view = view;
   setActiveNav(view);
   if(window.__viewRefreshTimer){ clearInterval(window.__viewRefreshTimer); window.__viewRefreshTimer = null; }
-  const titles = {smartmatch:"Encontrar veículo", dashboard:"Painel", profitability:"Rentabilidade", overview:"Visão geral", vehicles:"Frota de veículos", bookings:"Reservas", calendar:"Calendário de ocupação", maintenance:"Manutenção da frota", customers:"Clientes", operators:"Donos", payouts:"Levantamentos", wallet:"A minha carteira", fines:"Multas & infrações", payments:"Pagamentos", coupons:"Cupões & descontos", messages:"Mensagens", emails:"Registo de emails", reviews:"Avaliações", location:"Localização em tempo real", security:"Segurança & auditoria", docrules:"Regras de documentos", browse:"Veículos disponíveis", mybookings:"Minhas reservas", myfines:"Minhas multas", profile:"Perfil"};
+  const titles = {smartmatch:"Encontrar veículo", dashboard:"Painel", profitability:"Rentabilidade", overview:"Visão geral", vehicles:"Frota de veículos", bookings:"Reservas", calendar:"Calendário de ocupação", maintenance:"Manutenção da frota", customers:"Clientes", operators:"Donos", payouts:"Levantamentos", wallet:"A minha carteira", fines:"Multas & infrações", payments:"Pagamentos", coupons:"Cupões & descontos", messages:"Mensagens", emails:"Registo de emails", reviews:"Avaliações", location:"Localização em tempo real", security:"Segurança & auditoria", docrules:"Regras de documentos", team:"Equipa da empresa", browse:"Veículos disponíveis", mybookings:"Minhas reservas", myfines:"Minhas multas", profile:"Perfil"};
+  if(isDriver()) titles.bookings = "As minhas viagens";
+  if(isTeamMember()) titles.profile = "O meu perfil";
   const pt = document.getElementById('pageTitle'); if(pt) pt.textContent = titles[view]||"";
   const content = document.getElementById('content');
   content.innerHTML = `<div class="empty">A carregar…</div>`;
@@ -2431,8 +2456,12 @@ window.contestFine = async (id)=>{
 };
 RENDERERS.profile = async (el)=>{
   const u = state.user;
-  if(u.role !== 'operador'){
-    el.innerHTML = `<div class="sectionhead"><div><h2>Perfil</h2><p>${esc(u.email)}</p></div></div>
+  if(u.role !== 'operador' || isTeamMember()){
+    const t = isTeamMember() ? u.team : null;
+    el.innerHTML = `<div class="sectionhead"><div><h2>${t ? 'O meu perfil' : 'Perfil'}</h2><p>${esc(u.email)}</p></div></div>
+    ${t ? `<div class="card notice" style="max-width:560px;">${t.active
+        ? `Faz parte da equipa de <b>${esc(t.company||'')}</b> como <b>${esc(t.role_label)}</b>. ${esc(TEAM_ROLE_HELP[t.role]||'')}`
+        : `O seu acesso à equipa de <b>${esc(t.company||'')}</b> está suspenso. Fale com o responsável da empresa.`}</div>` : ''}
     <div class="card" style="max-width:560px;">
       <label class="field-label">Nome completo</label><input class="input" id="me_name" maxlength="120" value="${esc(u.name)}">
       <label class="field-label">Telefone</label>${phoneFieldHtml('me_phone', u.phone)}
@@ -2449,8 +2478,8 @@ RENDERERS.profile = async (el)=>{
                      [V.place(el.querySelector('#me_city').value, 'a cidade', false), 'me_city'],
                      [lic ? docError('carta_conducao', lic.value, false) : null, 'me_license']], errBox, el)) return;
       try{
-        state.user = await api('/api/me', {method:'PUT', body:JSON.stringify({name: el.querySelector('#me_name').value,
-          phone: phoneFieldValue('me_phone'), city: el.querySelector('#me_city').value, license_number: lic ? lic.value : undefined})});
+        state.user = {...state.user, ...await api('/api/me', {method:'PUT', body:JSON.stringify({name: el.querySelector('#me_name').value,
+          phone: phoneFieldValue('me_phone'), city: el.querySelector('#me_city').value, license_number: lic ? lic.value : undefined})})};
         document.getElementById('avatarLetter').textContent = state.user.name.charAt(0).toUpperCase();
         toast('Perfil atualizado.');
       }catch(err){ showFormError(errBox, err, {name:'me_name', phone:'me_phone_num', city:'me_city', license_number:'me_license'}, el); }
@@ -2622,19 +2651,19 @@ RENDERERS.dashboard = async (el)=>{
       <div style="text-align:right;"><b>${when}</b><br><span class="sub" style="margin:0;">${fmtPeriod(b.start_date, b.end_date).replace(/<br>.*/,'')}</span></div></div>`;
   el.innerHTML = `
   <div class="sectionhead"><div><h2>Olá, ${esc(state.user.name.split(' ')[0])}</h2><p>Resumo da sua frota hoje.</p></div>
-    <button class="btn-primary" onclick="setView('vehicles')">Gerir veículos</button></div>
+    ${can('vehicles.view') ? `<button class="btn-primary" onclick="setView('vehicles')">Gerir veículos</button>` : ''}</div>
   <div class="kpis">
     <div class="kpi"><b>${v.available_today}</b><span>Disponíveis hoje · de ${v.total} veículos</span></div>
     <div class="kpi"><b>${v.on_trip}</b><span>Em viagem agora</span></div>
     <div class="kpi"><b>${dsh.requests.length}</b><span>Pedidos à espera da sua resposta</span></div>
-    <div class="kpi blue"><b>MT ${money(dsh.income_month)}</b><span>Recebido este mês (líquido)</span></div>
+    ${dsh.can_see_income ? `<div class="kpi blue"><b>MT ${money(dsh.income_month)}</b><span>Recebido este mês (líquido)</span></div>` : ''}
   </div>
   ${v.pending_approval ? `<div class="card notice">${IC.alert} ${v.pending_approval} veículo${v.pending_approval===1?'':'s'} ainda não publicado${v.pending_approval===1?'':'s'} — veja o que falta em <a href="#" onclick="setView('vehicles'); return false;">Veículos</a>.</div>` : ''}
   <div class="dash-grid">
     <div class="card"><h3 class="card-title">Pedidos à espera de resposta</h3>
       ${dsh.requests.length ? dsh.requests.map(b=> `<div class="maint-row"><div><b>${esc(b.vehicle_name)}</b> · ${esc(b.customer_name)}<br>
         <span class="sub" style="margin:0;">${fmtPeriod(b.start_date, b.end_date).replace(/<br>.*/,'')}</span></div>
-        <div><button class="btn-mini solid-ok" onclick="decideBooking(${b.id}, 'aceite')">Aceitar</button> <button class="btn-mini danger" onclick="decideBooking(${b.id}, 'recusado')">Recusar</button></div></div>`).join('')
+        ${can('bookings.manage') ? `<div><button class="btn-mini solid-ok" onclick="decideBooking(${b.id}, 'aceite')">Aceitar</button> <button class="btn-mini danger" onclick="decideBooking(${b.id}, 'recusado')">Recusar</button></div>` : ''}</div>`).join('')
         : '<p class="sub">Nenhum pedido pendente.</p>'}
       ${dsh.awaiting_payment ? `<p class="sub" style="margin-top:8px;">${dsh.awaiting_payment} reserva${dsh.awaiting_payment===1?'':'s'} à espera de pagamento do cliente.</p>` : ''}
     </div>
@@ -2780,7 +2809,7 @@ RENDERERS.vehicles = async (el)=>{
   el.innerHTML = `
   <div class="sectionhead">
     <div><h2>Frota de veículos</h2><p>${vehicles.length} veículos registados.</p></div>
-    <button class="btn-primary" id="addVehicleBtn">+ Adicionar veículo</button>
+    ${can('vehicles.manage') ? `<button class="btn-primary" id="addVehicleBtn">+ Adicionar veículo</button>` : ''}
   </div>
   <div class="card">
     <table><thead><tr><th>Veículo</th><th>Matrícula</th><th>Categoria</th><th>Specs</th><th>Local</th><th>Preço/dia</th><th>Estado</th><th>Aprovação</th><th></th></tr></thead>
@@ -2792,19 +2821,19 @@ RENDERERS.vehicles = async (el)=>{
       <td class="mono">MT ${money(v.price_per_day)}</td><td>${badge(v.status)}</td>
       <td>${approvalBadge(v)}</td>
       <td style="display:flex; gap:6px; align-items:center; flex-wrap:wrap;">
-        <select class="input" style="padding:5px 8px; font-size:12.5px;" onchange="changeVehicleStatus(${v.id}, this.value)">
+        ${can('vehicles.manage') ? `<select class="input" style="padding:5px 8px; font-size:12.5px;" onchange="changeVehicleStatus(${v.id}, this.value)">
           ${['disponivel','alugado','manutencao'].map(s=>`<option value="${s}" ${s===v.status?'selected':''}>${STATUS_LABEL[s]}</option>`).join('')}
         </select>
         <button class="btn-mini" onclick="openEditVehicle(${v.id})">Editar</button>
-        <button class="btn-mini" onclick="openManagePhotos(${v.id}, '${jsAttrEscape(v.name)}')">Fotos</button>
-        <button class="btn-mini" onclick="openShareLocation(${v.id}, '${jsAttrEscape(v.name)}')">${IC.pin}GPS</button>
-        <button class="btn-mini" onclick="openBlocks(${v.id}, '${jsAttrEscape(v.name)}')">Datas</button>
+        <button class="btn-mini" onclick="openManagePhotos(${v.id}, '${jsAttrEscape(v.name)}')">Fotos</button>` : ''}
+        ${can('location.share') ? `<button class="btn-mini" onclick="openShareLocation(${v.id}, '${jsAttrEscape(v.name)}')">${IC.pin}GPS</button>` : ''}
+        ${can('vehicles.manage') ? `<button class="btn-mini" onclick="openBlocks(${v.id}, '${jsAttrEscape(v.name)}')">Datas</button>` : ''}
         ${isAdmin && v.approval_status!=='approved' ? `<button class="btn-mini solid-ok" onclick="approveVehicle(${v.id})">Aprovar</button>` : ''}
         ${isAdmin && v.approval_status!=='rejected' ? `<button class="btn-mini danger" onclick="rejectVehiclePrompt(${v.id})">Rejeitar</button>` : ''}
       </td>
     </tr>`).join('')}</tbody></table>
   </div>`;
-  document.getElementById('addVehicleBtn').onclick = ()=> openAddVehicle();
+  const addBtn = document.getElementById('addVehicleBtn'); if(addBtn) addBtn.onclick = ()=> openAddVehicle();
 };
 const BLOCK_REASON_LABEL = {uso_pessoal:'Uso pessoal', manutencao:'Manutenção', outro:'Outro'};
 window.openBlocks = (vid, vname)=>{
@@ -3322,25 +3351,38 @@ RENDERERS.emails = async (el)=>{
 RENDERERS.bookings = async (el)=>{
   const rows = await api('/api/bookings');
   const isAdmin = state.user.role === 'admin';
-  el.innerHTML = `<div class="sectionhead"><div><h2>Reservas</h2><p>${rows.length} reservas no total. Uma reserva só fica <b>confirmada</b> depois de paga.</p></div></div>
+  const manage = can('bookings.manage'), driver = isDriver();
+  const t = teamInfo();
+  const drivers = !isAdmin && manage && t && t.is_company && rows.some(b=> b.with_driver) ? await api('/api/business/drivers').catch(()=>[]) : [];
+  const driverCell = (b)=>{
+    if(!b.with_driver) return '';
+    if(drivers.length && ['pendente','confirmada','em_curso'].includes(b.status))
+      return `<br><select class="input" style="padding:4px 6px; font-size:12px; margin-top:4px;" title="Motorista da equipa" onchange="assignDriver(${b.id}, this.value)">
+        <option value="">— Atribuir motorista —</option>${drivers.map(d=>`<option value="${d.id}" ${d.id===b.assigned_driver_id?'selected':''}>${esc(d.name)}</option>`).join('')}</select>`;
+    return b.driver_name ? `<br><span style="font-size:12px;color:var(--text-soft);">Motorista: ${esc(b.driver_name)}</span>`
+      : (manage && t && t.is_company && ['pendente','confirmada'].includes(b.status) ? `<br><span class="badge warn" style="margin-top:4px;">Sem motorista atribuído</span>` : '');
+  };
+  el.innerHTML = `<div class="sectionhead"><div><h2>${driver ? 'As minhas viagens' : 'Reservas'}</h2><p>${driver
+      ? 'Viagens que lhe foram atribuídas. Faça a inspeção na entrega e na devolução.'
+      : `${rows.length} reservas no total. Uma reserva só fica <b>confirmada</b> depois de paga.`}</p></div></div>
   <div class="card">${rows.length? `<table><thead><tr><th>Cliente</th><th>Veículo</th><th>Período</th><th>Modalidade</th><th>Total</th><th>Estado</th><th></th></tr></thead><tbody>
   ${rows.map(b=>`<tr><td>${esc(b.customer_name)}${b.customer_phone?`<br><span class="nowrap" style="color:var(--text-soft);font-size:12px;">${esc(b.customer_phone)}</span>`:''}</td><td>${esc(b.vehicle_name)}<br><span class="nowrap" style="color:var(--text-soft);font-size:12px;">${esc(b.plate)}</span></td>
   <td>${fmtPeriod(b.start_date, b.end_date)}${b.delivery_requested?`<br><span class="badge warn" style="margin-top:4px;">${IC.truck}Entregar em: ${esc(b.delivery_address)}</span>`:''}${b.coupon_code?`<br><span class="badge ok" style="margin-top:4px;">Cupão ${esc(b.coupon_code)}</span>`:''}</td>
-  <td>${b.with_driver? `Com motorista${b.driver_fee_amount>0?` <span style="color:var(--text-soft);font-size:12px;">(+MT ${money(b.driver_fee_amount)})</span>`:''}` : `Sem motorista${b.driver_license_number?`<br><span class="mono" style="color:var(--text-soft);font-size:12px;">Carta: ${esc(b.driver_license_number)}</span>`:''}`}</td>
+  <td>${b.with_driver? `Com motorista${b.driver_fee_amount>0?` <span style="color:var(--text-soft);font-size:12px;">(+MT ${money(b.driver_fee_amount)})</span>`:''}${driverCell(b)}` : `Sem motorista${b.driver_license_number?`<br><span class="mono" style="color:var(--text-soft);font-size:12px;">Carta: ${esc(b.driver_license_number)}</span>`:''}`}</td>
   <td class="nowrap"><b>MT ${money(b.total_price-b.discount_amount+b.delivery_fee+(b.driver_fee_amount||0))}</b><br><span style="font-size:11.5px;color:var(--text-soft);">+ caução MT ${money(b.deposit_amount)}</span></td>
   <td>${badge(b.status)}${b.payment_in_review?'<br><span class="badge warn" style="margin-top:4px;">Pagamento em verificação</span>':''}${b.status==='pendente' && b.owner_decision==='aguarda'?'<br><span class="badge warn" style="margin-top:4px;">Aguarda a sua resposta</span>':''}${b.status==='pendente' && b.owner_decision==='aceite'?'<br><span class="badge ok" style="margin-top:4px;">Aceite — aguarda pagamento</span>':''}${b.trip_started_at?`<br><span style="font-size:11px;color:var(--text-soft);">Iniciada ${esc(fmtDateTime(b.trip_started_at))}</span>`:''}${b.trip_ended_at?`<br><span style="font-size:11px;color:var(--text-soft);">Concluída ${esc(fmtDateTime(b.trip_ended_at))}</span>`:''}</td>
   <td style="white-space:nowrap;">
-    ${b.status==='pendente' && b.owner_decision==='aguarda' ? `<button class="btn-mini solid-ok" onclick="decideBooking(${b.id}, 'aceite')">${IC.check}Aceitar</button>
+    ${manage && b.status==='pendente' && b.owner_decision==='aguarda' ? `<button class="btn-mini solid-ok" onclick="decideBooking(${b.id}, 'aceite')">${IC.check}Aceitar</button>
       <button class="btn-mini danger" onclick="decideBooking(${b.id}, 'recusado')">Recusar</button>` : ''}
     ${b.status==='confirmada' ? `<button class="btn-mini solid-ok" onclick="changeBookingStatus(${b.id}, 'em_curso')">${IC.play}Iniciar viagem</button>` : ''}
     ${['confirmada','em_curso','concluida'].includes(b.status) ? `<button class="btn-mini" onclick="openInspections(${b.id}, true)">Inspeção</button>` : ''}
     ${b.status==='em_curso' ? `<button class="btn-mini solid-primary" onclick="changeBookingStatus(${b.id}, 'concluida')">${IC.flag}Concluir (devolução)</button>` : ''}
-    ${['pendente','confirmada'].includes(b.status) ? `<button class="btn-mini danger" onclick="openCancelBooking(${b.id}, ${b.status==='confirmada'})">Cancelar</button>` : ''}
-    ${b.status==='concluida' && b.deposit_status==='pendente' ? `<button class="btn-mini" onclick="openDepositModal(${b.id}, ${b.deposit_amount})">Caução</button>` : ''}
+    ${manage && ['pendente','confirmada'].includes(b.status) ? `<button class="btn-mini danger" onclick="openCancelBooking(${b.id}, ${b.status==='confirmada'})">Cancelar</button>` : ''}
+    ${manage && b.status==='concluida' && b.deposit_status==='pendente' ? `<button class="btn-mini" onclick="openDepositModal(${b.id}, ${b.deposit_amount})">Caução</button>` : ''}
     ${isAdmin ? `<select class="input" style="padding:5px 8px; font-size:12.5px; margin-top:4px;" title="Admin: forçar estado" onchange="changeBookingStatus(${b.id}, this.value)">
       ${['pendente','confirmada','em_curso','concluida','cancelada'].map(s=>`<option value="${s}" ${s===b.status?'selected':''}>${STATUS_LABEL[s]}</option>`).join('')}
     </select>` : ''}
-    ${b.status!=='pendente' ? `<button class="btn-mini" style="margin-top:6px;" onclick="openReceipt(${b.id})">Comprovativo</button>` : ''}
+    ${!driver && b.status!=='pendente' ? `<button class="btn-mini" style="margin-top:6px;" onclick="openReceipt(${b.id})">Comprovativo</button>` : ''}
     <button class="btn-mini" style="margin-top:6px;" onclick="openChat(${b.id}, '${jsAttrEscape(b.vehicle_name)}')">${IC.chat}Chat</button>
   </td></tr>`).join('')}</tbody></table>` : '<div class="empty">Sem reservas.</div>'}</div>`;
 };
@@ -3448,6 +3490,84 @@ window.openDepositModal = (bid, amount)=>{
   backdrop.querySelector('#dp_keep').onclick = ()=> send('retida');
   backdrop.querySelector('#dp_return').onclick = ()=> send('devolvida');
   backdrop.querySelector('#dp_close').onclick = ()=> backdrop.remove();
+};
+
+window.assignDriver = async (bid, driverId)=>{
+  try{
+    await api(`/api/bookings/${bid}/driver`, {method:'PUT', body:JSON.stringify({driver_id: driverId ? Number(driverId) : null})});
+    toast(driverId ? 'Motorista atribuído e notificado.' : 'Motorista retirado da reserva.');
+  }catch(err){ toast(err.message, true); }
+  setView('bookings');
+};
+
+/* ================= BUSINESS — Equipa da empresa ================= */
+RENDERERS.team = async (el)=>{
+  const data = await api('/api/business/members');
+  const meIsOwner = teamInfo() && teamInfo().role === 'dono';
+  const roles = Object.entries(data.roles).filter(([k])=> meIsOwner || k !== 'admin_empresa');
+  const locked = (m)=> m.user_id === state.user.id || (m.role === 'admin_empresa' && !meIsOwner);
+  el.innerHTML = `<div class="sectionhead"><div><h2>Equipa de ${esc(data.company)}</h2>
+      <p>Cada pessoa entra com a sua conta e só vê o que a função permite. Os dados da empresa nunca são partilhados com outras empresas.</p></div>
+    <button class="btn-primary" id="addMemberBtn">+ Adicionar funcionário</button></div>
+  <div class="card">${data.members.length ? `<table><thead><tr><th>Nome</th><th>Contacto</th><th>Função</th><th>Acesso</th><th></th></tr></thead><tbody>
+    ${data.members.map(m=>`<tr><td><b>${esc(m.name)}</b></td>
+      <td>${esc(m.email)}${m.phone?`<br><span class="nowrap" style="color:var(--text-soft);font-size:12px;">${esc(m.phone)}</span>`:''}</td>
+      <td>${locked(m) ? esc(data.roles[m.role]||m.role) : `<select class="input" style="padding:5px 8px; font-size:12.5px;" onchange="updateMember(${m.user_id}, {role:this.value})">
+        ${roles.map(([k,l])=>`<option value="${k}" ${k===m.role?'selected':''}>${esc(l)}</option>`).join('')}</select>`}
+        <div style="font-size:11.5px;color:var(--text-soft);margin-top:3px;max-width:260px;">${esc(TEAM_ROLE_HELP[m.role]||'')}</div></td>
+      <td>${badge(m.status)}</td>
+      <td>${locked(m) ? '' : (m.status==='ativo'
+        ? `<button class="btn-mini danger" onclick="updateMember(${m.user_id}, {status:'suspenso'}, 'Suspender o acesso de ${jsAttrEscape(m.name)}? Deixa de conseguir entrar no painel da empresa.')">Suspender</button>`
+        : `<button class="btn-mini solid-ok" onclick="updateMember(${m.user_id}, {status:'ativo'})">Reativar</button>`)}</td></tr>`).join('')}
+  </tbody></table>` : `<div class="empty">Ainda não tem funcionários. Adicione o gestor de frota, quem trata das reservas e os motoristas.</div>`}</div>`;
+  el.querySelector('#addMemberBtn').onclick = ()=> openAddMember(roles);
+};
+window.updateMember = async (userId, change, confirmMsg)=>{
+  if(confirmMsg && !confirm(confirmMsg)){ setView('team'); return; }
+  try{ await api(`/api/business/members/${userId}`, {method:'PUT', body:JSON.stringify(change)}); toast('Equipa atualizada.'); }
+  catch(err){ toast(err.message, true); }
+  setView('team');
+};
+function tempPassword(){
+  const a = 'abcdefghjkmnpqrstuvwxyz', n = '23456789';
+  const pick = (s, k)=> Array.from(crypto.getRandomValues(new Uint32Array(k)), x=> s[x % s.length]).join('');
+  return pick(a.toUpperCase(),1) + pick(a,5) + pick(n,4);
+}
+window.openAddMember = (roles)=>{
+  const backdrop = document.createElement('div'); backdrop.className='modal-backdrop';
+  backdrop.innerHTML = `<div class="modal"><h3>Adicionar funcionário</h3>
+    <div class="sub">Cria a conta de acesso do funcionário. Entregue-lhe a senha temporária pessoalmente; ele pode mudá-la em "Esqueceu a senha?".</div>
+    <label class="field-label">Nome completo</label><input class="input" id="tm_name" maxlength="120">
+    <label class="field-label">Email de trabalho</label><input class="input" id="tm_email" type="email" maxlength="160">
+    <label class="field-label">Telefone</label>${phoneFieldHtml('tm_phone', '')}
+    <label class="field-label">Função</label>
+    <select class="input" id="tm_role">${roles.map(([k,l])=>`<option value="${k}">${esc(l)}</option>`).join('')}</select>
+    <div class="sub" id="tm_role_help" style="margin-top:6px;"></div>
+    <label class="field-label">Senha temporária</label>
+    <div style="display:flex; gap:8px;"><input class="input mono" id="tm_pwd" maxlength="64" value="${tempPassword()}"><button type="button" class="btn-mini" id="tm_gen">Gerar outra</button></div>
+    <div id="tm_error" class="auth-error hidden" style="margin-top:10px;"></div>
+    <div style="display:flex; gap:10px; margin-top:18px;"><button class="btn-ghost" style="flex:1" id="tm_cancel">Cancelar</button><button class="btn-primary" style="flex:1" id="tm_save">Criar acesso</button></div>
+  </div>`;
+  document.body.appendChild(backdrop);
+  const $ = (id)=> backdrop.querySelector('#'+id);
+  const help = ()=> $('tm_role_help').textContent = TEAM_ROLE_HELP[$('tm_role').value] || '';
+  $('tm_role').onchange = help; help();
+  $('tm_gen').onclick = ()=> $('tm_pwd').value = tempPassword();
+  $('tm_cancel').onclick = ()=> backdrop.remove();
+  $('tm_save').onclick = async ()=>{
+    const errBox = $('tm_error'); errBox.classList.add('hidden');
+    if(firstError([[V.name($('tm_name').value), 'tm_name'], [V.email($('tm_email').value), 'tm_email'],
+                   [V.phone('tm_phone'), 'tm_phone_num'], [V.password($('tm_pwd').value), 'tm_pwd']], errBox, backdrop)) return;
+    $('tm_save').disabled = true;
+    try{
+      await api('/api/business/members', {method:'POST', body:JSON.stringify({name: $('tm_name').value.trim(), email: $('tm_email').value.trim(),
+        phone: phoneFieldValue('tm_phone'), role: $('tm_role').value, password: $('tm_pwd').value})});
+      const email = $('tm_email').value.trim(), pwd = $('tm_pwd').value, who = $('tm_name').value.trim();
+      backdrop.remove();
+      infoModal('Acesso criado', `Entregue estes dados a <b>${esc(who)}</b>:<br><br>Email: <b>${esc(email)}</b><br>Senha temporária: <b class="mono">${esc(pwd)}</b><br><br>Deve entrar como <b>Dono</b> (o painel adapta-se à função).`);
+      setView('team');
+    }catch(err){ $('tm_save').disabled = false; showFormError(errBox, err, {name:'tm_name', email:'tm_email', phone:'tm_phone_num', password:'tm_pwd', role:'tm_role'}, backdrop); }
+  };
 };
 
 RENDERERS.customers = async (el)=>{

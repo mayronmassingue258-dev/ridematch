@@ -1,5 +1,27 @@
 # Changelog
 
+## RideMatch 2.0 — Fase 2B: RideMatch Business (Novembro 2026)
+
+**Novo**
+- Equipas para Donos do tipo empresa: menu *Equipa* para criar funcionários (senha temporária),
+  mudar a função e suspender/reativar o acesso.
+- Funções com permissões verificadas no servidor: Administrador da empresa, Gestor de frota,
+  Operador de reservas e Motorista. O menu e os botões adaptam-se à função.
+- Atribuição de motoristas às reservas com motorista (sem sobreposição de viagens; o motorista é notificado).
+- Vista "As minhas viagens" para motoristas: só as viagens que lhe foram atribuídas, com inspeções, chat e GPS
+  do veículo dessa viagem.
+- A equipa recebe as notificações de novas reservas, cancelamentos e mensagens dos clientes.
+
+**Segurança**
+- Todas as rotas de Dono passaram a usar a frota da empresa (`fleet_owner_id`) e uma regra de permissão por
+  endpoint; o servidor não arranca se faltar uma regra.
+- Os funcionários não aparecem na lista de Donos do administrador; o motorista não vê pagamentos,
+  comprovativos, receitas nem a carteira.
+
+**Base de dados (migração automática, só aditiva):** tabela `business_members`; coluna `bookings.assigned_driver_id`.
+
+**Testes:** +10 de integração (funções, permissões, motoristas, suspensão, isolamento entre empresas).
+
 ## RideMatch 2.0 — Fase 2A: RideMatch Owner (Novembro 2026)
 
 **Novo**

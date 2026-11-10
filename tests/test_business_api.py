@@ -62,7 +62,7 @@ def test_so_empresas_tem_equipa_e_validacao(biz):
                "phone": "+258 84 777 2222", "password": "123", "role": "gestor_frota"})
     assert r.status_code == 400 and r.get_json()["field"] == "password"
     lst = c.get("/api/business/members", headers=biz["owner"]).get_json()
-    assert len(lst["members"]) == 5 and lst["company"] == "Sara Nhantumbo"
+    assert len(lst["members"]) == 5 and lst["company"] == "Frota Sul, Lda"
 
 
 def test_login_traz_funcao_e_permissoes(biz):
@@ -110,6 +110,7 @@ def test_motorista_so_ve_viagens_atribuidas(biz):
     assert ids(c.get("/api/vehicles", headers=drv).get_json()) == [biz["vid"]]
     assert c.get(f"/api/vehicles/{biz['vid']}/location", headers=drv).status_code == 200
     assert c.get("/api/owner/dashboard", headers=drv).status_code == 403
+    assert c.get("/api/payments", headers=drv).status_code == 403                       # valores pagos não
     assert c.put(f"/api/bookings/{bid}/status", headers=drv, json={"status": "cancelada"}).status_code == 403
     assert c.put(f"/api/bookings/{bid}/status", headers=drv, json={"status": "em_curso"}).status_code == 200
     # o mesmo motorista não pode ter duas viagens sobrepostas

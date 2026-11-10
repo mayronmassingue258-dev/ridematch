@@ -45,6 +45,27 @@ depois de entrar, a reserva continua com as datas e a opção de motorista já p
 - **Despesas** por veículo (combustível, seguro, pneus, taxas…) e **relatórios CSV** (reservas e
   rentabilidade) prontos para Excel em português.
 
+## RideMatch Business — equipas de empresa
+
+Disponível para Donos do tipo **empresa** (menu *Equipa*). O Dono cria a conta de cada funcionário com
+uma senha temporária; cada pessoa entra com o seu email (como "Dono") e o painel mostra só o que a sua
+função permite. O servidor verifica cada pedido — esconder botões é só conforto.
+
+| Função | O que pode fazer |
+|---|---|
+| Dono | Tudo, incluindo o cadastro/KYC da empresa |
+| Administrador da empresa | Tudo menos o cadastro da empresa; não cria nem altera outros administradores |
+| Gestor de frota | Veículos, reservas, calendário, manutenção, rentabilidade. Sem carteira nem equipa |
+| Operador de reservas | Reservas, calendário, inspeções, mensagens. Sem finanças nem edição de veículos |
+| Motorista | Só as viagens que lhe foram atribuídas: iniciar/concluir, inspeções, chat, GPS |
+
+- **Atribuir motorista:** nas *Reservas*, as reservas "com motorista" têm um seletor com os motoristas
+  ativos; o sistema impede o mesmo motorista em duas viagens sobrepostas e avisa-o por notificação.
+- **Suspender** um funcionário corta o acesso de imediato e retira-o das viagens futuras.
+- **Isolamento:** um funcionário só vê a frota da sua empresa; os funcionários não aparecem como Donos no
+  painel de administração. Cada endpoint de Dono tem uma regra de permissão — o servidor recusa arrancar
+  se algum endpoint novo ficar sem regra (`ENDPOINT_PERMISSIONS` em `app.py`).
+
 ## Testes
 
 ```bash

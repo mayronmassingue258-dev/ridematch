@@ -1569,7 +1569,7 @@ ENDPOINT_PERMISSIONS = {
     "assign_driver": "bookings.manage",
     "update_booking_status": "trips", "create_inspection": "inspections",
     "list_reviews": "reviews", "list_fines": "fines", "create_fine": "fines", "update_fine_status": "fines",
-    "list_payments": "bookings.view",
+    "list_payments": "bookings.manage",   # valores pagos: não é para o motorista
     "list_messages": "messages", "send_message": "messages", "list_conversations": "messages",
     "create_maintenance": "maintenance", "list_vehicle_maintenance": "maintenance", "upcoming_maintenance": "maintenance",
     "list_vehicle_blocks": "vehicles.view", "create_vehicle_block": "vehicles.manage",
@@ -2237,6 +2237,14 @@ def me():
     return jsonify(u)
 
 
+def company_display_name(owner_id):
+    """Nome comercial (ou firma) da empresa; para particulares, o nome do Dono."""
+    row = get_db().execute(
+        "SELECT u.name, c.trade_name, c.legal_name FROM users u LEFT JOIN companies c ON c.owner_id=u.id WHERE u.id=?",
+        (owner_id,)).fetchone()
+    return (row["trade_name"] or row["legal_name"] or row["name"]) if row else None
+
+
 def user_payload(user):
     """Dados do utilizador para o frontend (sem a senha), com a função na equipa quando é operador."""
     u = row_to_dict(user)
@@ -2248,7 +2256,7 @@ def user_payload(user):
         owner = get_db().execute("SELECT name, owner_type FROM users WHERE id=?", (ctx["owner_id"],)).fetchone()
         u["team"] = {"owner_id": ctx["owner_id"], "role": ctx["role"], "role_label": TEAM_ROLE_LABELS[ctx["role"]],
                      "permissions": sorted(ctx["perms"]), "member": ctx["member"], "active": ctx["active"],
-                     "company": owner["name"] if owner else None,
+                     "company": company_display_name(ctx["owner_id"]) if owner else None,
                      "is_company": bool(owner and owner["owner_type"] == "company")}
     return u
 
@@ -4838,7 +4846,7 @@ def list_team_members():
     rows = get_db().execute(
         "SELECT bm.id, bm.role, bm.status, bm.created_at, u.id AS user_id, u.name, u.email, u.phone FROM business_members bm "
         "JOIN users u ON u.id=bm.user_id WHERE bm.owner_id=? ORDER BY bm.status, u.name", (owner["id"],)).fetchall()
-    return jsonify({"company": owner["name"], "members": [row_to_dict(r) for r in rows],
+    return jsonify({"company": company_display_name(owner["id"]), "members": [row_to_dict(r) for r in rows],
                     "roles": {k: v for k, v in TEAM_ROLE_LABELS.items() if k != "dono"}})
 
 
@@ -4870,8 +4878,9 @@ def create_team_member():
                (owner["id"], user_id, role, g.current_user["id"]))
     db.commit()
     log_action(g.current_user["id"], "membro_criado", f"empresa={owner['id']} utilizador={user_id} função={role}")
-    send_email(email, f"Acesso à equipa {owner['name']} na RideMatch",
-               f"Olá {name},\n\n{g.current_user['name']} adicionou-o à equipa de {owner['name']} na RideMatch como "
+    company = company_display_name(owner["id"])
+    send_email(email, f"Acesso à equipa {company} na RideMatch",
+               f"Olá {name},\n\n{g.current_user['name']} adicionou-o à equipa de {company} na RideMatch como "
                f"{TEAM_ROLE_LABELS[role]}.\nEntre com este email e a senha temporária que lhe foi entregue, "
                f"e altere-a em 'Esqueceu a senha?'.\n\n— Equipa RideMatch")
     return jsonify({"id": user_id, "role": role}), 201
@@ -4907,7 +4916,7 @@ def update_team_member(member_user_id):
     db.commit()
     log_action(g.current_user["id"], "membro_atualizado", f"utilizador={member_user_id} função={role} estado={status}")
     notify(member_user_id, "Acesso à equipa atualizado",
-           f"A sua função em {owner['name']} é agora: {TEAM_ROLE_LABELS[role]}" + (" (acesso suspenso)." if status == "suspenso" else "."),
+           f"A sua função em {company_display_name(owner['id'])} é agora: {TEAM_ROLE_LABELS[role]}" + (" (acesso suspenso)." if status == "suspenso" else "."),
            "alerta" if status == "suspenso" else "info")
     return jsonify({"ok": True})
 

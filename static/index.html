@@ -533,6 +533,27 @@
   .avail-legend span{ display:inline-block; width:12px; height:12px; border-radius:3px; margin-right:-6px; }
   .avail-legend .free{ background:var(--ok-bg); border:1px solid var(--ok); }
   .avail-legend .busy{ background:var(--surface-2); border:1px solid var(--border); }
+
+  /* ================= OWNER: painel, rentabilidade, inspeções, calendário ================= */
+  .dash-grid{ display:grid; grid-template-columns:1fr 1fr; gap:18px; }
+  @media(max-width:900px){ .dash-grid{ grid-template-columns:1fr; } }
+  .card-title{ font-size:15px; margin-bottom:10px; }
+  .card-head{ display:flex; justify-content:space-between; align-items:center; gap:10px; flex-wrap:wrap; margin-bottom:10px; }
+  .card-head .card-title{ margin:0; }
+  .card.notice{ margin-bottom:18px; border-color:var(--warn); background:var(--warn-bg); color:var(--text); font-size:13.5px; }
+  .card.notice a{ color:var(--azure-600); font-weight:600; }
+  .period-bar{ display:flex; align-items:center; gap:8px; flex-wrap:wrap; }
+  .period-bar .input{ width:auto; padding:8px 10px; }
+  .util{ display:flex; align-items:center; gap:8px; min-width:120px; }
+  .util-bar{ flex:1; height:6px; background:var(--surface-2); border-radius:99px; overflow:hidden; }
+  .util-bar i{ display:block; height:100%; background:var(--azure-600); border-radius:99px; }
+  .util span{ font-size:12.5px; font-variant-numeric:tabular-nums; width:44px; text-align:right; }
+  .insp-item{ border:1px solid var(--border); border-radius:12px; padding:12px 14px; margin-top:10px; }
+  .insp-head{ display:flex; justify-content:space-between; align-items:center; }
+  .insp-facts{ display:flex; gap:14px; font-size:13px; margin-top:4px; color:var(--text-soft); }
+  .insp-notes{ font-size:13px; margin-top:6px; }
+  .cal-cell.busy.pendente{ background:repeating-linear-gradient(45deg, var(--azure-500), var(--azure-500) 3px, #9DB8FF 3px, #9DB8FF 6px); }
+  .cal-cell.blocked{ background:repeating-linear-gradient(45deg, var(--text-soft), var(--text-soft) 2px, var(--surface-2) 2px, var(--surface-2) 6px); }
 </style>
 </head>
 <body>
@@ -1317,6 +1338,7 @@ document.getElementById('menuBtn').onclick = ()=> document.getElementById('sideb
 const NAV = {
   admin: [
     ["overview","Visão geral", `<path d="M4 13h6V4H4v9zM14 20h6V4h-6v16zM4 20h6v-5H4v5z"/>`],
+    ["profitability","Rentabilidade", `<path d="M3 3v18h18"/><path d="M7 15l4-4 3 3 5-6"/>`],
     ["vehicles","Veículos", `<path d="M3 13l1.2-4.4A2 2 0 0 1 6.1 7h9.3a2 2 0 0 1 1.8 1.1L19 13v5a1 1 0 0 1-1 1h-1a1 1 0 0 1-1-1v-1H8v1a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1v-5z"/>`],
     ["bookings","Reservas", `<rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4"/>`],
     ["calendar","Calendário", `<rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4M8 15h.01M12 15h.01M16 15h.01"/>`],
@@ -1335,6 +1357,8 @@ const NAV = {
     ["docrules","Regras de documentos", `<path d="M9 2h6l5 5v13a2 2 0 0 1-2 2H9a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2z"/><path d="M9 12h6M9 16h6"/>`],
   ],
   operador: [
+    ["dashboard","Painel", `<path d="M4 13h6V4H4v9zM14 20h6V4h-6v16zM4 20h6v-5H4v5z"/>`],
+    ["profitability","Rentabilidade", `<path d="M3 3v18h18"/><path d="M7 15l4-4 3 3 5-6"/>`],
     ["wallet","A minha carteira", `<rect x="2" y="5" width="20" height="14" rx="2"/><path d="M2 10h20M7 15h4"/>`],
     ["vehicles","Veículos", `<path d="M3 13l1.2-4.4A2 2 0 0 1 6.1 7h9.3a2 2 0 0 1 1.8 1.1L19 13v5a1 1 0 0 1-1 1h-1a1 1 0 0 1-1-1v-1H8v1a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1v-5z"/>`],
     ["bookings","Reservas", `<rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4"/>`],
@@ -1414,7 +1438,7 @@ async function setView(view){
   state.view = view;
   setActiveNav(view);
   if(window.__viewRefreshTimer){ clearInterval(window.__viewRefreshTimer); window.__viewRefreshTimer = null; }
-  const titles = {smartmatch:"Encontrar veículo", overview:"Visão geral", vehicles:"Frota de veículos", bookings:"Reservas", calendar:"Calendário de ocupação", maintenance:"Manutenção da frota", customers:"Clientes", operators:"Donos", payouts:"Levantamentos", wallet:"A minha carteira", fines:"Multas & infrações", payments:"Pagamentos", coupons:"Cupões & descontos", messages:"Mensagens", emails:"Registo de emails", reviews:"Avaliações", location:"Localização em tempo real", security:"Segurança & auditoria", docrules:"Regras de documentos", browse:"Veículos disponíveis", mybookings:"Minhas reservas", myfines:"Minhas multas", profile:"Perfil"};
+  const titles = {smartmatch:"Encontrar veículo", dashboard:"Painel", profitability:"Rentabilidade", overview:"Visão geral", vehicles:"Frota de veículos", bookings:"Reservas", calendar:"Calendário de ocupação", maintenance:"Manutenção da frota", customers:"Clientes", operators:"Donos", payouts:"Levantamentos", wallet:"A minha carteira", fines:"Multas & infrações", payments:"Pagamentos", coupons:"Cupões & descontos", messages:"Mensagens", emails:"Registo de emails", reviews:"Avaliações", location:"Localização em tempo real", security:"Segurança & auditoria", docrules:"Regras de documentos", browse:"Veículos disponíveis", mybookings:"Minhas reservas", myfines:"Minhas multas", profile:"Perfil"};
   const pt = document.getElementById('pageTitle'); if(pt) pt.textContent = titles[view]||"";
   const content = document.getElementById('content');
   content.innerHTML = `<div class="empty">A carregar…</div>`;
@@ -2052,7 +2076,14 @@ window.openBooking = (vid, pre={})=>{
       if(r.discount_amount>0) label += ` − desconto MT ${money(r.discount_amount)}`;
       if(r.delivery_fee>0) label += ` + entrega MT ${money(r.delivery_fee)}`;
       label += ` + caução MT ${money(r.deposit_amount)})`;
-      openPaymentModal({booking_id:r.id, amount:r.grand_total, label, onDone:()=> setView('mybookings')});
+      if(r.requires_owner_approval){
+        infoModal('Pedido enviado ao Dono',
+          `O Dono de ${esc(v.name)} confirma a disponibilidade e responde em até ${Math.round(APP_CONFIG.owner_response_hours||24)} horas. `+
+          `Recebe uma notificação e só paga depois de o pedido ser aceite (total previsto: MT ${money(r.grand_total)}).`,
+          ()=> setView('mybookings'));
+      } else {
+        openPaymentModal({booking_id:r.id, amount:r.grand_total, label, onDone:()=> setView('mybookings')});
+      }
     }catch(err){
       showFormError(errBox, err, {driver_license_number:'bk_license', pickup_location:'bk_pickup', dropoff_location:'bk_dropoff', delivery_address:'bk_delivery_addr'}, backdrop);
       confirmBtn.disabled = false;
@@ -2171,10 +2202,11 @@ RENDERERS.mybookings = async (el)=>{
     <td>${b.with_driver? `Com motorista${b.driver_fee_amount>0?`<br><span style="color:var(--text-soft);font-size:12px;">+MT ${money(b.driver_fee_amount)}</span>`:''}` : 'Sem motorista'}</td>
     <td class="mono">MT ${money(b.total_price - (b.discount_amount||0) + (b.driver_fee_amount||0) + (b.delivery_fee||0))}</td>
     <td class="mono">MT ${money(b.deposit_amount)}<br>${b.status==='pendente'||b.status==='cancelada'?'':depositBadge(b)}</td>
-    <td>${badge(b.status)}${b.payment_in_review?'<br><span class="badge warn" style="margin-top:4px;">Pagamento em verificação</span>':''}${b.status==='cancelada' && b.cancel_reason?`<div style="font-size:11px;color:var(--text-soft);margin-top:3px;max-width:180px;">${esc(b.cancel_reason)}</div>`:''}</td>
+    <td>${badge(b.status)}${b.payment_in_review?'<br><span class="badge warn" style="margin-top:4px;">Pagamento em verificação</span>':''}${b.status==='pendente' && b.owner_decision==='aguarda'?'<br><span class="badge warn" style="margin-top:4px;">Aguarda resposta do Dono</span>':''}${b.status==='pendente' && b.owner_decision==='aceite'?'<br><span class="badge ok" style="margin-top:4px;">Aceite — pode pagar</span>':''}${b.status==='cancelada' && b.cancel_reason?`<div style="font-size:11px;color:var(--text-soft);margin-top:3px;max-width:180px;">${esc(b.cancel_reason)}</div>`:''}</td>
     <td style="white-space:nowrap;">
-    ${b.status==='pendente' && !b.payment_in_review ? `<button class="btn-mini" onclick='openPaymentModal({booking_id:${b.id}, amount:${due}, label:"Reserva de ${jsAttrEscape(b.vehicle_name)} (aluguer+caução)", onDone:()=>setView("mybookings")})'>Pagar</button>
-      <button class="btn-mini" onclick="openEditDates(${b.id}, '${esc(b.start_date)}', '${esc(b.end_date)}')">Alterar datas</button>` : ''}
+    ${b.status==='pendente' && !b.payment_in_review && b.owner_decision!=='aguarda' ? `<button class="btn-mini solid-primary" onclick='openPaymentModal({booking_id:${b.id}, amount:${due}, label:"Reserva de ${jsAttrEscape(b.vehicle_name)} (aluguer+caução)", onDone:()=>setView("mybookings")})'>Pagar</button>` : ''}
+    ${b.status==='pendente' && !b.payment_in_review && !b.owner_decision ? `<button class="btn-mini" onclick="openEditDates(${b.id}, '${esc(b.start_date)}', '${esc(b.end_date)}')">Alterar datas</button>` : ''}
+    ${['confirmada','em_curso','concluida'].includes(b.status) ? `<button class="btn-mini" onclick="openInspections(${b.id}, false)">Inspeções</button>` : ''}
     ${['pendente','confirmada'].includes(b.status) ? `<button class="btn-mini danger" onclick="openCancelBooking(${b.id}, ${b.status==='confirmada'})">Cancelar</button>` : ''}
     ${b.status==='em_curso' ? `<button class="btn-mini solid-danger" onclick="openVehicleLocation(${b.vehicle_id})">${IC.live}Viagem em curso — ver localização</button>` : ''}
     ${b.status==='confirmada' ? `<button class="btn-mini" onclick="openVehicleLocation(${b.vehicle_id})">Localização</button>` : ''}
@@ -2190,6 +2222,14 @@ function depositBadge(b){
   const map = {pendente:['neutral','A devolver no fim'], devolvida:['ok','Devolvida'], retida:['danger','Retida']};
   const [tone,label] = map[b.deposit_status] || ['neutral', b.deposit_status];
   return `<span class="badge ${tone}" ${b.deposit_notes?`title="${esc(b.deposit_notes)}"`:''}>${label}</span>`;
+}
+function infoModal(title, html, onClose){
+  const backdrop = document.createElement('div'); backdrop.className='modal-backdrop';
+  backdrop.innerHTML = `<div class="modal"><div class="pay-success"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><path d="M8 12l3 3 5-6"/></svg>
+    <h3>${esc(title)}</h3><p class="sub">${html}</p>
+    <button class="btn-primary" style="width:100%; margin-top:16px;" id="info_close">Entendi</button></div></div>`;
+  document.body.appendChild(backdrop);
+  backdrop.querySelector('#info_close').onclick = ()=>{ backdrop.remove(); if(onClose) onClose(); };
 }
 function bookingAmountDue(b){
   return Math.round((b.total_price - (b.discount_amount||0) + (b.driver_fee_amount||0) + (b.delivery_fee||0) + (b.deposit_amount||0))*100)/100;
@@ -2573,6 +2613,141 @@ RENDERERS.profile = async (el)=>{
 };
 
 /* ================= ADMIN / OPERADOR ================= */
+/* ================= OWNER — Painel ================= */
+RENDERERS.dashboard = async (el)=>{
+  const dsh = await api('/api/owner/dashboard');
+  const v = dsh.vehicles;
+  const bookingRow = (b, when)=> `<div class="maint-row"><div><b>${esc(b.vehicle_name)}</b> <span class="sub" style="margin:0;">${esc(b.plate)}</span><br>
+      <span style="font-size:13px;">${esc(b.customer_name)}${b.customer_phone? ' · '+esc(b.customer_phone) : ''}</span></div>
+      <div style="text-align:right;"><b>${when}</b><br><span class="sub" style="margin:0;">${fmtPeriod(b.start_date, b.end_date).replace(/<br>.*/,'')}</span></div></div>`;
+  el.innerHTML = `
+  <div class="sectionhead"><div><h2>Olá, ${esc(state.user.name.split(' ')[0])}</h2><p>Resumo da sua frota hoje.</p></div>
+    <button class="btn-primary" onclick="setView('vehicles')">Gerir veículos</button></div>
+  <div class="kpis">
+    <div class="kpi"><b>${v.available_today}</b><span>Disponíveis hoje · de ${v.total} veículos</span></div>
+    <div class="kpi"><b>${v.on_trip}</b><span>Em viagem agora</span></div>
+    <div class="kpi"><b>${dsh.requests.length}</b><span>Pedidos à espera da sua resposta</span></div>
+    <div class="kpi blue"><b>MT ${money(dsh.income_month)}</b><span>Recebido este mês (líquido)</span></div>
+  </div>
+  ${v.pending_approval ? `<div class="card notice">${IC.alert} ${v.pending_approval} veículo${v.pending_approval===1?'':'s'} ainda não publicado${v.pending_approval===1?'':'s'} — veja o que falta em <a href="#" onclick="setView('vehicles'); return false;">Veículos</a>.</div>` : ''}
+  <div class="dash-grid">
+    <div class="card"><h3 class="card-title">Pedidos à espera de resposta</h3>
+      ${dsh.requests.length ? dsh.requests.map(b=> `<div class="maint-row"><div><b>${esc(b.vehicle_name)}</b> · ${esc(b.customer_name)}<br>
+        <span class="sub" style="margin:0;">${fmtPeriod(b.start_date, b.end_date).replace(/<br>.*/,'')}</span></div>
+        <div><button class="btn-mini solid-ok" onclick="decideBooking(${b.id}, 'aceite')">Aceitar</button> <button class="btn-mini danger" onclick="decideBooking(${b.id}, 'recusado')">Recusar</button></div></div>`).join('')
+        : '<p class="sub">Nenhum pedido pendente.</p>'}
+      ${dsh.awaiting_payment ? `<p class="sub" style="margin-top:8px;">${dsh.awaiting_payment} reserva${dsh.awaiting_payment===1?'':'s'} à espera de pagamento do cliente.</p>` : ''}
+    </div>
+    <div class="card"><h3 class="card-title">Levantamentos nos próximos 7 dias</h3>
+      ${dsh.pickups.length ? dsh.pickups.map(b=> bookingRow(b, fmtDate(b.start_date))).join('') : '<p class="sub">Nenhum levantamento agendado.</p>'}
+    </div>
+    <div class="card"><h3 class="card-title">Devoluções nos próximos 7 dias</h3>
+      ${dsh.returns.length ? dsh.returns.map(b=> bookingRow(b, fmtDate(b.end_date))).join('') : '<p class="sub">Nenhuma devolução prevista.</p>'}
+    </div>
+    <div class="card"><h3 class="card-title">Manutenções previstas (30 dias)</h3>
+      ${dsh.maintenance_due.length ? dsh.maintenance_due.map(m=> `<div class="maint-row"><div><b>${esc(m.vehicle_name)}</b> <span class="sub" style="margin:0;">${esc(m.plate)}</span><br>
+        <span style="font-size:13px;">${MAINT_TYPE_LABEL[m.type]||esc(m.type)}</span></div>
+        <span class="badge ${m.next_due_at < new Date().toISOString().slice(0,10) ? 'danger' : 'warn'}">${fmtDate(m.next_due_at)}</span></div>`).join('')
+        : '<p class="sub">Nada previsto. Registe revisões em <a href="#" onclick="setView(\'maintenance\'); return false;">Manutenção</a>.</p>'}
+    </div>
+  </div>`;
+};
+
+/* ================= OWNER — Rentabilidade, despesas e relatórios ================= */
+const EXPENSE_LABEL = {combustivel:'Combustível', seguro:'Seguro', manutencao:'Manutenção', pneus:'Pneus', taxas:'Taxas e licenças', limpeza:'Limpeza', motorista:'Motorista', outro:'Outro'};
+window.__period = window.__period || null;
+function periodDefaults(){
+  const t = new Date(); const pad = n=> String(n).padStart(2,'0');
+  return {from: `${t.getFullYear()}-${pad(t.getMonth()+1)}-01`, to: localIso(t)};
+}
+RENDERERS.profitability = async (el)=>{
+  const per = window.__period || periodDefaults();
+  const qs = `from=${per.from}&to=${per.to}`;
+  const [p, expenses, vehicles] = await Promise.all([api(`/api/owner/profitability?${qs}`), api(`/api/owner/expenses?${qs}`), api('/api/vehicles')]);
+  const t = p.totals;
+  const pct = x => x==null ? '—' : `${String(x).replace('.',',')}%`;
+  el.innerHTML = `
+  <div class="sectionhead"><div><h2>Rentabilidade</h2><p>Utilização e resultado de cada veículo no período.</p></div>
+    <div class="period-bar">
+      <input class="input" type="date" id="pf_from" value="${per.from}"> <span class="sub" style="margin:0;">a</span>
+      <input class="input" type="date" id="pf_to" value="${per.to}">
+      <button class="btn-secondary" id="pf_apply">Atualizar</button>
+    </div></div>
+  <div class="kpis">
+    <div class="kpi"><b>${pct(t.utilization)}</b><span>Utilização da frota (${t.rented_days} de ${t.available_days} dias)</span></div>
+    <div class="kpi"><b>MT ${money(t.gross)}</b><span>Receita bruta (aluguer + motorista)</span></div>
+    <div class="kpi"><b>MT ${money(t.costs)}</b><span>Despesas e manutenção</span></div>
+    <div class="kpi blue"><b>MT ${money(t.result)}</b><span>Resultado estimado (líquido − despesas)</span></div>
+  </div>
+  <p class="sub" style="margin:-10px 0 16px;">${esc(p.note)}${t.bookings_without_payment? ` ${t.bookings_without_payment} reserva(s) confirmada(s) sem pagamento registado na plataforma não entram no valor líquido.` : ''}</p>
+  <div class="card">
+    <div class="card-head"><h3 class="card-title">Por veículo</h3>
+      <div style="display:flex; gap:6px; flex-wrap:wrap;"><button class="btn-mini" onclick="downloadCsv('profitability', '${qs}')">Exportar CSV</button>
+      <button class="btn-mini" onclick="downloadCsv('bookings', '${qs}')">Reservas (CSV)</button></div></div>
+    ${p.vehicles.length ? `<table><thead><tr><th>Veículo</th><th>Utilização</th><th>Dias alugados</th><th>Reservas</th><th>Receita bruta</th><th>Comissão</th><th>Líquido</th><th>Despesas</th><th>Resultado</th></tr></thead><tbody>
+      ${p.vehicles.map(r=>`<tr><td><b>${esc((r.marca?r.marca+' ':'')+r.name)}</b><br><span class="sub" style="margin:0;">${esc(r.plate)}${r.blocked_days?` · ${r.blocked_days} dia(s) bloqueado(s)`:''}</span></td>
+        <td><div class="util"><div class="util-bar"><i style="width:${Math.min(100, r.utilization||0)}%"></i></div><span>${pct(r.utilization)}</span></div></td>
+        <td>${r.rented_days} / ${r.available_days}</td><td>${r.bookings}</td>
+        <td class="nowrap">MT ${money(r.gross)}</td><td class="nowrap">MT ${money(r.commission)}</td><td class="nowrap">MT ${money(r.net)}</td>
+        <td class="nowrap">MT ${money(r.costs)}</td><td class="nowrap"><b style="color:${r.result<0?'var(--danger)':'inherit'}">MT ${money(r.result)}</b></td></tr>`).join('')}
+    </tbody></table>` : '<div class="empty">Ainda não tem veículos.</div>'}
+  </div>
+  <div class="card" style="margin-top:18px;">
+    <div class="card-head"><h3 class="card-title">Despesas do período</h3>
+      <button class="btn-primary" id="addExpenseBtn">+ Registar despesa</button></div>
+    ${expenses.length ? `<table><thead><tr><th>Data</th><th>Veículo</th><th>Tipo</th><th>Nota</th><th>Valor</th><th></th></tr></thead><tbody>
+      ${expenses.map(e=>`<tr><td class="nowrap">${fmtDate(e.expense_date)}</td><td>${esc(e.vehicle_name)} <span class="sub" style="margin:0;">${esc(e.plate)}</span></td>
+        <td>${EXPENSE_LABEL[e.category]||esc(e.category)}</td><td>${esc(e.notes||'')}</td><td class="nowrap">MT ${money(e.amount)}</td>
+        <td><button class="btn-mini danger" onclick="deleteExpense(${e.id})">Apagar</button></td></tr>`).join('')}
+    </tbody></table>` : '<p class="sub">Sem despesas registadas neste período. Registe combustível, seguros, pneus… para ver o resultado real de cada veículo. Os custos de manutenção registados em Manutenção já são incluídos.</p>'}
+  </div>`;
+  el.querySelector('#pf_apply').onclick = ()=>{
+    const f = el.querySelector('#pf_from').value, to = el.querySelector('#pf_to').value;
+    if(!f || !to || to < f){ toast('Escolha um período válido.', true); return; }
+    window.__period = {from:f, to}; setView('profitability');
+  };
+  el.querySelector('#addExpenseBtn').onclick = ()=> openAddExpense(vehicles);
+};
+function openAddExpense(vehicles){
+  if(!vehicles.length){ toast('Adicione primeiro um veículo.', true); return; }
+  const backdrop = document.createElement('div'); backdrop.className='modal-backdrop';
+  backdrop.innerHTML = `<div class="modal"><h3>Registar despesa</h3>
+    <label class="field-label">Veículo</label><select class="input" id="ex_vehicle">${vehicles.map(v=>`<option value="${v.id}">${esc(v.name)} — ${esc(v.plate)}</option>`).join('')}</select>
+    <div class="row-2">
+      <div><label class="field-label">Tipo</label><select class="input" id="ex_cat"><option value="">Escolha</option>${Object.entries(EXPENSE_LABEL).map(([k,l])=>`<option value="${k}">${l}</option>`).join('')}</select></div>
+      <div><label class="field-label">Valor (MT)</label><input class="input" type="number" min="1" id="ex_amount"></div>
+    </div>
+    <label class="field-label">Data</label><input class="input" type="date" id="ex_date" max="${localIso(new Date())}" value="${localIso(new Date())}">
+    <label class="field-label">Nota <span>(opcional)</span></label><input class="input" id="ex_notes" maxlength="200" placeholder="Ex: depósito cheio antes da viagem">
+    <div id="ex_error" class="auth-error hidden"></div>
+    <div style="display:flex; gap:10px; margin-top:18px;"><button class="btn-ghost" style="flex:1" id="ex_close">Cancelar</button><button class="btn-primary" style="flex:1" id="ex_save">Guardar</button></div></div>`;
+  document.body.appendChild(backdrop);
+  backdrop.querySelector('#ex_close').onclick = ()=> backdrop.remove();
+  backdrop.querySelector('#ex_save').onclick = async ()=>{
+    const errBox = backdrop.querySelector('#ex_error'); errBox.classList.add('hidden');
+    const q = id => backdrop.querySelector('#'+id).value;
+    if(firstError([[q('ex_cat')?null:'Escolha o tipo de despesa.','ex_cat'], [+q('ex_amount')>0?null:'Indique o valor.','ex_amount'], [q('ex_date')?null:'Indique a data.','ex_date']], errBox, backdrop)) return;
+    try{
+      await api('/api/owner/expenses', {method:'POST', body:JSON.stringify({vehicle_id:+q('ex_vehicle'), category:q('ex_cat'), amount:+q('ex_amount'), expense_date:q('ex_date'), notes:q('ex_notes')})});
+      toast('Despesa registada.'); backdrop.remove(); setView('profitability');
+    }catch(err){ showFormError(errBox, err, {category:'ex_cat', amount:'ex_amount', expense_date:'ex_date', vehicle_id:'ex_vehicle'}, backdrop); }
+  };
+}
+window.deleteExpense = async (id)=>{
+  if(!confirm('Apagar esta despesa?')) return;
+  try{ await api(`/api/owner/expenses/${id}`, {method:'DELETE'}); toast('Despesa apagada.'); setView('profitability'); }
+  catch(err){ toast(err.message, true); }
+};
+window.downloadCsv = async (kind, qs)=>{
+  try{
+    const res = await fetch(`/api/owner/reports/${kind}.csv?${qs}`, {headers:{'Authorization':'Bearer '+state.token}});
+    if(!res.ok){ const d = await res.json().catch(()=>({})); throw new Error(d.error||'Não foi possível gerar o relatório.'); }
+    const blob = await res.blob();
+    const name = (res.headers.get('Content-Disposition')||'').match(/filename="([^"]+)"/)?.[1] || `${kind}.csv`;
+    const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name; document.body.appendChild(a); a.click(); a.remove();
+  }catch(err){ toast(err.message, true); }
+};
+
 RENDERERS.overview = async (el)=>{
   const s = await api('/api/admin/stats');
   el.innerHTML = `
@@ -2623,12 +2798,60 @@ RENDERERS.vehicles = async (el)=>{
         <button class="btn-mini" onclick="openEditVehicle(${v.id})">Editar</button>
         <button class="btn-mini" onclick="openManagePhotos(${v.id}, '${jsAttrEscape(v.name)}')">Fotos</button>
         <button class="btn-mini" onclick="openShareLocation(${v.id}, '${jsAttrEscape(v.name)}')">${IC.pin}GPS</button>
+        <button class="btn-mini" onclick="openBlocks(${v.id}, '${jsAttrEscape(v.name)}')">Datas</button>
         ${isAdmin && v.approval_status!=='approved' ? `<button class="btn-mini solid-ok" onclick="approveVehicle(${v.id})">Aprovar</button>` : ''}
         ${isAdmin && v.approval_status!=='rejected' ? `<button class="btn-mini danger" onclick="rejectVehiclePrompt(${v.id})">Rejeitar</button>` : ''}
       </td>
     </tr>`).join('')}</tbody></table>
   </div>`;
   document.getElementById('addVehicleBtn').onclick = ()=> openAddVehicle();
+};
+const BLOCK_REASON_LABEL = {uso_pessoal:'Uso pessoal', manutencao:'Manutenção', outro:'Outro'};
+window.openBlocks = (vid, vname)=>{
+  const today = new Date().toISOString().slice(0,10);
+  const backdrop = document.createElement('div'); backdrop.className='modal-backdrop';
+  backdrop.innerHTML = `<div class="modal"><h3>Datas indisponíveis — ${esc(vname)}</h3>
+    <div class="sub">Dias em que o veículo não pode ser reservado (uso pessoal, oficina…). Os clientes veem só "reservado", nunca o motivo.</div>
+    <div id="bl_list" style="margin:10px 0;"><div class="empty">A carregar…</div></div>
+    <div class="row-2">
+      <div><label class="field-label">De</label><input class="input" type="date" id="bl_start" min="${today}"></div>
+      <div><label class="field-label">Até (inclusive)</label><input class="input" type="date" id="bl_end" min="${today}"></div>
+    </div>
+    <label class="field-label">Motivo</label>
+    <select class="input" id="bl_reason">${Object.entries(BLOCK_REASON_LABEL).map(([k,l])=>`<option value="${k}">${l}</option>`).join('')}</select>
+    <label class="field-label">Nota <span>(só para si)</span></label><input class="input" id="bl_notes" maxlength="200">
+    <div id="bl_error" class="auth-error hidden"></div>
+    <div style="display:flex; gap:10px; margin-top:18px;">
+      <button class="btn-ghost" style="flex:1" id="bl_close">Fechar</button>
+      <button class="btn-primary" style="flex:1" id="bl_save">Bloquear datas</button>
+    </div></div>`;
+  document.body.appendChild(backdrop);
+  backdrop.querySelector('#bl_close').onclick = ()=> backdrop.remove();
+  const load = async ()=>{
+    const rows = await api(`/api/vehicles/${vid}/blocks`).catch(()=>[]);
+    backdrop.querySelector('#bl_list').innerHTML = rows.length ? rows.map(b=>`<div class="maint-row"><div><b>${fmtDate(b.start_date)}${b.end_date!==b.start_date?' – '+fmtDate(b.end_date):''}</b>
+        <div class="sub" style="margin:0;">${BLOCK_REASON_LABEL[b.reason]||esc(b.reason)}${b.notes?' · '+esc(b.notes):''}</div></div>
+        <button class="btn-mini danger" onclick="removeBlock(${vid}, ${b.id}, this)">Remover</button></div>`).join('')
+      : '<div class="sub">Sem datas bloqueadas.</div>';
+  };
+  window.__reloadBlocks = load;
+  load();
+  backdrop.querySelector('#bl_start').onchange = (e)=>{ const end = backdrop.querySelector('#bl_end'); end.min = e.target.value; if(!end.value || end.value < e.target.value) end.value = e.target.value; };
+  backdrop.querySelector('#bl_save').onclick = async ()=>{
+    const errBox = backdrop.querySelector('#bl_error'); errBox.classList.add('hidden');
+    const st = backdrop.querySelector('#bl_start').value, en = backdrop.querySelector('#bl_end').value;
+    if(firstError([[st?null:'Escolha a data inicial.', 'bl_start'], [en && en>=st ? null : 'A data final tem de ser igual ou posterior à inicial.', 'bl_end']], errBox, backdrop)) return;
+    try{
+      await api(`/api/vehicles/${vid}/blocks`, {method:'POST', body:JSON.stringify({start_date:st, end_date:en,
+        reason: backdrop.querySelector('#bl_reason').value, notes: backdrop.querySelector('#bl_notes').value})});
+      toast('Datas bloqueadas.'); backdrop.querySelector('#bl_notes').value=''; load();
+    }catch(err){ showFormError(errBox, err, {start_date:'bl_start', end_date:'bl_end'}, backdrop); }
+  };
+};
+window.removeBlock = async (vid, blockId, btn)=>{
+  btn.disabled = true;
+  try{ await api(`/api/vehicles/${vid}/blocks/${blockId}`, {method:'DELETE'}); toast('Datas libertadas.'); if(window.__reloadBlocks) window.__reloadBlocks(); }
+  catch(err){ toast(err.message, true); btn.disabled = false; }
 };
 window.approveVehicle = async (id)=>{
   try{ await api(`/api/admin/vehicles/${id}/approval`, {method:'PUT', body:JSON.stringify({status:'approved'})}); toast('Veículo aprovado.'); setView('vehicles'); }
@@ -2775,6 +2998,9 @@ function openAddVehicle(existing){
       <div><label class="field-label">Oferece motorista?</label><select class="input" id="v_with_driver"><option value="0" ${!v.with_driver?'selected':''}>Não — só sem motorista</option><option value="1" ${v.with_driver?'selected':''}>Sim — cliente escolhe</option></select></div>
       <div id="v_driver_fee_wrap" class="${v.with_driver?'':'hidden'}"><label class="field-label">Custo do motorista/dia (MT)</label><input class="input" type="number" min="200" id="v_driver_fee" placeholder="1000" value="${v.driver_fee_per_day||''}"></div>
     </div>
+    <label class="field-label">Como quer receber reservas?</label>
+    <div class="seg" id="v_res_mode"><button type="button" data-v="instant" class="${(v.reservation_mode||'instant')==='instant'?'active':''}">Reserva imediata</button><button type="button" data-v="request" class="${v.reservation_mode==='request'?'active':''}">Aprovo cada pedido</button></div>
+    <div class="field-hint">Reserva imediata: confirmada assim que o cliente paga. Aprovo cada pedido: o cliente só paga depois de aceitar (tem ${Math.round(APP_CONFIG.owner_response_hours||24)} h para responder).</div>
     <div class="row-2">
       <div><label class="field-label">Ar condicionado</label><select class="input" id="v_ac"><option value="1" ${v.air_conditioning?'selected':''}>Sim</option><option value="0" ${!v.air_conditioning?'selected':''}>Não</option></select></div>
     </div>
@@ -2789,6 +3015,7 @@ function openAddVehicle(existing){
   </div>`;
   document.body.appendChild(backdrop);
   backdrop.querySelector('#v_marca').onchange = (e)=> backdrop.querySelector('#v_marca_other_wrap').classList.toggle('hidden', e.target.value!=='Outra');
+  backdrop.querySelectorAll('#v_res_mode button').forEach(b=> b.onclick = ()=> backdrop.querySelectorAll('#v_res_mode button').forEach(x=> x.classList.toggle('active', x===b)));
   const syncFuel = ()=>{ const el = backdrop.querySelector('#v_cilindrada'); const ev = backdrop.querySelector('#v_fuel').value==='eletrico'; el.disabled = ev; if(ev) el.value='Elétrico'; else if(el.value==='Elétrico') el.value=''; };
   backdrop.querySelector('#v_fuel').addEventListener('change', syncFuel); syncFuel();
   backdrop.querySelector('#v_with_driver').onchange = (e)=> backdrop.querySelector('#v_driver_fee_wrap').classList.toggle('hidden', e.target.value!=='1');
@@ -2829,6 +3056,7 @@ function openAddVehicle(existing){
       transmission: num('#v_trans'), fuel_type: num('#v_fuel'),
       with_driver: parseInt(withDriver), driver_fee_per_day: withDriver==='1' ? parseFloat(num('#v_driver_fee')) : null,
       air_conditioning: parseInt(num('#v_ac')), description: num('#v_desc').trim(),
+      reservation_mode: backdrop.querySelector('#v_res_mode button.active')?.dataset.v || 'instant',
     };
     if(!isEdit) payload.plate = normalizeDoc('matricula', num('#v_plate'));
     const fieldMap = {name:'v_name', marca:'v_marca', plate:'v_plate', color:'v_color', cilindrada:'v_cilindrada', price_per_day:'v_price',
@@ -2934,13 +3162,18 @@ RENDERERS.calendar = async (el)=>{
       <thead><tr><th style="text-align:left; position:sticky; left:0; background:var(--surface-2);">Veículo</th>${days.map(d=>`<th>${d}</th>`).join('')}</tr></thead>
       <tbody>${data.vehicles.map(v=>`<tr><td class="veh-name">${escapeHtml(v.name)}<br><span class="mono" style="font-weight:400; color:var(--text-soft); font-size:10.5px;">${esc(v.plate)}</span></td>
         ${days.map(d=>{
+          const iso = `${month}-${String(d).padStart(2,'0')}`;
+          const bl = (v.blocks||[]).find(x=> x.start_date <= iso && x.end_date >= iso);
+          if(bl) return `<td><div class="cal-cell blocked" title="${esc('Bloqueado — '+(BLOCK_REASON_LABEL[bl.reason]||bl.reason)+(bl.notes?': '+bl.notes:''))}"></div></td>`;
           const b = occupiedBy(v.bookings, d);
-          return `<td><div class="cal-cell ${b?'busy':''} ${b&&b.status==='concluida'?'concluida':''}" title="${b? esc(b.customer_name+' — '+(STATUS_LABEL[b.status]||b.status)) : ''}"></div></td>`;
+          const cls = !b ? '' : b.status==='concluida' ? 'busy concluida' : b.status==='pendente' ? 'busy pendente' : 'busy';
+          const label = b ? (b.status==='pendente' && b.owner_decision==='aguarda' ? 'Pedido a aguardar a sua resposta' : (STATUS_LABEL[b.status]||b.status)) : '';
+          return `<td><div class="cal-cell ${cls}" title="${b? esc(b.customer_name+' — '+label) : ''}"></div></td>`;
         }).join('')}
       </tr>`).join('')}</tbody>
     </table>
   </div>
-  <p style="margin-top:12px; font-size:12.5px; color:var(--text-soft);"><span style="display:inline-block;width:10px;height:10px;background:var(--azure-500);border-radius:3px;margin-right:6px;"></span>Confirmada/Em curso &nbsp;&nbsp;<span style="display:inline-block;width:10px;height:10px;background:var(--text-soft);border-radius:3px;margin-right:6px;"></span>Concluída</p>`;
+  <p style="margin-top:12px; font-size:12.5px; color:var(--text-soft);"><span style="display:inline-block;width:10px;height:10px;background:var(--azure-500);border-radius:3px;margin-right:6px;"></span>Confirmada/Em curso &nbsp;&nbsp;<span style="display:inline-block;width:10px;height:10px;background:var(--text-soft);border-radius:3px;margin-right:6px;"></span>Concluída &nbsp;&nbsp;<span class="cal-cell pendente busy" style="display:inline-block;width:10px;height:10px;border-radius:3px;margin-right:6px;"></span>Por pagar / pedido &nbsp;&nbsp;<span class="cal-cell blocked" style="display:inline-block;width:10px;height:10px;border-radius:3px;margin-right:6px;"></span>Bloqueado</p>`;
 
   function shiftMonth(delta){
     const d = new Date(y, m-1+delta, 1);
@@ -3095,9 +3328,12 @@ RENDERERS.bookings = async (el)=>{
   <td>${fmtPeriod(b.start_date, b.end_date)}${b.delivery_requested?`<br><span class="badge warn" style="margin-top:4px;">${IC.truck}Entregar em: ${esc(b.delivery_address)}</span>`:''}${b.coupon_code?`<br><span class="badge ok" style="margin-top:4px;">Cupão ${esc(b.coupon_code)}</span>`:''}</td>
   <td>${b.with_driver? `Com motorista${b.driver_fee_amount>0?` <span style="color:var(--text-soft);font-size:12px;">(+MT ${money(b.driver_fee_amount)})</span>`:''}` : `Sem motorista${b.driver_license_number?`<br><span class="mono" style="color:var(--text-soft);font-size:12px;">Carta: ${esc(b.driver_license_number)}</span>`:''}`}</td>
   <td class="nowrap"><b>MT ${money(b.total_price-b.discount_amount+b.delivery_fee+(b.driver_fee_amount||0))}</b><br><span style="font-size:11.5px;color:var(--text-soft);">+ caução MT ${money(b.deposit_amount)}</span></td>
-  <td>${badge(b.status)}${b.payment_in_review?'<br><span class="badge warn" style="margin-top:4px;">Pagamento em verificação</span>':''}${b.trip_started_at?`<br><span style="font-size:11px;color:var(--text-soft);">Iniciada ${esc(fmtDateTime(b.trip_started_at))}</span>`:''}${b.trip_ended_at?`<br><span style="font-size:11px;color:var(--text-soft);">Concluída ${esc(fmtDateTime(b.trip_ended_at))}</span>`:''}</td>
+  <td>${badge(b.status)}${b.payment_in_review?'<br><span class="badge warn" style="margin-top:4px;">Pagamento em verificação</span>':''}${b.status==='pendente' && b.owner_decision==='aguarda'?'<br><span class="badge warn" style="margin-top:4px;">Aguarda a sua resposta</span>':''}${b.status==='pendente' && b.owner_decision==='aceite'?'<br><span class="badge ok" style="margin-top:4px;">Aceite — aguarda pagamento</span>':''}${b.trip_started_at?`<br><span style="font-size:11px;color:var(--text-soft);">Iniciada ${esc(fmtDateTime(b.trip_started_at))}</span>`:''}${b.trip_ended_at?`<br><span style="font-size:11px;color:var(--text-soft);">Concluída ${esc(fmtDateTime(b.trip_ended_at))}</span>`:''}</td>
   <td style="white-space:nowrap;">
+    ${b.status==='pendente' && b.owner_decision==='aguarda' ? `<button class="btn-mini solid-ok" onclick="decideBooking(${b.id}, 'aceite')">${IC.check}Aceitar</button>
+      <button class="btn-mini danger" onclick="decideBooking(${b.id}, 'recusado')">Recusar</button>` : ''}
     ${b.status==='confirmada' ? `<button class="btn-mini solid-ok" onclick="changeBookingStatus(${b.id}, 'em_curso')">${IC.play}Iniciar viagem</button>` : ''}
+    ${['confirmada','em_curso','concluida'].includes(b.status) ? `<button class="btn-mini" onclick="openInspections(${b.id}, true)">Inspeção</button>` : ''}
     ${b.status==='em_curso' ? `<button class="btn-mini solid-primary" onclick="changeBookingStatus(${b.id}, 'concluida')">${IC.flag}Concluir (devolução)</button>` : ''}
     ${['pendente','confirmada'].includes(b.status) ? `<button class="btn-mini danger" onclick="openCancelBooking(${b.id}, ${b.status==='confirmada'})">Cancelar</button>` : ''}
     ${b.status==='concluida' && b.deposit_status==='pendente' ? `<button class="btn-mini" onclick="openDepositModal(${b.id}, ${b.deposit_amount})">Caução</button>` : ''}
@@ -3108,6 +3344,87 @@ RENDERERS.bookings = async (el)=>{
     <button class="btn-mini" style="margin-top:6px;" onclick="openChat(${b.id}, '${jsAttrEscape(b.vehicle_name)}')">${IC.chat}Chat</button>
   </td></tr>`).join('')}</tbody></table>` : '<div class="empty">Sem reservas.</div>'}</div>`;
 };
+window.decideBooking = (id, decision)=>{
+  const accept = decision==='aceite';
+  const backdrop = document.createElement('div'); backdrop.className='modal-backdrop';
+  backdrop.innerHTML = `<div class="modal"><h3>${accept?'Aceitar pedido':'Recusar pedido'} #${id}</h3>
+    <div class="sub">${accept?'O cliente é notificado e tem '+Math.round(APP_CONFIG.pending_booking_hours||24)+' horas para pagar. A reserva só fica confirmada depois do pagamento.':'O cliente é notificado e as datas ficam livres. Não é cobrado nada.'}</div>
+    <label class="field-label">Mensagem para o cliente ${accept?'<span>(opcional)</span>':'<span>(recomendado)</span>'}</label>
+    <input class="input" id="dc_note" maxlength="300" placeholder="${accept?'Ex: levantamento no estacionamento do Hotel Polana':'Ex: o carro está na oficina nessas datas'}">
+    <div style="display:flex; gap:10px; margin-top:20px;">
+      <button class="btn-ghost" style="flex:1" id="dc_close">Voltar</button>
+      <button class="${accept?'btn-primary':'btn-mini danger'}" style="flex:1; padding:11px;" id="dc_ok">${accept?'Aceitar':'Recusar pedido'}</button>
+    </div></div>`;
+  document.body.appendChild(backdrop);
+  backdrop.querySelector('#dc_close').onclick = ()=> backdrop.remove();
+  backdrop.querySelector('#dc_ok').onclick = async ()=>{
+    try{
+      await api(`/api/bookings/${id}/decision`, {method:'PUT', body:JSON.stringify({decision, note: backdrop.querySelector('#dc_note').value})});
+      toast(accept ? 'Pedido aceite — o cliente foi notificado.' : 'Pedido recusado.'); backdrop.remove(); setView(state.view);
+    }catch(err){ toast(err.message, true); }
+  };
+};
+
+/* ---------- inspeções de entrega e devolução ---------- */
+const FUEL_LABEL = {vazio:'Reserva / vazio', '1/4':'1/4', '1/2':'1/2', '3/4':'3/4', cheio:'Cheio'};
+window.openInspections = async (bid, canCreate)=>{
+  const backdrop = document.createElement('div'); backdrop.className='modal-backdrop';
+  backdrop.innerHTML = `<div class="modal wide"><h3>Inspeções — reserva #${bid}</h3>
+    <div class="sub">Registo do estado do veículo na entrega e na devolução: quilometragem, combustível, danos e fotos.</div>
+    <div id="insp_list"><div class="empty">A carregar…</div></div>
+    ${canCreate ? `<div class="card" style="margin-top:14px;">
+      <h3 style="font-size:15px;">Nova inspeção</h3>
+      <div class="row-2">
+        <div><label class="field-label">Momento</label><div class="seg" id="in_type"><button type="button" data-v="entrega" class="active">Entrega</button><button type="button" data-v="devolucao">Devolução</button></div></div>
+        <div><label class="field-label">Combustível</label><select class="input" id="in_fuel"><option value="">Escolha</option>${Object.entries(FUEL_LABEL).map(([k,l])=>`<option value="${k}">${l}</option>`).join('')}</select></div>
+      </div>
+      <label class="field-label">Quilometragem (km)</label><input class="input" type="number" min="0" id="in_km" placeholder="Ex: 85240">
+      <label class="field-label">Danos e observações <span>(opcional)</span></label>
+      <textarea class="input" id="in_notes" rows="2" maxlength="1000" placeholder="Ex: risco na porta traseira esquerda; pneu sobresselente e macaco presentes"></textarea>
+      <label class="field-label">Fotos <span>(frente, traseira, laterais, painel com km)</span></label>
+      <input class="input" type="file" id="in_photos" accept="image/png,image/jpeg,image/webp" multiple>
+      <div id="in_error" class="auth-error hidden"></div>
+      <button class="btn-primary" style="width:100%; margin-top:14px;" id="in_save">Registar inspeção</button>
+    </div>` : ''}
+    <button class="btn-ghost" style="width:100%; margin-top:14px;" id="in_close">Fechar</button></div>`;
+  document.body.appendChild(backdrop);
+  backdrop.querySelector('#in_close').onclick = ()=> backdrop.remove();
+  const load = async ()=>{
+    try{
+      const items = await api(`/api/bookings/${bid}/inspections`);
+      backdrop.querySelector('#insp_list').innerHTML = items.length ? items.map(i=>`
+        <div class="insp-item"><div class="insp-head"><b>${i.type==='entrega'?'Entrega':'Devolução'}</b>
+          <span class="sub" style="margin:0;">${esc(fmtDateTime(i.created_at))}</span></div>
+          <div class="insp-facts"><span>${i.odometer!=null? money(i.odometer)+' km' : 'km —'}</span><span>Combustível: ${esc(FUEL_LABEL[i.fuel_level]||i.fuel_level||'—')}</span></div>
+          ${i.notes? `<p class="insp-notes">${esc(i.notes)}</p>` : ''}
+          ${(i.photos||[]).length ? `<div class="gallery-thumbs">${i.photos.map(p=>`<a href="${esc(p)}" target="_blank" rel="noopener"><img src="${esc(p)}" alt="foto da inspeção"></a>`).join('')}</div>` : ''}
+        </div>`).join('') : '<div class="empty">Ainda não há inspeções registadas.</div>';
+    }catch(err){ backdrop.querySelector('#insp_list').innerHTML = `<div class="empty">${esc(err.message)}</div>`; }
+  };
+  load();
+  if(!canCreate) return;
+  let type = 'entrega';
+  backdrop.querySelectorAll('#in_type button').forEach(b=> b.onclick = ()=>{ type = b.dataset.v; backdrop.querySelectorAll('#in_type button').forEach(x=>x.classList.toggle('active', x===b)); });
+  backdrop.querySelector('#in_save').onclick = async ()=>{
+    const errBox = backdrop.querySelector('#in_error'); errBox.classList.add('hidden');
+    const km = backdrop.querySelector('#in_km').value, fuel = backdrop.querySelector('#in_fuel').value;
+    if(firstError([[km!=='' && +km>=0 ? null : 'Indique a quilometragem.', 'in_km'], [fuel ? null : 'Escolha o nível de combustível.', 'in_fuel']], errBox, backdrop)) return;
+    const fd = new FormData();
+    fd.append('type', type); fd.append('odometer', km); fd.append('fuel_level', fuel); fd.append('notes', backdrop.querySelector('#in_notes').value);
+    for(const f of backdrop.querySelector('#in_photos').files) fd.append('photos', f);
+    const btn = backdrop.querySelector('#in_save'); btn.disabled = true;
+    try{
+      const res = await fetch(`/api/bookings/${bid}/inspection`, {method:'POST', headers:{'Authorization':'Bearer '+state.token}, body:fd});
+      const d = await res.json().catch(()=>({}));
+      if(!res.ok){ const e = new Error(d.error||'Erro ao registar.'); e.field = d.field; throw e; }
+      toast('Inspeção registada — o cliente foi notificado.');
+      backdrop.querySelector('#in_km').value=''; backdrop.querySelector('#in_notes').value=''; backdrop.querySelector('#in_photos').value='';
+      load();
+    }catch(err){ showFormError(errBox, err, {odometer:'in_km', fuel_level:'in_fuel'}, backdrop); }
+    btn.disabled = false;
+  };
+};
+
 window.changeBookingStatus = async (id, status)=>{
   if(status==='cancelada'){ openCancelBooking(id, true); return; }
   try{ await api(`/api/bookings/${id}/status`, {method:'PUT', body:JSON.stringify({status})}); toast('Reserva atualizada.'); setView('bookings'); }

@@ -30,6 +30,21 @@ motorista, tipo de estrada, carga e orçamento — e recebe veículos **reais** 
 Visitantes podem pesquisar a frota e usar o SmartMatch **sem conta**; o login só é pedido ao reservar e,
 depois de entrar, a reserva continua com as datas e a opção de motorista já preenchidas.
 
+## RideMatch Owner — gestão para Donos
+
+- **Painel:** veículos disponíveis hoje, em viagem, pedidos à espera de resposta, levantamentos e
+  devoluções dos próximos 7 dias, manutenções previstas e valor recebido no mês.
+- **Modo de reserva por veículo:** *Reserva imediata* (confirma ao pagar) ou *Aprovo cada pedido* — o
+  cliente só paga depois de o Dono aceitar; pedidos sem resposta em `OWNER_RESPONSE_HOURS` (24 h) caducam.
+- **Datas indisponíveis:** o Dono bloqueia dias (uso pessoal, manutenção…); contam como ocupados na
+  pesquisa, no SmartMatch, na reserva e no calendário público (sem mostrar o motivo).
+- **Inspeções de entrega e devolução:** quilometragem, combustível, danos e fotos; a quilometragem da
+  devolução não pode ser menor que a da entrega e atualiza o conta-quilómetros do veículo.
+- **Rentabilidade:** por veículo e período — utilização (dias alugados ÷ dias disponíveis), receita bruta,
+  comissão, líquido do Dono, despesas e manutenções, resultado. Sempre marcado como **estimativa de gestão**.
+- **Despesas** por veículo (combustível, seguro, pneus, taxas…) e **relatórios CSV** (reservas e
+  rentabilidade) prontos para Excel em português.
+
 ## Testes
 
 ```bash
@@ -130,6 +145,7 @@ A disponibilidade é por **datas**: um carro com reserva para dezembro continua 
 | `GOOGLE_CLIENT_ID` | opcional | Botão "Continuar com Google" |
 | `MIN_VEHICLE_PHOTOS` | não (3) | Fotos mínimas para publicar um anúncio |
 | `SMARTMATCH_WEIGHTS` | não | Pesos da pontuação do SmartMatch (JSON) |
+| `OWNER_RESPONSE_HOURS` | não (24) | Tempo do Dono para aceitar/recusar um pedido |
 | `MANUAL_PAYMENT_INSTRUCTIONS` | se modo manual | Texto mostrado ao cliente (número M-Pesa/e-Mola e titular) |
 | `PENDING_BOOKING_HOURS` | não (24) | Tempo para pagar antes de a reserva expirar |
 | `DEFAULT_COMMISSION_RATE` | não (12) | Comissão por defeito |
@@ -140,7 +156,7 @@ A disponibilidade é por **datas**: um carro com reserva para dezembro continua 
 
 ```
 app.py              API Flask + serve o frontend
-services/           Lógica independente do Flask (motor de recomendação SmartMatch)
+services/           Lógica independente do Flask (SmartMatch, indicadores de frota)
 tests/              Testes (pytest)
 static/index.html   Interface (cliente, dono, admin)
 render.yaml         Blueprint do Render (web + Postgres + disco)

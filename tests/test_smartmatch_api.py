@@ -4,10 +4,7 @@ Precisam de um PostgreSQL de TESTE (nunca o de produção) — a base é apagada
     TEST_DATABASE_URL=postgresql://ridematch:ridematch@localhost:5432/ridematch_test pytest tests/
 Sem TEST_DATABASE_URL estes testes são saltados. Por segurança, o nome da base tem de conter "test".
 """
-import datetime
 import os
-import re
-import sys
 
 import pytest
 
@@ -15,33 +12,7 @@ TEST_DB = os.environ.get("TEST_DATABASE_URL")
 pytestmark = pytest.mark.skipif(not TEST_DB, reason="defina TEST_DATABASE_URL para correr os testes de integração")
 
 
-@pytest.fixture(scope="module")
-def client():
-    if not re.search(r"/[^/]*test[^/]*$", TEST_DB.split("?")[0]):
-        pytest.exit("TEST_DATABASE_URL tem de apontar para uma base cujo nome contenha 'test'.", returncode=2)
-    import psycopg2
-    conn = psycopg2.connect(TEST_DB)
-    conn.autocommit = True
-    conn.cursor().execute("DROP SCHEMA public CASCADE; CREATE SCHEMA public;")
-    conn.close()
-    os.environ.update({"DATABASE_URL": TEST_DB, "RIDEMATCH_ENV": "development", "ADMIN_PATH": "admin",
-                       "PAYMENT_MODE": "simulado", "SEED_DEMO_DATA": "1"})
-    sys.modules.pop("app", None)
-    import app as app_module
-    app_module.app.testing = True
-    with app_module.app.test_client() as c:
-        c.app_module = app_module
-        yield c
-
-
-def d(n):
-    return (datetime.date.today() + datetime.timedelta(days=n)).isoformat()
-
-
-def login(c, email, pwd, role):
-    r = c.post("/api/auth/login", json={"email": email, "password": pwd, "role": role})
-    assert r.status_code == 200, r.get_json()
-    return {"Authorization": "Bearer " + r.get_json()["token"]}
+from conftest import d, login  # noqa: E402
 
 
 @pytest.fixture(scope="module")

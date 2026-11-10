@@ -40,12 +40,13 @@ import logging
 from flask import Flask, request, jsonify, g, send_from_directory
 from flask.json.provider import DefaultJSONProvider
 from werkzeug.security import generate_password_hash, check_password_hash
-from werkzeug.utils import secure_filename
+
 from werkzeug.exceptions import HTTPException
 from werkzeug.middleware.proxy_fix import ProxyFix
 
 from services.recommendation import (CriteriaError, parse_criteria, recommend as smartmatch_recommend,
                                      load_weights as smartmatch_weights)
+from services.fleet import vehicle_stats as fleet_vehicle_stats, totals as fleet_totals
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 DB_PATH = os.path.join(BASE_DIR, "ridematch.db")  # só usado com ALLOW_SQLITE=1 (testes rápidos)
@@ -191,6 +192,8 @@ MANUAL_PAYMENT_INSTRUCTIONS = os.environ.get(
     "Envie o valor por M-Pesa ou e-Mola para o número indicado pela RideMatch e escreva abaixo o código da transação.")
 # Reservas por pagar bloqueiam as datas do veículo; ao fim deste tempo sem pagamento são canceladas.
 PENDING_BOOKING_HOURS = float(os.environ.get("PENDING_BOOKING_HOURS", "24"))
+# Veículos em "aprovo cada pedido": tempo que o Dono tem para aceitar/recusar antes de o pedido caducar.
+OWNER_RESPONSE_HOURS = float(os.environ.get("OWNER_RESPONSE_HOURS", "24"))
 MAX_UPLOAD_MB = int(os.environ.get("MAX_UPLOAD_MB", "16"))
 ALLOWED_PHOTO_EXTENSIONS = {"jpg", "jpeg", "png", "webp"}
 # DATA_DIR (opcional): pasta persistente (ex: disco montado no servidor) onde ficam as fotos
@@ -523,6 +526,8 @@ CREATE TABLE IF NOT EXISTS vehicles (
     fuel_policy TEXT,
     luggage_capacity INTEGER,
     cargo_capacity_kg INTEGER,
+    reservation_mode TEXT NOT NULL DEFAULT 'instant' CHECK(reservation_mode IN ('instant','request')),
+    odometer_km INTEGER,
     approval_status TEXT NOT NULL DEFAULT 'pending' CHECK(approval_status IN ('pending','approved','rejected')),
     approval_reason TEXT,
     approved_by INTEGER REFERENCES users(id),
@@ -565,6 +570,9 @@ CREATE TABLE IF NOT EXISTS bookings (
     trip_ended_at TEXT,
     trip_ended_lat REAL,
     trip_ended_lng REAL,
+    owner_decision TEXT CHECK(owner_decision IN ('aguarda','aceite','recusado')),
+    owner_decided_at TEXT,
+    owner_decision_note TEXT,
     created_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
 
@@ -835,6 +843,29 @@ CREATE TABLE IF NOT EXISTS verification_audit_log (
     created_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
 
+CREATE TABLE IF NOT EXISTS vehicle_blocks (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    vehicle_id INTEGER NOT NULL REFERENCES vehicles(id),
+    start_date TEXT NOT NULL,
+    end_date TEXT NOT NULL,
+    reason TEXT NOT NULL DEFAULT 'outro' CHECK(reason IN ('uso_pessoal','manutencao','outro')),
+    notes TEXT,
+    created_by INTEGER REFERENCES users(id),
+    created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+CREATE TABLE IF NOT EXISTS vehicle_expenses (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    vehicle_id INTEGER NOT NULL REFERENCES vehicles(id),
+    owner_id INTEGER NOT NULL REFERENCES users(id),
+    category TEXT NOT NULL CHECK(category IN ('combustivel','seguro','manutencao','pneus','taxas','limpeza','motorista','outro')),
+    amount REAL NOT NULL CHECK(amount > 0),
+    expense_date TEXT NOT NULL,
+    notes TEXT,
+    created_by INTEGER REFERENCES users(id),
+    created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
 CREATE TABLE IF NOT EXISTS smartmatch_requests (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     user_id INTEGER REFERENCES users(id),
@@ -1094,6 +1125,11 @@ def migrate_db_postgres():
         ("vehicles", "traction", "TEXT"),
         ("vehicles", "luggage_capacity", "INTEGER"),      # nº de malas grandes (indicado pelo Dono)
         ("vehicles", "cargo_capacity_kg", "INTEGER"),     # carga útil em kg (indicada pelo Dono)
+        ("vehicles", "reservation_mode", "TEXT NOT NULL DEFAULT 'instant'"),  # 'instant' ou 'request' (Dono aprova)
+        ("vehicles", "odometer_km", "INTEGER"),           # última quilometragem registada (inspeções)
+        ("bookings", "owner_decision", "TEXT"),           # pedidos: aguarda / aceite / recusado
+        ("bookings", "owner_decided_at", "TEXT"),
+        ("bookings", "owner_decision_note", "TEXT"),
         ("payments", "external_id", "TEXT"),
         ("payments", "error", "TEXT"),
         ("users", "commission_rate", "REAL"),
@@ -1177,6 +1213,12 @@ def migrate_db_postgres():
         "CREATE INDEX IF NOT EXISTS idx_ledger_owner ON ledger_entries(owner_id, account_type)",
         "CREATE INDEX IF NOT EXISTS idx_messages_booking ON messages(booking_id)",
         "CREATE INDEX IF NOT EXISTS idx_vehicle_photos_vehicle ON vehicle_photos(vehicle_id)",
+        "CREATE INDEX IF NOT EXISTS idx_vehicle_blocks_vehicle ON vehicle_blocks(vehicle_id, start_date, end_date)",
+        "CREATE INDEX IF NOT EXISTS idx_vehicle_expenses_owner ON vehicle_expenses(owner_id, expense_date)",
+        "ALTER TABLE vehicles DROP CONSTRAINT IF EXISTS vehicles_reservation_mode_check",
+        "ALTER TABLE vehicles ADD CONSTRAINT vehicles_reservation_mode_check CHECK (reservation_mode IN ('instant','request'))",
+        "ALTER TABLE bookings DROP CONSTRAINT IF EXISTS bookings_owner_decision_check",
+        "ALTER TABLE bookings ADD CONSTRAINT bookings_owner_decision_check CHECK (owner_decision IS NULL OR owner_decision IN ('aguarda','aceite','recusado'))",
         "ALTER TABLE users ADD COLUMN IF NOT EXISTS google_sub TEXT",
         "CREATE UNIQUE INDEX IF NOT EXISTS idx_users_google_sub ON users(google_sub) WHERE google_sub IS NOT NULL",
     )))
@@ -2150,11 +2192,8 @@ def list_vehicles():
     # reserva confirmada/em curso que se sobreponha ao período pedido.
     start_date, end_date = request.args.get("start_date"), request.args.get("end_date")
     if start_date and end_date:
-        q += """ AND v.id NOT IN (
-            SELECT vehicle_id FROM bookings
-            WHERE status IN ('pendente','confirmada','em_curso')
-            AND start_date < ? AND end_date > ?)"""
-        params.extend([end_date, start_date])
+        q += f" AND v.id NOT IN ({BUSY_VEHICLES_SQL})"
+        params.extend([end_date, start_date, end_date, start_date])
     raw_q = request.args.get("q", "").strip()
     if raw_q:
         term = f"%{raw_q}%"
@@ -2254,8 +2293,8 @@ def smartmatch():
                   (SELECT owner_type FROM users u WHERE u.id=v.owner_id) AS owner_type
            FROM vehicles v WHERE 1=1 {PUBLIC_VEHICLE_SQL}""").fetchall()
     busy = {r["vehicle_id"] for r in db.execute(
-        "SELECT DISTINCT vehicle_id FROM bookings WHERE status IN ('pendente','confirmada','em_curso') "
-        "AND start_date < ? AND end_date > ?", (criteria["end_date"], criteria["start_date"])).fetchall()}
+        BUSY_VEHICLES_SQL, (criteria["end_date"], criteria["start_date"], criteria["end_date"], criteria["start_date"])
+    ).fetchall()}
     result = smartmatch_recommend(criteria, [public_vehicle_dict(r) for r in rows], busy,
                                   deposit_days=DEPOSIT_DAYS, weights=SMARTMATCH_WEIGHTS)
     viewer = current_user()
@@ -2280,8 +2319,14 @@ def vehicle_availability(vid):
     rows = db.execute(
         "SELECT start_date, end_date FROM bookings WHERE vehicle_id=? AND status IN ('pendente','confirmada','em_curso') "
         "AND end_date > ? AND start_date < ? ORDER BY start_date", (vid, today.isoformat(), horizon.isoformat())).fetchall()
-    return jsonify({"vehicle_id": vid, "from": today.isoformat(), "to": horizon.isoformat(),
-                    "busy": [{"start": r["start_date"], "end": r["end_date"]} for r in rows]})
+    busy = [{"start": r["start_date"], "end": r["end_date"]} for r in rows]
+    # dias bloqueados pelo Dono (sem mostrar o motivo); "end" no mesmo formato das reservas (dia seguinte)
+    for r in db.execute("SELECT start_date, end_date FROM vehicle_blocks WHERE vehicle_id=? AND end_date >= ? "
+                        "AND start_date < ? ORDER BY start_date", (vid, today.isoformat(), horizon.isoformat())).fetchall():
+        end_excl = (datetime.date.fromisoformat(r["end_date"]) + datetime.timedelta(days=1)).isoformat()
+        busy.append({"start": r["start_date"], "end": end_excl})
+    busy.sort(key=lambda b: b["start"])
+    return jsonify({"vehicle_id": vid, "from": today.isoformat(), "to": horizon.isoformat(), "busy": busy})
 
 
 @app.get("/api/vehicles/filters")
@@ -2385,6 +2430,7 @@ def validate_vehicle_payload(data):
             raise ValidationError(f"Escolha {label} da lista.", field)
         out[field] = data[field]
     out["tier"] = data.get("tier") if data.get("tier") in VALID_TIERS else "economico"
+    out["reservation_mode"] = data.get("reservation_mode") if data.get("reservation_mode") in ("instant", "request") else "instant"
     out["cilindrada"] = v_cilindrada(data.get("cilindrada"), out["fuel_type"])
     out["seats"] = v_number(data.get("seats"), "seats", "o número de lugares", 1, 80, integer=True)
     seat_rules = {"minibus": (8, 35, "Um minibus tem normalmente entre 8 e 35 lugares."),
@@ -2801,16 +2847,33 @@ def parse_booking_dates(start_date, end_date, allow_past=False):
     return start, end, (end - start).days, None
 
 
+# Veículos ocupados num período [início, devolução): reservas ativas OU dias bloqueados pelo Dono.
+# Reservas: o dia de devolução fica livre para o cliente seguinte. Bloqueios: os dias "de" e "até"
+# estão ambos indisponíveis (até inclusive). Parâmetros: (fim, início, fim, início).
+BUSY_VEHICLES_SQL = (
+    "SELECT vehicle_id FROM bookings WHERE status IN ('pendente','confirmada','em_curso') "
+    "AND start_date < ? AND end_date > ? "
+    "UNION SELECT vehicle_id FROM vehicle_blocks WHERE start_date < ? AND end_date >= ?"
+)
+
+
 def vehicle_has_overlap(db, vehicle_id, start_date, end_date, exclude_booking_id=None):
-    """True se já existe uma reserva ativa (pendente/confirmada/em curso) que se sobrepõe ao
-    período pedido. Um dia de devolução pode ser o dia de levantamento da reserva seguinte."""
+    """True se o período pedido colide com uma reserva ativa (pendente/confirmada/em curso) ou com
+    dias bloqueados pelo Dono. Um dia de devolução pode ser o dia de levantamento da reserva seguinte."""
     q = ("SELECT 1 FROM bookings WHERE vehicle_id=? AND status IN ('pendente','confirmada','em_curso') "
          "AND start_date < ? AND end_date > ?")
     params = [vehicle_id, str(end_date), str(start_date)]
     if exclude_booking_id:
         q += " AND id != ?"
         params.append(exclude_booking_id)
-    return db.execute(q + " LIMIT 1", params).fetchone() is not None
+    if db.execute(q + " LIMIT 1", params).fetchone() is not None:
+        return True
+    return vehicle_block_overlap(db, vehicle_id, start_date, end_date) is not None
+
+
+def vehicle_block_overlap(db, vehicle_id, start_date, end_date):
+    return db.execute("SELECT * FROM vehicle_blocks WHERE vehicle_id=? AND start_date < ? AND end_date >= ? LIMIT 1",
+                      (vehicle_id, str(end_date), str(start_date))).fetchone()
 
 
 _last_expire_check = 0.0
@@ -2826,7 +2889,8 @@ def expire_stale_bookings(db, force=False):
     _last_expire_check = time.time()
     cutoff = (datetime.datetime.utcnow() - datetime.timedelta(hours=PENDING_BOOKING_HOURS)).strftime("%Y-%m-%d %H:%M:%S")
     stale = db.execute(
-        "SELECT id, user_id FROM bookings WHERE status='pendente' AND created_at < ? "
+        "SELECT id, user_id FROM bookings WHERE status='pendente' AND COALESCE(owner_decision,'') != 'aguarda' "
+        "AND COALESCE(owner_decided_at, created_at) < ? "
         "AND NOT EXISTS (SELECT 1 FROM payments p WHERE p.booking_id=bookings.id AND p.status IN ('pendente','concluido'))",
         (cutoff,),
     ).fetchall()
@@ -2836,7 +2900,19 @@ def expire_stale_bookings(db, force=False):
         db.execute("INSERT INTO notifications (user_id, title, message, type) VALUES (?,?,?,?)",
                    (b["user_id"], "Reserva expirada",
                     f"A reserva #{b['id']} foi cancelada porque o pagamento não foi feito a tempo.", "alerta"))
-    if stale:
+    # pedidos a que o Dono não respondeu a tempo
+    owner_cutoff = (datetime.datetime.utcnow() - datetime.timedelta(hours=OWNER_RESPONSE_HOURS)).strftime("%Y-%m-%d %H:%M:%S")
+    unanswered = db.execute(
+        "SELECT id, user_id FROM bookings WHERE status='pendente' AND owner_decision='aguarda' AND created_at < ?",
+        (owner_cutoff,)).fetchall()
+    for b in unanswered:
+        db.execute("UPDATE bookings SET status='cancelada', owner_decision='recusado', cancel_reason=? "
+                   "WHERE id=? AND status='pendente'", ("O Dono não respondeu ao pedido a tempo.", b["id"]))
+        db.execute("INSERT INTO notifications (user_id, title, message, type) VALUES (?,?,?,?)",
+                   (b["user_id"], "Pedido sem resposta",
+                    f"O Dono não respondeu ao pedido #{b['id']} a tempo e o pedido foi cancelado. Não foi cobrado nada — "
+                    f"experimente outro veículo no SmartMatch.", "alerta"))
+    if stale or unanswered:
         db.commit()
 
 
@@ -2935,33 +3011,45 @@ def create_booking():
     dropoff_location = v_place(data.get("dropoff_location") or pickup_location, "dropoff_location",
                                "o local de devolução", min_len=3)
 
+    # "Aprovo cada pedido": a reserva fica à espera do Dono e o pagamento só abre depois de aceite
+    needs_approval = (vehicle["reservation_mode"] or "instant") == "request"
     if with_driver == 0 and not g.current_user["license_number"]:
         db.execute("UPDATE users SET license_number=? WHERE id=?", (driver_license, g.current_user["id"]))
     cur = db.execute(
         """INSERT INTO bookings (user_id,vehicle_id,start_date,end_date,total_price,pickup_location,
                                   dropoff_location,delivery_requested,delivery_address,delivery_fee,
                                   coupon_code,discount_amount,deposit_amount,with_driver,driver_license_number,
-                                  driver_fee_amount)
-           VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                                  driver_fee_amount,owner_decision)
+           VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
         (g.current_user["id"], vehicle["id"], start_date, end_date, total, pickup_location,
          dropoff_location, int(delivery_requested), delivery_address, delivery_fee,
-         coupon_code if discount else None, discount, deposit, with_driver, driver_license, driver_fee_amount),
+         coupon_code if discount else None, discount, deposit, with_driver, driver_license, driver_fee_amount,
+         "aguarda" if needs_approval else None),
     )
     booking_id = cur.lastrowid
     db.commit()
     log_action(g.current_user["id"], "reserva_criada", f"veiculo id={vehicle['id']} reserva id={booking_id}")
     driver_label = (f"com motorista (+MT {driver_fee_amount:,.0f})" if with_driver
                     else "sem motorista")
-    notify(g.current_user["id"], "Reserva criada",
-           f"A sua reserva de {vehicle['name']} ({driver_label}) aguarda pagamento para ser confirmada.", "alerta")
-    notify(vehicle["owner_id"], "Nova reserva",
-           f"{g.current_user['name']} reservou {vehicle['name']} de {start_date} a {end_date} — {driver_label}. "
-           f"Fica confirmada quando for paga.", "info")
+    if needs_approval:
+        notify(g.current_user["id"], "Pedido enviado ao Dono",
+               f"O seu pedido para {vehicle['name']} ({start_date} a {end_date}) foi enviado. O Dono tem "
+               f"{OWNER_RESPONSE_HOURS:.0f} horas para responder; só paga depois de ele aceitar.", "info")
+        notify(vehicle["owner_id"], "Novo pedido de reserva",
+               f"{g.current_user['name']} pediu {vehicle['name']} de {start_date} a {end_date} — {driver_label}. "
+               f"Aceite ou recuse em Reservas (tem {OWNER_RESPONSE_HOURS:.0f} horas).", "alerta")
+    else:
+        notify(g.current_user["id"], "Reserva criada",
+               f"A sua reserva de {vehicle['name']} ({driver_label}) aguarda pagamento para ser confirmada.", "alerta")
+        notify(vehicle["owner_id"], "Nova reserva",
+               f"{g.current_user['name']} reservou {vehicle['name']} de {start_date} a {end_date} — {driver_label}. "
+               f"Fica confirmada quando for paga.", "info")
     grand_total = round(total - discount + delivery_fee + deposit + driver_fee_amount, 2)
     return jsonify({"id": booking_id, "total_price": total, "deposit_amount": deposit,
                      "discount_amount": discount, "delivery_fee": delivery_fee,
                      "with_driver": with_driver, "driver_fee_amount": driver_fee_amount,
-                     "grand_total": grand_total, "status": "pendente"}), 201
+                     "grand_total": grand_total, "status": "pendente",
+                     "requires_owner_approval": needs_approval}), 201
 
 
 @app.put("/api/bookings/<int:bid>/dates")
@@ -2978,6 +3066,9 @@ def update_booking_dates(bid):
         return jsonify({"error": "Reserva não encontrada."}), 404
     if booking["status"] != "pendente":
         return jsonify({"error": "Só pode alterar as datas de uma reserva ainda não paga."}), 409
+    if booking["owner_decision"] in ("aguarda", "aceite"):
+        return jsonify({"error": "Este pedido é avaliado pelo Dono para as datas indicadas. Para outras datas, "
+                                  "cancele e faça um novo pedido."}), 409
     if db.execute("SELECT 1 FROM payments WHERE booking_id=? AND status='pendente'", (bid,)).fetchone():
         return jsonify({"error": "Há um pagamento desta reserva em verificação — não é possível alterar as datas agora."}), 409
     if vehicle_has_overlap(db, booking["vehicle_id"], start_date, end_date, exclude_booking_id=bid):
@@ -3048,6 +3139,42 @@ def cancel_booking(bid):
         if paid > 0:
             notify(user["id"], "Reserva cancelada", f"A sua reserva foi cancelada.{refund_note}", "info")
     return jsonify({"ok": True, "refund_due": paid})
+
+
+@app.put("/api/bookings/<int:bid>/decision")
+@require_roles("admin", "operador")
+def booking_decision(bid):
+    """O Dono aceita ou recusa um pedido de reserva (veículos em "aprovo cada pedido")."""
+    data = request.get_json(force=True, silent=True) or {}
+    decision = data.get("decision")
+    note = clean_text(data.get("note"), 300) or None
+    if decision not in ("aceite", "recusado"):
+        raise ValidationError("Escolha aceitar ou recusar.", "decision")
+    db = get_db()
+    booking, err = _booking_for_viewer(db, bid)
+    if err:
+        return err
+    if booking["status"] != "pendente" or booking["owner_decision"] != "aguarda":
+        return jsonify({"error": "Este pedido já foi respondido ou já não está pendente."}), 409
+    now_str = datetime.datetime.utcnow().strftime("%Y-%m-%d %H:%M:%S")
+    if decision == "aceite":
+        db.execute("UPDATE bookings SET owner_decision='aceite', owner_decided_at=?, owner_decision_note=? "
+                   "WHERE id=? AND owner_decision='aguarda'", (now_str, note, bid))
+        db.commit()
+        notify(booking["user_id"], "Pedido aceite — já pode pagar",
+               f"O Dono aceitou o seu pedido de {booking['vehicle_name']} ({booking['start_date']} a {booking['end_date']})."
+               f"{' Mensagem: ' + note if note else ''} Pague em {PENDING_BOOKING_HOURS:.0f} horas para confirmar a reserva.",
+               "sucesso")
+    else:
+        db.execute("UPDATE bookings SET status='cancelada', owner_decision='recusado', owner_decided_at=?, "
+                   "owner_decision_note=?, cancel_reason=? WHERE id=? AND owner_decision='aguarda'",
+                   (now_str, note, "Recusado pelo Dono" + (f": {note}" if note else ""), bid))
+        db.commit()
+        notify(booking["user_id"], "Pedido não aceite",
+               f"O Dono não pôde aceitar o pedido de {booking['vehicle_name']}.{' Motivo: ' + note if note else ''} "
+               f"Não foi cobrado nada — o SmartMatch pode sugerir alternativas.", "alerta")
+    log_action(g.current_user["id"], "pedido_respondido", f"reserva id={bid} -> {decision}")
+    return jsonify({"ok": True, "decision": decision})
 
 
 def _booking_for_viewer(db, bid):
@@ -3199,39 +3326,58 @@ def update_deposit(bid):
 @app.post("/api/bookings/<int:bid>/inspection")
 @require_roles("admin", "operador")
 def create_inspection(bid):
+    """Inspeção de entrega/devolução: quilometragem, combustível, danos/observações e fotos.
+    A quilometragem atualiza o conta-quilómetros do veículo (nunca para trás)."""
     db = get_db()
-    booking = db.execute("SELECT b.*, v.owner_id AS vehicle_owner_id FROM bookings b "
-                          "JOIN vehicles v ON v.id=b.vehicle_id WHERE b.id=?", (bid,)).fetchone()
-    if not booking:
-        return jsonify({"error": "Reserva não encontrada."}), 404
-    if g.current_user["role"] != "admin" and booking["vehicle_owner_id"] != g.current_user["id"]:
-        return jsonify({"error": "Sem permissão para esta reserva."}), 403
+    booking, err = _booking_for_viewer(db, bid)
+    if err:
+        return err
+    if booking["status"] not in ("confirmada", "em_curso", "concluida"):
+        return jsonify({"error": "Só é possível registar inspeções de reservas pagas."}), 409
     insp_type = request.form.get("type")
     if insp_type not in ("entrega", "devolucao"):
-        return jsonify({"error": "Tipo de inspeção inválido."}), 400
-
+        raise ValidationError("Escolha se é a entrega ou a devolução.", "type")
+    odometer = v_number(request.form.get("odometer"), "odometer", "a quilometragem (km)", 0, 3000000, integer=True)
+    fuel = request.form.get("fuel_level")
+    if fuel not in FUEL_LEVELS:
+        raise ValidationError("Escolha o nível de combustível.", "fuel_level")
+    notes = clean_text(request.form.get("notes"), 1000) or None
+    if insp_type == "devolucao":
+        delivery = db.execute("SELECT odometer FROM inspections WHERE booking_id=? AND type='entrega' "
+                              "ORDER BY id DESC LIMIT 1", (bid,)).fetchone()
+        if delivery and delivery["odometer"] is not None and odometer < int(delivery["odometer"]):
+            raise ValidationError(f"A quilometragem da devolução não pode ser menor que a da entrega "
+                                  f"({int(delivery['odometer']):,} km).".replace(",", " "), "odometer")
+    files = [f for f in request.files.getlist("photos") if f and f.filename]
+    if len(files) > 20:
+        raise ValidationError("Máximo de 20 fotos por inspeção.", "photos")
     saved_files = []
-    for f in request.files.getlist("photos"):
-        if not f or not f.filename:
+    for f in files:
+        content = f.read()
+        kind = image_kind(content)
+        if not kind:
             continue
-        ext = f.filename.rsplit(".", 1)[-1].lower() if "." in f.filename else ""
-        if ext not in ALLOWED_PHOTO_EXTENSIONS:
-            continue
-        filename = f"{uuid.uuid4().hex}.{ext}"
-        f.save(os.path.join(UPLOAD_FOLDER, secure_filename(filename)))
+        filename = f"{uuid.uuid4().hex}.{kind}"
+        with open(os.path.join(UPLOAD_FOLDER, filename), "wb") as out:
+            out.write(content)
         saved_files.append(f"/uploads/inspections/{filename}")
-
     cur = db.execute(
         """INSERT INTO inspections (booking_id,type,odometer,fuel_level,notes,photos,created_by)
            VALUES (?,?,?,?,?,?,?)""",
-        (bid, insp_type, request.form.get("odometer") or None, request.form.get("fuel_level"),
-         request.form.get("notes"), json.dumps(saved_files), g.current_user["id"]),
+        (bid, insp_type, odometer, fuel, notes, json.dumps(saved_files), g.current_user["id"]),
     )
+    db.execute("UPDATE vehicles SET odometer_km=? WHERE id=? AND (odometer_km IS NULL OR odometer_km < ?)",
+               (odometer, booking["vehicle_id"], odometer))
     db.commit()
-    log_action(g.current_user["id"], "inspecao_criada", f"reserva id={bid} tipo={insp_type} fotos={len(saved_files)}")
+    log_action(g.current_user["id"], "inspecao_criada", f"reserva id={bid} tipo={insp_type} km={odometer} fotos={len(saved_files)}")
     notify(booking["user_id"], "Inspeção do veículo registada",
-           f"Foi registada uma inspeção de {('entrega' if insp_type=='entrega' else 'devolução')} do seu veículo.", "info")
+           f"Foi registada a inspeção de {('entrega' if insp_type == 'entrega' else 'devolução')} da reserva #{bid}: "
+           f"{odometer:,} km, combustível {FUEL_LEVELS[fuel]}. Pode ver as fotos e notas em Minhas reservas.".replace(",", " "),
+           "info")
     return jsonify({"id": cur.lastrowid, "photos": saved_files}), 201
+
+
+FUEL_LEVELS = {"vazio": "reserva/vazio", "1/4": "1/4", "1/2": "1/2", "3/4": "3/4", "cheio": "cheio"}
 
 
 @app.get("/api/bookings/<int:bid>/inspections")
@@ -3591,7 +3737,7 @@ def public_config():
                     "google_client_id": GOOGLE_CLIENT_ID,
                     "manual_payment_instructions": MANUAL_PAYMENT_INSTRUCTIONS if PAYMENT_MODE == "manual" else None,
                     "delivery_fee": DELIVERY_FEE, "deposit_days": DEPOSIT_DAYS,
-                    "pending_booking_hours": PENDING_BOOKING_HOURS})
+                    "pending_booking_hours": PENDING_BOOKING_HOURS, "owner_response_hours": OWNER_RESPONSE_HOURS})
 
 
 @app.get("/healthz")
@@ -3693,6 +3839,8 @@ def create_payment():
             return jsonify({"error": "Reserva não encontrada."}), 404
         if booking["status"] != "pendente":
             return jsonify({"error": "Esta reserva já não aguarda pagamento."}), 409
+        if booking["owner_decision"] == "aguarda":
+            return jsonify({"error": "O Dono ainda não aceitou este pedido. Será notificado quando puder pagar."}), 409
         amount = booking_amount_due(booking)
         booking_id, fine_id = booking["id"], None
         description = f"RideMatch - Reserva {booking_id}"
@@ -4144,6 +4292,335 @@ def upcoming_maintenance():
 # Calendário de ocupação
 # ---------------------------------------------------------------------------
 
+# ---------------------------------------------------------------------------
+# RideMatch Owner — painel, bloqueios de datas, despesas, rentabilidade e relatórios
+# ---------------------------------------------------------------------------
+def fleet_scope(alias="v"):
+    """Limita consultas à frota de quem pede: o Dono vê só os seus veículos; o Admin vê tudo."""
+    u = g.current_user
+    if u["role"] == "admin":
+        return "", []
+    return f" AND {alias}.owner_id=?", [u["id"]]
+
+
+def fleet_vehicle(db, vid):
+    """Devolve (veículo, erro) garantindo que o veículo é da frota de quem pede."""
+    vehicle = db.execute("SELECT * FROM vehicles WHERE id=?", (vid,)).fetchone()
+    if not vehicle:
+        return None, (jsonify({"error": "Veículo não encontrado."}), 404)
+    if not owns_vehicle(vehicle, g.current_user):
+        return None, (jsonify({"error": "Este veículo não é da sua frota."}), 403)
+    return vehicle, None
+
+
+def parse_period(default_days=None):
+    """Período ?from=AAAA-MM-DD&to=AAAA-MM-DD (inclusive). Por defeito: mês corrente até hoje."""
+    today = datetime.date.today()
+    try:
+        p_from = datetime.date.fromisoformat(request.args.get("from")) if request.args.get("from") else today.replace(day=1)
+        p_to = datetime.date.fromisoformat(request.args.get("to")) if request.args.get("to") else today
+    except ValueError:
+        raise ValidationError("Datas do período inválidas.", "from")
+    if p_to < p_from:
+        raise ValidationError("A data final tem de ser igual ou posterior à inicial.", "to")
+    if (p_to - p_from).days > 366:
+        raise ValidationError("O período máximo é de 1 ano.", "to")
+    return p_from, p_to
+
+
+BLOCK_REASONS = {"uso_pessoal": "Uso pessoal", "manutencao": "Manutenção", "outro": "Outro"}
+EXPENSE_CATEGORIES = {"combustivel": "Combustível", "seguro": "Seguro", "manutencao": "Manutenção", "pneus": "Pneus",
+                      "taxas": "Taxas e licenças", "limpeza": "Limpeza", "motorista": "Motorista", "outro": "Outro"}
+
+
+@app.get("/api/vehicles/<int:vid>/blocks")
+@require_roles("admin", "operador")
+def list_vehicle_blocks(vid):
+    db = get_db()
+    _, err = fleet_vehicle(db, vid)
+    if err:
+        return err
+    rows = db.execute("SELECT * FROM vehicle_blocks WHERE vehicle_id=? AND end_date >= ? ORDER BY start_date",
+                      (vid, datetime.date.today().isoformat())).fetchall()
+    return jsonify([row_to_dict(r) for r in rows])
+
+
+@app.post("/api/vehicles/<int:vid>/blocks")
+@require_roles("admin", "operador")
+def create_vehicle_block(vid):
+    """O Dono marca dias em que o veículo não está disponível (uso pessoal, manutenção…)."""
+    data = request.get_json(force=True, silent=True) or {}
+    db = get_db()
+    vehicle, err = fleet_vehicle(db, vid)
+    if err:
+        return err
+    try:
+        start = datetime.date.fromisoformat(str(data.get("start_date")))
+        end = datetime.date.fromisoformat(str(data.get("end_date")))
+    except ValueError:
+        raise ValidationError("Escolha as datas de início e de fim.", "start_date")
+    if start < datetime.date.today():
+        raise ValidationError("Não é possível bloquear datas no passado.", "start_date")
+    if end < start:
+        raise ValidationError("A data final tem de ser igual ou posterior à inicial.", "end_date")
+    if (end - start).days > 366:
+        raise ValidationError("Um bloqueio pode ter no máximo 1 ano.", "end_date")
+    reason = data.get("reason") if data.get("reason") in BLOCK_REASONS else "outro"
+    clash = db.execute(
+        "SELECT id, start_date, end_date FROM bookings WHERE vehicle_id=? AND status IN ('pendente','confirmada','em_curso') "
+        "AND start_date <= ? AND end_date > ? LIMIT 1", (vid, end.isoformat(), start.isoformat())).fetchone()
+    if clash:
+        return jsonify({"error": f"Já existe a reserva #{clash['id']} nesse período ({clash['start_date']} a "
+                                  f"{clash['end_date']}). Cancele-a ou escolha outras datas."}), 409
+    cur = db.execute("INSERT INTO vehicle_blocks (vehicle_id,start_date,end_date,reason,notes,created_by) VALUES (?,?,?,?,?,?)",
+                     (vid, start.isoformat(), end.isoformat(), reason, clean_text(data.get("notes"), 200) or None,
+                      g.current_user["id"]))
+    db.commit()
+    log_action(g.current_user["id"], "bloqueio_criado", f"veiculo id={vid} {start}..{end} {reason}")
+    return jsonify(row_to_dict(db.execute("SELECT * FROM vehicle_blocks WHERE id=?", (cur.lastrowid,)).fetchone())), 201
+
+
+@app.delete("/api/vehicles/<int:vid>/blocks/<int:block_id>")
+@require_roles("admin", "operador")
+def delete_vehicle_block(vid, block_id):
+    db = get_db()
+    _, err = fleet_vehicle(db, vid)
+    if err:
+        return err
+    if not db.execute("SELECT 1 FROM vehicle_blocks WHERE id=? AND vehicle_id=?", (block_id, vid)).fetchone():
+        return jsonify({"error": "Bloqueio não encontrado."}), 404
+    db.execute("DELETE FROM vehicle_blocks WHERE id=?", (block_id,))
+    db.commit()
+    log_action(g.current_user["id"], "bloqueio_removido", f"veiculo id={vid} bloqueio id={block_id}")
+    return jsonify({"ok": True})
+
+
+@app.get("/api/owner/expenses")
+@require_roles("admin", "operador")
+def list_expenses():
+    db = get_db()
+    p_from, p_to = parse_period()
+    scope, params = fleet_scope()
+    q = (f"SELECT e.*, v.name AS vehicle_name, v.plate FROM vehicle_expenses e JOIN vehicles v ON v.id=e.vehicle_id "
+         f"WHERE e.expense_date >= ? AND e.expense_date <= ? {scope}")
+    params = [p_from.isoformat(), p_to.isoformat()] + params
+    if request.args.get("vehicle_id"):
+        q += " AND e.vehicle_id=?"
+        params.append(int(request.args["vehicle_id"]))
+    rows = db.execute(q + " ORDER BY e.expense_date DESC, e.id DESC LIMIT 500", params).fetchall()
+    return jsonify([row_to_dict(r) for r in rows])
+
+
+@app.post("/api/owner/expenses")
+@require_roles("admin", "operador")
+def create_expense():
+    data = request.get_json(force=True, silent=True) or {}
+    db = get_db()
+    if not data.get("vehicle_id"):
+        raise ValidationError("Escolha o veículo.", "vehicle_id")
+    vehicle, err = fleet_vehicle(db, int(data["vehicle_id"]))
+    if err:
+        return err
+    if data.get("category") not in EXPENSE_CATEGORIES:
+        raise ValidationError("Escolha o tipo de despesa.", "category")
+    amount = v_number(data.get("amount"), "amount", "o valor (MT)", 1, 10000000)
+    try:
+        exp_date = datetime.date.fromisoformat(str(data.get("expense_date")))
+    except ValueError:
+        raise ValidationError("Indique a data da despesa.", "expense_date")
+    if exp_date > datetime.date.today():
+        raise ValidationError("A data da despesa não pode ser no futuro.", "expense_date")
+    cur = db.execute("INSERT INTO vehicle_expenses (vehicle_id,owner_id,category,amount,expense_date,notes,created_by) "
+                     "VALUES (?,?,?,?,?,?,?)",
+                     (vehicle["id"], vehicle["owner_id"], data["category"], amount, exp_date.isoformat(),
+                      clean_text(data.get("notes"), 200) or None, g.current_user["id"]))
+    db.commit()
+    log_action(g.current_user["id"], "despesa_registada", f"veiculo id={vehicle['id']} {data['category']} MT{amount}")
+    return jsonify({"id": cur.lastrowid}), 201
+
+
+@app.delete("/api/owner/expenses/<int:eid>")
+@require_roles("admin", "operador")
+def delete_expense(eid):
+    db = get_db()
+    row = db.execute("SELECT e.*, v.owner_id AS v_owner FROM vehicle_expenses e JOIN vehicles v ON v.id=e.vehicle_id "
+                     "WHERE e.id=?", (eid,)).fetchone()
+    if not row:
+        return jsonify({"error": "Despesa não encontrada."}), 404
+    if g.current_user["role"] != "admin" and row["v_owner"] != g.current_user["id"]:
+        return jsonify({"error": "Esta despesa não é da sua frota."}), 403
+    db.execute("DELETE FROM vehicle_expenses WHERE id=?", (eid,))
+    db.commit()
+    log_action(g.current_user["id"], "despesa_removida", f"id={eid}")
+    return jsonify({"ok": True})
+
+
+def _fleet_profitability(db, p_from, p_to, vehicle_id=None):
+    """Indicadores por veículo (services/fleet.py) — só da frota de quem pede."""
+    scope, params = fleet_scope()
+    q = f"SELECT v.id, v.name, v.marca, v.plate, v.category, v.status FROM vehicles v WHERE 1=1 {scope}"
+    if vehicle_id:
+        q += " AND v.id=?"
+        params = params + [vehicle_id]
+    vehicles = db.execute(q + " ORDER BY v.name", params).fetchall()
+    if not vehicles:
+        return [], fleet_totals([])
+    ids = [v["id"] for v in vehicles]
+    marks = ",".join("?" * len(ids))
+    f, t = p_from.isoformat(), p_to.isoformat()
+    t_excl = (p_to + datetime.timedelta(days=1)).isoformat()
+    group = lambda rows: {vid: [r for r in rows if r["vehicle_id"] == vid] for vid in ids}
+    bookings = group(db.execute(
+        f"SELECT id, vehicle_id, start_date, end_date, status, total_price, discount_amount, driver_fee_amount "
+        f"FROM bookings WHERE vehicle_id IN ({marks}) AND status IN ('confirmada','em_curso','concluida') "
+        f"AND start_date < ? AND end_date > ?", ids + [t_excl, f]).fetchall())
+    blocks = group(db.execute(f"SELECT vehicle_id, start_date, end_date, reason FROM vehicle_blocks WHERE vehicle_id IN ({marks}) "
+                              f"AND start_date <= ? AND end_date >= ?", ids + [t, f]).fetchall())
+    expenses = group(db.execute(f"SELECT vehicle_id, amount, expense_date FROM vehicle_expenses WHERE vehicle_id IN ({marks}) "
+                                f"AND expense_date >= ? AND expense_date <= ?", ids + [f, t]).fetchall())
+    maint = group(db.execute(f"SELECT vehicle_id, cost, done_at FROM maintenance_records WHERE vehicle_id IN ({marks}) "
+                             f"AND done_at >= ? AND done_at <= ?", ids + [f, t]).fetchall())
+    booking_ids = [b["id"] for rows in bookings.values() for b in rows]
+    ledger = {}
+    if booking_ids:
+        for r in db.execute(
+                f"SELECT booking_id, account_type, SUM(CASE WHEN direction='credit' THEN amount ELSE -amount END) AS s "
+                f"FROM ledger_entries WHERE booking_id IN ({','.join('?' * len(booking_ids))}) "
+                f"GROUP BY booking_id, account_type", booking_ids).fetchall():
+            entry = ledger.setdefault(r["booking_id"], {"fee": 0.0, "net": 0.0})
+            entry["fee" if r["account_type"] == "platform_fee" else "net"] += float(r["s"] or 0)
+    out = []
+    for v in vehicles:
+        st = fleet_vehicle_stats(f, t, [row_to_dict(b) for b in bookings[v["id"]]], [row_to_dict(b) for b in blocks[v["id"]]],
+                                 [row_to_dict(e) for e in expenses[v["id"]]], [row_to_dict(m) for m in maint[v["id"]]], ledger)
+        st.update({"vehicle_id": v["id"], "name": v["name"], "marca": v["marca"], "plate": v["plate"],
+                   "category": v["category"], "status": v["status"]})
+        out.append(st)
+    return out, fleet_totals(out)
+
+
+@app.get("/api/owner/profitability")
+@require_roles("admin", "operador")
+def owner_profitability():
+    p_from, p_to = parse_period()
+    rows, tot = _fleet_profitability(get_db(), p_from, p_to,
+                                     int(request.args["vehicle_id"]) if request.args.get("vehicle_id") else None)
+    return jsonify({"from": p_from.isoformat(), "to": p_to.isoformat(), "vehicles": rows, "totals": tot,
+                    "note": "Estimativa de gestão com base no que está registado na plataforma (reservas pagas, "
+                            "comissões, despesas e manutenções). Não substitui a contabilidade oficial."})
+
+
+@app.get("/api/owner/dashboard")
+@require_roles("admin", "operador")
+def owner_dashboard():
+    db = get_db()
+    expire_stale_bookings(db)
+    scope, params = fleet_scope()
+    today = datetime.date.today()
+    t, week = today.isoformat(), (today + datetime.timedelta(days=7)).isoformat()
+    vehicles = db.execute(f"SELECT v.id, v.status, v.approval_status FROM vehicles v WHERE 1=1 {scope}", params).fetchall()
+    ids = [v["id"] for v in vehicles] or [0]
+    marks = ",".join("?" * len(ids))
+    busy_today = {r["vehicle_id"] for r in db.execute(
+        f"SELECT vehicle_id FROM ({BUSY_VEHICLES_SQL}) x WHERE vehicle_id IN ({marks})",
+        [(today + datetime.timedelta(days=1)).isoformat(), t, (today + datetime.timedelta(days=1)).isoformat(), t] + ids
+    ).fetchall()}
+    rows = lambda sql, extra=(): [row_to_dict(r) for r in db.execute(sql, list(extra)).fetchall()]
+    base = ("SELECT b.id, b.start_date, b.end_date, b.status, b.owner_decision, v.name AS vehicle_name, v.plate, "
+            "u.name AS customer_name, u.phone AS customer_phone FROM bookings b JOIN vehicles v ON v.id=b.vehicle_id "
+            f"JOIN users u ON u.id=b.user_id WHERE b.vehicle_id IN ({marks}) ")
+    month_start = today.replace(day=1).isoformat()
+    owner_filter = "" if g.current_user["role"] == "admin" else " AND owner_id=?"
+    income = db.execute(
+        "SELECT COALESCE(SUM(CASE WHEN direction='credit' THEN amount ELSE -amount END),0) s FROM ledger_entries "
+        f"WHERE account_type='owner_payable' AND booking_id IS NOT NULL AND created_at >= ?{owner_filter}",
+        [month_start] + ([] if g.current_user["role"] == "admin" else [g.current_user["id"]])).fetchone()["s"]
+    return jsonify({
+        "vehicles": {
+            "total": len(vehicles),
+            "published": sum(1 for v in vehicles if v["approval_status"] == "approved"),
+            "pending_approval": sum(1 for v in vehicles if v["approval_status"] != "approved"),
+            "available_today": sum(1 for v in vehicles if v["approval_status"] == "approved"
+                                   and v["status"] not in ("manutencao", "alugado") and v["id"] not in busy_today),
+            "on_trip": sum(1 for v in vehicles if v["status"] == "alugado"),
+            "maintenance": sum(1 for v in vehicles if v["status"] == "manutencao"),
+        },
+        "requests": rows(base + "AND b.status='pendente' AND b.owner_decision='aguarda' ORDER BY b.created_at", ids),
+        "awaiting_payment": sum(1 for _ in rows(base + "AND b.status='pendente' AND COALESCE(b.owner_decision,'') != 'aguarda'", ids)),
+        "pickups": rows(base + "AND b.status='confirmada' AND b.start_date >= ? AND b.start_date <= ? ORDER BY b.start_date",
+                        ids + [t, week]),
+        "returns": rows(base + "AND b.status IN ('confirmada','em_curso') AND b.end_date >= ? AND b.end_date <= ? "
+                               "ORDER BY b.end_date", ids + [t, week]),
+        "maintenance_due": rows(
+            f"SELECT m.id, m.type, m.next_due_at, v.name AS vehicle_name, v.plate FROM maintenance_records m "
+            f"JOIN vehicles v ON v.id=m.vehicle_id WHERE m.vehicle_id IN ({marks}) AND m.next_due_at IS NOT NULL "
+            f"AND m.next_due_at <= ? ORDER BY m.next_due_at",
+            ids + [(today + datetime.timedelta(days=30)).isoformat()]),
+        "income_month": round(float(income or 0), 2),
+        "balance": get_owner_balance(db, g.current_user["id"]) if g.current_user["role"] == "operador" else None,
+    })
+
+
+def _csv_response(filename, header, rows):
+    """CSV para Excel em português: separador ';', vírgula decimal e BOM UTF-8 (acentos corretos)."""
+    import csv
+    import io
+    buf = io.StringIO()
+    w = csv.writer(buf, delimiter=";")
+    w.writerow(header)
+    fmt = lambda x: (f"{x:.2f}".replace(".", ",") if isinstance(x, float) else ("" if x is None else x))
+    for r in rows:
+        w.writerow([fmt(x) for x in r])
+    resp = app.response_class("\ufeff" + buf.getvalue(), mimetype="text/csv; charset=utf-8")
+    resp.headers["Content-Disposition"] = f'attachment; filename="{filename}"'
+    return resp
+
+
+@app.get("/api/owner/reports/bookings.csv")
+@require_roles("admin", "operador")
+def report_bookings_csv():
+    p_from, p_to = parse_period()
+    scope, params = fleet_scope()
+    q = (f"SELECT b.id, b.created_at, b.start_date, b.end_date, b.status, v.name, v.plate, u.name AS cliente, "
+         f"b.with_driver, b.total_price, b.discount_amount, b.driver_fee_amount, b.delivery_fee, b.deposit_amount, "
+         f"b.deposit_status, b.owner_decision FROM bookings b JOIN vehicles v ON v.id=b.vehicle_id "
+         f"JOIN users u ON u.id=b.user_id WHERE b.start_date >= ? AND b.start_date <= ? {scope}")
+    params = [p_from.isoformat(), p_to.isoformat()] + params
+    if request.args.get("vehicle_id"):
+        q += " AND v.id=?"
+        params.append(int(request.args["vehicle_id"]))
+    if request.args.get("status") in STATUS_LABEL_PT:
+        q += " AND b.status=?"
+        params.append(request.args["status"])
+    rows = get_db().execute(q + " ORDER BY b.start_date", params).fetchall()
+    return _csv_response(
+        f"reservas_{p_from}_{p_to}.csv",
+        ["Reserva", "Criada em", "Levantamento", "Devolução", "Estado", "Veículo", "Matrícula", "Cliente",
+         "Com motorista", "Aluguer (MT)", "Desconto (MT)", "Motorista (MT)", "Entrega (MT)", "Caução (MT)",
+         "Estado da caução", "Decisão do Dono"],
+        [[r["id"], r["created_at"], r["start_date"], r["end_date"], STATUS_LABEL_PT.get(r["status"], r["status"]),
+          r["name"], r["plate"], r["cliente"], "Sim" if r["with_driver"] else "Não", float(r["total_price"] or 0),
+          float(r["discount_amount"] or 0), float(r["driver_fee_amount"] or 0), float(r["delivery_fee"] or 0),
+          float(r["deposit_amount"] or 0), r["deposit_status"], r["owner_decision"] or ""] for r in rows])
+
+
+@app.get("/api/owner/reports/profitability.csv")
+@require_roles("admin", "operador")
+def report_profitability_csv():
+    p_from, p_to = parse_period()
+    rows, tot = _fleet_profitability(get_db(), p_from, p_to)
+    line = lambda name, plate, r: [name, plate, r["available_days"], r["rented_days"], r["blocked_days"],
+                                   r["utilization"] if r["utilization"] is not None else "", r["bookings"],
+                                   float(r["gross"]), float(r["commission"]), float(r["net"]), float(r["costs"]),
+                                   float(r["result"])]
+    return _csv_response(
+        f"rentabilidade_{p_from}_{p_to}.csv",
+        ["Veículo", "Matrícula", "Dias disponíveis", "Dias alugados", "Dias bloqueados", "Utilização (%)",
+         "Reservas", "Receita bruta (MT)", "Comissão (MT)", "Líquido do Dono (MT)", "Despesas (MT)",
+         "Resultado estimado (MT)"],
+        [line(f"{r['marca'] or ''} {r['name']}".strip(), r["plate"], r) for r in rows] + [line("TOTAL", "", tot)])
+
+
 @app.get("/api/calendar")
 @require_roles("admin", "operador")
 def occupancy_calendar():
@@ -4160,22 +4637,28 @@ def occupancy_calendar():
     year, mon = map(int, month.split("-"))
     last_day = calendar_module.monthrange(year, mon)[1]
     end_of_month = f"{month}-{last_day:02d}"
+    vids = [v["id"] for v in vehicles] or [0]
+    marks = ",".join("?" * len(vids))
     bookings = db.execute(
-        """SELECT b.id, b.vehicle_id, b.start_date, b.end_date, b.status, u.name AS customer_name
+        f"""SELECT b.id, b.vehicle_id, b.start_date, b.end_date, b.status, b.owner_decision, u.name AS customer_name
            FROM bookings b JOIN users u ON u.id=b.user_id
-           WHERE b.status IN ('confirmada','em_curso','concluida')
+           WHERE b.vehicle_id IN ({marks}) AND b.status IN ('pendente','confirmada','em_curso','concluida')
              AND b.start_date <= ? AND b.end_date >= ?""",
-        (end_of_month, start_of_month),
+        vids + [end_of_month, start_of_month],
     ).fetchall()
-    by_vehicle = {}
+    by_vehicle, blocks_by_vehicle = {}, {}
     for b in bookings:
         by_vehicle.setdefault(b["vehicle_id"], []).append(row_to_dict(b))
+    for bl in db.execute(f"SELECT id, vehicle_id, start_date, end_date, reason, notes FROM vehicle_blocks "
+                         f"WHERE vehicle_id IN ({marks}) AND start_date <= ? AND end_date >= ?",
+                         vids + [end_of_month, start_of_month]).fetchall():
+        blocks_by_vehicle.setdefault(bl["vehicle_id"], []).append(row_to_dict(bl))
     return jsonify({
         "month": month,
         "days_in_month": last_day,
         "vehicles": [
             {"id": v["id"], "name": v["name"], "plate": v["plate"], "category": v["category"],
-             "bookings": by_vehicle.get(v["id"], [])}
+             "bookings": by_vehicle.get(v["id"], []), "blocks": blocks_by_vehicle.get(v["id"], [])}
             for v in vehicles
         ],
     })

@@ -34,6 +34,8 @@ Contas de demonstração: `admin@ridematch.co.mz / admin123`, `operador@ridematc
 
 **Veículos:** `vehicles` (dados do carro + estado de aprovação; `luggage_capacity` = nº de malas grandes e `cargo_capacity_kg` = carga útil, ambos opcionais e indicados pelo Dono), `vehicle_photos`, `maintenance_records`. Categorias: hatchback, sedan, suv, pickup, carrinha, minivan, minibus (Hiace), autocarro (Coaster), camião, coupé, cabrio, outro.
 
+**Gestão do Dono (Fase 2):** `vehicle_blocks` (dias indisponíveis; "até" inclusive), `vehicle_expenses` (despesas por veículo). Novas colunas: `vehicles.reservation_mode` ('instant' ou 'request'), `vehicles.odometer_km`, `bookings.owner_decision` ('aguarda', 'aceite', 'recusado'), `bookings.owner_decided_at`, `bookings.owner_decision_note`.
+
 **SmartMatch:** `smartmatch_requests` — cada pesquisa (critérios em JSON, veículos recomendados/possíveis). Não guarda dados pessoais além do id do utilizador, quando autenticado.
 
 **Sistema:** `app_meta` — versão do esquema (as migrações só correm quando o esquema muda).

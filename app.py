@@ -573,6 +573,7 @@ CREATE TABLE IF NOT EXISTS bookings (
     owner_decision TEXT CHECK(owner_decision IN ('aguarda','aceite','recusado')),
     owner_decided_at TEXT,
     owner_decision_note TEXT,
+    assigned_driver_id INTEGER REFERENCES users(id),
     created_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
 
@@ -854,6 +855,16 @@ CREATE TABLE IF NOT EXISTS vehicle_blocks (
     created_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
 
+CREATE TABLE IF NOT EXISTS business_members (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    owner_id INTEGER NOT NULL REFERENCES users(id),
+    user_id INTEGER NOT NULL UNIQUE REFERENCES users(id),
+    role TEXT NOT NULL CHECK(role IN ('admin_empresa','gestor_frota','operador_reservas','motorista')),
+    status TEXT NOT NULL DEFAULT 'ativo' CHECK(status IN ('ativo','suspenso')),
+    invited_by INTEGER REFERENCES users(id),
+    created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
 CREATE TABLE IF NOT EXISTS vehicle_expenses (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     vehicle_id INTEGER NOT NULL REFERENCES vehicles(id),
@@ -1130,6 +1141,7 @@ def migrate_db_postgres():
         ("bookings", "owner_decision", "TEXT"),           # pedidos: aguarda / aceite / recusado
         ("bookings", "owner_decided_at", "TEXT"),
         ("bookings", "owner_decision_note", "TEXT"),
+        ("bookings", "assigned_driver_id", "INTEGER REFERENCES users(id)"),   # motorista da equipa atribuído
         ("payments", "external_id", "TEXT"),
         ("payments", "error", "TEXT"),
         ("users", "commission_rate", "REAL"),
@@ -1215,6 +1227,8 @@ def migrate_db_postgres():
         "CREATE INDEX IF NOT EXISTS idx_vehicle_photos_vehicle ON vehicle_photos(vehicle_id)",
         "CREATE INDEX IF NOT EXISTS idx_vehicle_blocks_vehicle ON vehicle_blocks(vehicle_id, start_date, end_date)",
         "CREATE INDEX IF NOT EXISTS idx_vehicle_expenses_owner ON vehicle_expenses(owner_id, expense_date)",
+        "CREATE INDEX IF NOT EXISTS idx_business_members_owner ON business_members(owner_id)",
+        "CREATE INDEX IF NOT EXISTS idx_bookings_driver ON bookings(assigned_driver_id)",
         "ALTER TABLE vehicles DROP CONSTRAINT IF EXISTS vehicles_reservation_mode_check",
         "ALTER TABLE vehicles ADD CONSTRAINT vehicles_reservation_mode_check CHECK (reservation_mode IN ('instant','request'))",
         "ALTER TABLE bookings DROP CONSTRAINT IF EXISTS bookings_owner_decision_check",
@@ -1526,9 +1540,59 @@ def require_roles(*roles):
             if user["status"] != "ativo":
                 return jsonify({"error": "Conta suspensa."}), 403
             g.current_user = user
+            if user["role"] == "operador":
+                # Equipas: a função de cada funcionário limita o que pode fazer (ver ENDPOINT_PERMISSIONS).
+                ctx = team_context(user)
+                if not ctx["active"]:
+                    return jsonify({"error": "O seu acesso à equipa está suspenso. Fale com o responsável da empresa."}), 403
+                perm = ENDPOINT_PERMISSIONS.get(fn.__name__)
+                if perm and perm not in ctx["perms"]:
+                    log_action(user["id"], "acesso_negado", f"função {ctx['role']} sem '{perm}' em {request.path}")
+                    return jsonify({"error": "A sua função na equipa não permite esta ação."}), 403
             return fn(*args, **kwargs)
+        wrapper._rm_roles = roles
         return wrapper
     return decorator
+
+
+# Permissão necessária, por endpoint, para quem entra como "operador" (Dono ou funcionário).
+# None = sem restrição de função (o próprio endpoint limita os dados). Um endpoint acessível a
+# operadores que não esteja aqui faz a app recusar arrancar (ver _check_endpoint_permissions).
+ENDPOINT_PERMISSIONS = {
+    "update_me": None, "create_payment": None, "payment_status": None, "list_notifications": None,
+    "mark_all_notifications_read": None, "list_coupons": "bookings.view",
+    "create_vehicle": "vehicles.manage", "update_vehicle": "vehicles.manage",
+    "upload_vehicle_photos": "vehicles.manage", "delete_vehicle_photo": "vehicles.manage",
+    "update_vehicle_location": "location.share", "get_vehicle_location": "location.view",
+    "list_bookings": "bookings.view", "booking_receipt": "bookings.view", "list_inspections": "bookings.view",
+    "cancel_booking": "bookings.manage", "booking_decision": "bookings.manage", "update_deposit": "bookings.manage",
+    "assign_driver": "bookings.manage",
+    "update_booking_status": "trips", "create_inspection": "inspections",
+    "list_reviews": "reviews", "list_fines": "fines", "create_fine": "fines", "update_fine_status": "fines",
+    "list_payments": "bookings.view",
+    "list_messages": "messages", "send_message": "messages", "list_conversations": "messages",
+    "create_maintenance": "maintenance", "list_vehicle_maintenance": "maintenance", "upcoming_maintenance": "maintenance",
+    "list_vehicle_blocks": "vehicles.view", "create_vehicle_block": "vehicles.manage",
+    "delete_vehicle_block": "vehicles.manage",
+    "list_expenses": "finance.reports", "create_expense": "finance.reports", "delete_expense": "finance.reports",
+    "owner_profitability": "finance.reports", "report_bookings_csv": "finance.reports",
+    "report_profitability_csv": "finance.reports",
+    "owner_dashboard": "dashboard", "admin_stats": "dashboard", "occupancy_calendar": "calendar",
+    "owner_profile_get": "company_profile", "owner_profile_update": "company_profile",
+    "upload_owner_document": "company_profile", "list_own_documents": "company_profile",
+    "get_document_file": "company_profile",
+    "owner_balance": "finance.wallet", "owner_ledger": "finance.wallet", "request_payout": "finance.wallet",
+    "list_payouts": "finance.wallet",
+    "list_team_members": "members", "create_team_member": "members", "update_team_member": "members",
+    "list_team_drivers": "bookings.manage",
+}
+
+
+def _check_endpoint_permissions():
+    missing = [name for name, f in app.view_functions.items()
+               if "operador" in getattr(f, "_rm_roles", ()) and f.__name__ not in ENDPOINT_PERMISSIONS]
+    if missing:
+        raise RuntimeError(f"Endpoints de operador sem permissão definida em ENDPOINT_PERMISSIONS: {missing}")
 
 
 def row_to_dict(row):
@@ -1755,11 +1819,79 @@ def owner_verification_state(db, owner_id):
     return owner["verification_status"], owner["owner_type"], company_status
 
 
+# ---------------------------------------------------------------------------
+# RideMatch Business — equipas e permissões
+# Um "Dono" (operador) é dono da sua frota. Uma empresa pode ter funcionários (business_members),
+# que também entram como "operador" mas trabalham na frota do Dono da empresa, só com as
+# permissões da sua função. TODA a decisão "que frota e que ações" passa por team_context().
+# ---------------------------------------------------------------------------
+ALL_TEAM_PERMS = frozenset({
+    "dashboard", "vehicles.view", "vehicles.manage", "bookings.view", "bookings.manage", "trips", "inspections",
+    "calendar", "maintenance", "finance.reports", "finance.wallet", "messages", "reviews", "fines",
+    "location.view", "location.share", "members", "company_profile"})
+ROLE_PERMISSIONS = {
+    "admin_empresa": ALL_TEAM_PERMS - {"company_profile"},
+    "gestor_frota": frozenset({"dashboard", "vehicles.view", "vehicles.manage", "bookings.view", "bookings.manage",
+                               "trips", "inspections", "calendar", "maintenance", "finance.reports", "messages",
+                               "reviews", "fines", "location.view", "location.share"}),
+    "operador_reservas": frozenset({"dashboard", "vehicles.view", "bookings.view", "bookings.manage", "trips",
+                                    "inspections", "calendar", "messages", "reviews", "fines", "location.view"}),
+    "motorista": frozenset({"bookings.view", "trips", "inspections", "messages", "location.view", "location.share"}),
+}
+TEAM_ROLE_LABELS = {"dono": "Dono", "admin_empresa": "Administrador da empresa", "gestor_frota": "Gestor de frota",
+                    "operador_reservas": "Operador de reservas", "motorista": "Motorista"}
+
+
+def team_context(user=None):
+    """Para um operador devolve {owner_id, role, perms, member, active}: a frota em que trabalha e o
+    que pode fazer. Dono → a sua própria frota, todas as permissões. Funcionário → a frota do Dono da
+    empresa, com as permissões da função. Para clientes/Admin devolve None."""
+    user = user if user is not None else g.get("current_user")
+    if user is None or user["role"] != "operador":
+        return None
+    cache = g.setdefault("_team_ctx", {})
+    if user["id"] in cache:
+        return cache[user["id"]]
+    m = get_db().execute(
+        "SELECT bm.id, bm.owner_id, bm.role, bm.status, o.status AS owner_status FROM business_members bm "
+        "JOIN users o ON o.id=bm.owner_id WHERE bm.user_id=?", (user["id"],)).fetchone()
+    if m:
+        ctx = {"owner_id": m["owner_id"], "role": m["role"], "perms": ROLE_PERMISSIONS[m["role"]], "member": True,
+               "member_id": m["id"], "active": m["status"] == "ativo" and m["owner_status"] == "ativo"}
+    else:
+        ctx = {"owner_id": user["id"], "role": "dono", "perms": ALL_TEAM_PERMS, "member": False, "member_id": None,
+               "active": True}
+    cache[user["id"]] = ctx
+    return ctx
+
+
+def fleet_owner_id(user=None):
+    """Id do Dono cuja frota o utilizador gere (o próprio, ou o Dono da empresa onde trabalha)."""
+    ctx = team_context(user)
+    return ctx["owner_id"] if ctx else None
+
+
+def has_perm(perm, user=None):
+    user = user if user is not None else g.get("current_user")
+    if user is None:
+        return False
+    if user["role"] == "admin":
+        return True
+    ctx = team_context(user)
+    return bool(ctx and ctx["active"] and perm in ctx["perms"])
+
+
+def is_team_driver(user=None):
+    ctx = team_context(user)
+    return bool(ctx and ctx["role"] == "motorista")
+
+
 def owns_vehicle(vehicle, user):
-    """True se o utilizador pode gerir este veículo: é Admin, ou é o Dono (operador) a
-    quem o veículo pertence. Usado para impedir que um Dono veja/altere veículos, fotos,
-    manutenção, localização ou reservas de OUTRO Dono."""
-    return user["role"] == "admin" or vehicle["owner_id"] == user["id"]
+    """True se o utilizador pode gerir este veículo: é Admin, ou o veículo pertence à frota em que
+    trabalha (a sua, ou a da empresa). Impede que um Dono/empresa veja ou altere dados de OUTRO."""
+    if user["role"] == "admin":
+        return True
+    return user["role"] == "operador" and vehicle["owner_id"] == fleet_owner_id(user)
 
 
 def owner_is_verified(db, owner_id):
@@ -1893,8 +2025,7 @@ def register():
                    f"Olá {name},\n\nA sua conta ({role}) foi criada com sucesso na RideMatch.\n"
                    f"Já pode explorar os nossos veículos disponíveis e fazer a sua primeira reserva.\n\n— Equipa RideMatch")
     token = make_token(user)
-    u = row_to_dict(user)
-    u.pop("password_hash")
+    u = user_payload(user)
     return jsonify({"token": token, "user": u}), 201
 
 
@@ -1939,8 +2070,7 @@ def login():
 
     log_action(user["id"], "login", "login bem-sucedido")
     token = make_token(user)
-    u = row_to_dict(user)
-    u.pop("password_hash")
+    u = user_payload(user)
     return jsonify({"token": token, "user": u})
 
 
@@ -2004,8 +2134,7 @@ def google_login():
                    f"Olá {name},\n\nA sua conta foi criada com o Google. Complete o seu perfil (telefone"
                    f"{' e documentos' if role == 'operador' else ''}) para começar.\n\n— Equipa RideMatch")
     log_action(user["id"], "login", "login com Google")
-    u = row_to_dict(user)
-    u.pop("password_hash")
+    u = user_payload(user)
     return jsonify({"token": make_token(user), "user": u, "created": created,
                     "needs_profile": profile_incomplete(user)})
 
@@ -2103,10 +2232,25 @@ def reset_password():
 @app.get("/api/auth/me")
 @require_roles()
 def me():
-    u = row_to_dict(g.current_user)
-    u.pop("password_hash")
+    u = user_payload(g.current_user)
     u["needs_profile"] = profile_incomplete(g.current_user)
     return jsonify(u)
+
+
+def user_payload(user):
+    """Dados do utilizador para o frontend (sem a senha), com a função na equipa quando é operador."""
+    u = row_to_dict(user)
+    u.pop("password_hash", None)
+    u.pop("reset_token", None)
+    u.pop("reset_token_expires", None)
+    ctx = team_context(user)
+    if ctx:
+        owner = get_db().execute("SELECT name, owner_type FROM users WHERE id=?", (ctx["owner_id"],)).fetchone()
+        u["team"] = {"owner_id": ctx["owner_id"], "role": ctx["role"], "role_label": TEAM_ROLE_LABELS[ctx["role"]],
+                     "permissions": sorted(ctx["perms"]), "member": ctx["member"], "active": ctx["active"],
+                     "company": owner["name"] if owner else None,
+                     "is_company": bool(owner and owner["owner_type"] == "company")}
+    return u
 
 
 # ---------------------------------------------------------------------------
@@ -2135,13 +2279,21 @@ def list_vehicles():
     params = []
     # Quem vê o quê: o Dono só vê a SUA frota no painel; o Admin vê tudo; o público e os
     # clientes só veem anúncios aprovados, com foto e de Donos ativos (nunca rascunhos).
+    team = team_context(viewer) if viewer_role == "operador" else None
+    if team is not None and not team["active"]:
+        viewer_role = None      # funcionário suspenso: só vê o catálogo público
     public_view = bool(request.args.get("public_only") or viewer_role not in ("admin", "operador"))
     out = public_vehicle_dict if public_view else row_to_dict
     if public_view:
         q += PUBLIC_VEHICLE_SQL
     elif viewer_role == "operador":
         q += " AND v.owner_id=?"
-        params.append(viewer["id"])
+        params.append(team["owner_id"])
+        if team["role"] == "motorista":
+            # o motorista só vê os veículos das viagens que lhe foram atribuídas
+            q += (" AND v.id IN (SELECT vehicle_id FROM bookings WHERE assigned_driver_id=? "
+                  "AND status IN ('confirmada','em_curso'))")
+            params.append(viewer["id"])
     if request.args.get("category"):
         q += " AND category=?"
         params.append(request.args["category"])
@@ -2542,7 +2694,7 @@ def create_vehicle():
     # o Dono (Operador) só pode criar veículos para si próprio; o Admin pode indicar owner_id
     user = g.current_user
     if user["role"] == "operador":
-        owner_id = user["id"]
+        owner_id = fleet_owner_id()
         if not owner_is_verified(db, owner_id):
             return jsonify({"error": "Complete primeiro o seu cadastro em Perfil / Cadastro (dados e documentos) "
                                       "antes de publicar veículos."}), 403
@@ -2739,7 +2891,7 @@ def update_vehicle_location(vid):
     vehicle = db.execute("SELECT * FROM vehicles WHERE id=?", (vid,)).fetchone()
     if not vehicle:
         return jsonify({"error": "Veículo não encontrado."}), 404
-    if not owns_vehicle(vehicle, g.current_user):
+    if not owns_vehicle(vehicle, g.current_user) or not driver_has_vehicle(db, g.current_user, vid):
         return jsonify({"error": "Sem permissão para atualizar a localização deste veículo."}), 403
     now_str = datetime.datetime.utcnow().strftime("%Y-%m-%d %H:%M:%S")
     db.execute(
@@ -2765,10 +2917,24 @@ def get_vehicle_location(vid):
         ).fetchone()
         if not booking:
             return jsonify({"error": "Só pode ver a localização de um veículo que reservou."}), 403
-    row = db.execute("SELECT id,name,plate,lat,lng,last_location_update FROM vehicles WHERE id=?", (vid,)).fetchone()
+    row = db.execute("SELECT id,name,plate,lat,lng,last_location_update,owner_id FROM vehicles WHERE id=?", (vid,)).fetchone()
     if not row:
         return jsonify({"error": "Veículo não encontrado."}), 404
-    return jsonify(row_to_dict(row))
+    # um Dono (ou equipa) só vê a posição dos veículos da sua frota; o motorista só os das suas viagens
+    if user["role"] == "operador" and not (owns_vehicle(row, user) and driver_has_vehicle(db, user, vid)):
+        return jsonify({"error": "Este veículo não é da sua frota."}), 403
+    d = row_to_dict(row)
+    d.pop("owner_id", None)
+    return jsonify(d)
+
+
+def driver_has_vehicle(db, user, vid):
+    """Para motoristas da equipa: True só se tiver uma viagem atribuída (confirmada/em curso) neste veículo.
+    Para os outros utilizadores devolve sempre True (as outras regras já se aplicam)."""
+    if not is_team_driver(user):
+        return True
+    return db.execute("SELECT 1 FROM bookings WHERE vehicle_id=? AND assigned_driver_id=? "
+                      "AND status IN ('confirmada','em_curso') LIMIT 1", (vid, user["id"])).fetchone() is not None
 
 
 # ---------------------------------------------------------------------------
@@ -2791,19 +2957,22 @@ def list_bookings():
             (user["id"],),
         ).fetchall()
     elif user["role"] == "operador":
-        # Um Dono só pode ver reservas dos SEUS veículos — nunca dos veículos de outros
-        # Donos. Isto faltava e permitia a qualquer Dono ver reservas alheias.
+        # Um Dono (ou a sua equipa) só vê reservas dos veículos da sua frota; o motorista só as
+        # viagens que lhe foram atribuídas.
+        driver_filter = "AND b.assigned_driver_id=?" if is_team_driver() else ""
         rows = db.execute(
-            """SELECT b.*, v.name AS vehicle_name, v.plate, u.name AS customer_name, u.phone AS customer_phone,
+            f"""SELECT b.*, v.name AS vehicle_name, v.plate, u.name AS customer_name, u.phone AS customer_phone,
+                      (SELECT dr.name FROM users dr WHERE dr.id=b.assigned_driver_id) AS driver_name,
                       EXISTS(SELECT 1 FROM payments p WHERE p.booking_id=b.id AND p.status='pendente' AND p.provider='manual') AS payment_in_review
                FROM bookings b
                JOIN vehicles v ON v.id=b.vehicle_id
-               JOIN users u ON u.id=b.user_id WHERE v.owner_id=? ORDER BY b.id DESC""",
-            (user["id"],),
+               JOIN users u ON u.id=b.user_id WHERE v.owner_id=? {driver_filter} ORDER BY b.id DESC""",
+            (fleet_owner_id(),) + ((user["id"],) if is_team_driver() else ()),
         ).fetchall()
     else:
         rows = db.execute(
             """SELECT b.*, v.name AS vehicle_name, v.plate, u.name AS customer_name, u.phone AS customer_phone,
+                      (SELECT dr.name FROM users dr WHERE dr.id=b.assigned_driver_id) AS driver_name,
                       EXISTS(SELECT 1 FROM payments p WHERE p.booking_id=b.id AND p.status='pendente' AND p.provider='manual') AS payment_in_review
                FROM bookings b
                JOIN vehicles v ON v.id=b.vehicle_id
@@ -3035,13 +3204,13 @@ def create_booking():
         notify(g.current_user["id"], "Pedido enviado ao Dono",
                f"O seu pedido para {vehicle['name']} ({start_date} a {end_date}) foi enviado. O Dono tem "
                f"{OWNER_RESPONSE_HOURS:.0f} horas para responder; só paga depois de ele aceitar.", "info")
-        notify(vehicle["owner_id"], "Novo pedido de reserva",
+        notify_team(vehicle["owner_id"], "Novo pedido de reserva",
                f"{g.current_user['name']} pediu {vehicle['name']} de {start_date} a {end_date} — {driver_label}. "
                f"Aceite ou recuse em Reservas (tem {OWNER_RESPONSE_HOURS:.0f} horas).", "alerta")
     else:
         notify(g.current_user["id"], "Reserva criada",
                f"A sua reserva de {vehicle['name']} ({driver_label}) aguarda pagamento para ser confirmada.", "alerta")
-        notify(vehicle["owner_id"], "Nova reserva",
+        notify_team(vehicle["owner_id"], "Nova reserva",
                f"{g.current_user['name']} reservou {vehicle['name']} de {start_date} a {end_date} — {driver_label}. "
                f"Fica confirmada quando for paga.", "info")
     grand_total = round(total - discount + delivery_fee + deposit + driver_fee_amount, 2)
@@ -3120,7 +3289,7 @@ def cancel_booking(bid):
     user = g.current_user
     if user["role"] == "cliente" and booking["user_id"] != user["id"]:
         return jsonify({"error": "Esta reserva não lhe pertence."}), 403
-    if user["role"] == "operador" and booking["vehicle_owner_id"] != user["id"]:
+    if user["role"] == "operador" and not operator_can_see_booking(booking, user):
         return jsonify({"error": "Esta reserva não é de um veículo seu."}), 403
     if booking["status"] in ("concluida", "cancelada"):
         return jsonify({"error": "Esta reserva já não pode ser cancelada."}), 409
@@ -3134,7 +3303,7 @@ def cancel_booking(bid):
         notify(booking["user_id"], "Reserva cancelada",
                f"A sua reserva de {booking['vehicle_name']} foi cancelada.{refund_note}", "alerta")
     else:
-        notify(booking["vehicle_owner_id"], "Reserva cancelada pelo cliente",
+        notify_team(booking["vehicle_owner_id"], "Reserva cancelada pelo cliente",
                f"A reserva #{bid} ({booking['vehicle_name']}) foi cancelada pelo cliente.", "alerta")
         if paid > 0:
             notify(user["id"], "Reserva cancelada", f"A sua reserva foi cancelada.{refund_note}", "info")
@@ -3177,6 +3346,15 @@ def booking_decision(bid):
     return jsonify({"ok": True, "decision": decision})
 
 
+def operator_can_see_booking(booking, user):
+    """Reserva de um veículo da frota em que o operador trabalha; o motorista só as que lhe foram atribuídas."""
+    if booking["vehicle_owner_id"] != fleet_owner_id(user):
+        return False
+    if is_team_driver(user):
+        return booking["assigned_driver_id"] == user["id"]
+    return True
+
+
 def _booking_for_viewer(db, bid):
     """Devolve (booking, erro) garantindo que quem pede é o cliente da reserva, o Dono do
     veículo ou um Admin — nunca outro cliente ou outro Dono."""
@@ -3191,7 +3369,7 @@ def _booking_for_viewer(db, bid):
     user = g.current_user
     if user["role"] == "cliente" and booking["user_id"] != user["id"]:
         return None, (jsonify({"error": "Esta reserva não lhe pertence."}), 403)
-    if user["role"] == "operador" and booking["vehicle_owner_id"] != user["id"]:
+    if user["role"] == "operador" and not operator_can_see_booking(booking, user):
         return None, (jsonify({"error": "Esta reserva não é de um veículo seu."}), 403)
     return booking, None
 
@@ -3238,7 +3416,7 @@ def update_booking_status(bid):
     if not booking:
         return jsonify({"error": "Reserva não encontrada."}), 404
     is_admin = g.current_user["role"] == "admin"
-    if not is_admin and booking["vehicle_owner_id"] != g.current_user["id"]:
+    if not is_admin and not operator_can_see_booking(booking, g.current_user):
         return jsonify({"error": "Sem permissão para alterar esta reserva."}), 403
     if status == booking["status"]:
         return jsonify({"ok": True, "status": status})
@@ -3246,6 +3424,8 @@ def update_booking_status(bid):
         # um Dono não pode, por ex., marcar como "confirmada" uma reserva que não foi paga
         return jsonify({"error": f"Não é possível passar de '{STATUS_LABEL_PT.get(booking['status'])}' para "
                                   f"'{STATUS_LABEL_PT.get(status)}'. Uma reserva só fica confirmada quando é paga."}), 409
+    if status == "cancelada" and not has_perm("bookings.manage"):
+        return jsonify({"error": "A sua função na equipa não permite cancelar reservas."}), 403
     if status == "cancelada":
         paid = _cancel_booking_effects(db, booking, g.current_user, (data.get("reason") or "").strip()[:300])
         log_action(g.current_user["id"], "reserva_atualizada", f"id={bid} -> cancelada")
@@ -3301,7 +3481,7 @@ def update_deposit(bid):
                           "JOIN vehicles v ON v.id=b.vehicle_id WHERE b.id=?", (bid,)).fetchone()
     if not booking:
         return jsonify({"error": "Reserva não encontrada."}), 404
-    if g.current_user["role"] != "admin" and booking["vehicle_owner_id"] != g.current_user["id"]:
+    if g.current_user["role"] != "admin" and booking["vehicle_owner_id"] != fleet_owner_id():
         return jsonify({"error": "Sem permissão para alterar esta reserva."}), 403
     if booking["status"] not in ("em_curso", "concluida"):
         return jsonify({"error": "A caução só é processada depois do levantamento do veículo."}), 409
@@ -3440,7 +3620,7 @@ def list_reviews():
         rows = db.execute(
             """SELECT r.*, u.name AS customer_name, v.name AS vehicle_name, v.plate FROM reviews r
                JOIN users u ON u.id=r.user_id JOIN vehicles v ON v.id=r.vehicle_id
-               WHERE v.owner_id=? ORDER BY r.id DESC""", (g.current_user["id"],)
+               WHERE v.owner_id=? ORDER BY r.id DESC""", (fleet_owner_id(),)
         ).fetchall()
     else:
         rows = db.execute(
@@ -3472,7 +3652,7 @@ def list_fines():
             f"""SELECT f.*, v.name AS vehicle_name, v.plate, u.name AS customer_name FROM fines f
                JOIN vehicles v ON v.id=f.vehicle_id
                JOIN users u ON u.id=f.user_id {owner_filter} ORDER BY f.id DESC""",
-            (user["id"],) if user["role"] == "operador" else (),
+            (fleet_owner_id(),) if user["role"] == "operador" else (),
         ).fetchall()
     return jsonify([row_to_dict(r) for r in rows])
 
@@ -3496,8 +3676,8 @@ def create_fine():
                          "WHERE b.id=?", (int(booking_id),)).fetchone()
     if not booking:
         return jsonify({"error": "Reserva não encontrada."}), 404
-    if g.current_user["role"] != "admin" and booking["vehicle_owner_id"] != g.current_user["id"]:
-        return jsonify({"error": "Só pode multar reservas dos seus próprios veículos."}), 403
+    if g.current_user["role"] != "admin" and booking["vehicle_owner_id"] != fleet_owner_id():
+        return jsonify({"error": "Só pode multar reservas dos veículos da sua frota."}), 403
     if booking["status"] not in ("confirmada", "em_curso", "concluida"):
         return jsonify({"error": "Só é possível registar multas em reservas pagas."}), 409
     data["user_id"], data["vehicle_id"], data["amount"], data["reason"] = booking["user_id"], booking["vehicle_id"], amount, reason
@@ -3537,7 +3717,7 @@ def update_fine_status(fid):
             return jsonify({"error": "Sem permissão para esta alteração."}), 403
     elif user["role"] == "operador":
         vehicle = db.execute("SELECT owner_id FROM vehicles WHERE id=?", (fine["vehicle_id"],)).fetchone()
-        if not vehicle or vehicle["owner_id"] != user["id"]:
+        if not vehicle or vehicle["owner_id"] != fleet_owner_id():
             return jsonify({"error": "Sem permissão para esta multa."}), 403
     db.execute("UPDATE fines SET status=? WHERE id=?", (status, fid))
     db.commit()
@@ -3638,7 +3818,8 @@ PAY_METHOD_LABEL = {"mpesa": "M-Pesa", "emola": "e-Mola", "cartao": "Cartão"}
 @require_roles("admin")
 def list_owners():
     db = get_db()
-    owners = db.execute("SELECT * FROM users WHERE role='operador' ORDER BY name").fetchall()
+    owners = db.execute("SELECT * FROM users WHERE role='operador' "
+                        "AND id NOT IN (SELECT user_id FROM business_members) ORDER BY name").fetchall()
     result = []
     for o in owners:
         d = row_to_dict(o)
@@ -4036,7 +4217,7 @@ def list_payments():
                LEFT JOIN bookings b ON b.id=p.booking_id
                LEFT JOIN fines f ON f.id=p.fine_id
                JOIN vehicles v ON v.id = COALESCE(b.vehicle_id, f.vehicle_id)
-               WHERE v.owner_id=? ORDER BY p.id DESC""", (user["id"],)
+               WHERE v.owner_id=? ORDER BY p.id DESC""", (fleet_owner_id(),)
         ).fetchall()
     else:
         rows = db.execute(
@@ -4086,7 +4267,7 @@ def list_messages(bid):
         return jsonify({"error": "Reserva não encontrada."}), 404
     if g.current_user["role"] == "cliente" and booking["user_id"] != g.current_user["id"]:
         return jsonify({"error": "Esta reserva não lhe pertence."}), 403
-    if g.current_user["role"] == "operador" and booking["vehicle_owner_id"] != g.current_user["id"]:
+    if g.current_user["role"] == "operador" and not operator_can_see_booking(booking, g.current_user):
         return jsonify({"error": "Esta reserva não é de um veículo seu."}), 403
     rows = db.execute(
         """SELECT m.*, u.name AS sender_name, u.role AS sender_role FROM messages m
@@ -4112,13 +4293,15 @@ def send_message(bid):
     user = g.current_user
     if user["role"] == "cliente" and booking["user_id"] != user["id"]:
         return jsonify({"error": "Esta reserva não lhe pertence."}), 403
-    if user["role"] == "operador" and booking["vehicle_owner_id"] != user["id"]:
+    if user["role"] == "operador" and not operator_can_see_booking(booking, user):
         return jsonify({"error": "Esta reserva não é de um veículo seu."}), 403
     cur = db.execute("INSERT INTO messages (booking_id, sender_id, body) VALUES (?,?,?)", (bid, user["id"], body))
     db.commit()
     if user["role"] == "cliente":
         # notificar só o Dono deste veículo — não todos os Donos da plataforma
-        notify(booking["vehicle_owner_id"], "Nova mensagem", f"{user['name']} enviou uma mensagem sobre a reserva #{bid}.")
+        notify_team(booking["vehicle_owner_id"], "Nova mensagem", f"{user['name']} enviou uma mensagem sobre a reserva #{bid}.")
+        if booking["assigned_driver_id"]:
+            notify(booking["assigned_driver_id"], "Nova mensagem", f"{user['name']} enviou uma mensagem sobre a reserva #{bid}.")
     else:
         notify(booking["user_id"], "Nova mensagem", f"{user['name']} respondeu à sua mensagem sobre a reserva #{bid}.")
     return jsonify({"id": cur.lastrowid}), 201
@@ -4129,7 +4312,10 @@ def send_message(bid):
 def list_conversations():
     db = get_db()
     owner_filter = "AND v.owner_id=?" if g.current_user["role"] == "operador" else ""
-    params = (g.current_user["id"],) if g.current_user["role"] == "operador" else ()
+    params = (fleet_owner_id(),) if g.current_user["role"] == "operador" else ()
+    if is_team_driver():
+        owner_filter += " AND b.assigned_driver_id=?"
+        params = params + (g.current_user["id"],)
     rows = db.execute(
         f"""SELECT b.id AS booking_id, v.name AS vehicle_name, v.plate, u.name AS customer_name,
                   (SELECT COUNT(*) FROM messages m WHERE m.booking_id=b.id) AS message_count,
@@ -4273,7 +4459,7 @@ def upcoming_maintenance():
     today = datetime.date.today().isoformat()
     limit = (datetime.date.today() + datetime.timedelta(days=30)).isoformat()
     owner_filter = "AND v.owner_id=?" if g.current_user["role"] == "operador" else ""
-    params = [limit] if g.current_user["role"] != "operador" else [limit, g.current_user["id"]]
+    params = [limit] if g.current_user["role"] != "operador" else [limit, fleet_owner_id()]
     rows = db.execute(
         f"""SELECT m.*, v.name AS vehicle_name, v.plate FROM maintenance_records m
            JOIN vehicles v ON v.id=m.vehicle_id
@@ -4300,7 +4486,7 @@ def fleet_scope(alias="v"):
     u = g.current_user
     if u["role"] == "admin":
         return "", []
-    return f" AND {alias}.owner_id=?", [u["id"]]
+    return f" AND {alias}.owner_id=?", [fleet_owner_id(u)]
 
 
 def fleet_vehicle(db, vid):
@@ -4447,7 +4633,7 @@ def delete_expense(eid):
                      "WHERE e.id=?", (eid,)).fetchone()
     if not row:
         return jsonify({"error": "Despesa não encontrada."}), 404
-    if g.current_user["role"] != "admin" and row["v_owner"] != g.current_user["id"]:
+    if g.current_user["role"] != "admin" and row["v_owner"] != fleet_owner_id():
         return jsonify({"error": "Esta despesa não é da sua frota."}), 403
     db.execute("DELETE FROM vehicle_expenses WHERE id=?", (eid,))
     db.commit()
@@ -4534,7 +4720,7 @@ def owner_dashboard():
     income = db.execute(
         "SELECT COALESCE(SUM(CASE WHEN direction='credit' THEN amount ELSE -amount END),0) s FROM ledger_entries "
         f"WHERE account_type='owner_payable' AND booking_id IS NOT NULL AND created_at >= ?{owner_filter}",
-        [month_start] + ([] if g.current_user["role"] == "admin" else [g.current_user["id"]])).fetchone()["s"]
+        [month_start] + ([] if g.current_user["role"] == "admin" else [fleet_owner_id()])).fetchone()["s"]
     return jsonify({
         "vehicles": {
             "total": len(vehicles),
@@ -4557,7 +4743,8 @@ def owner_dashboard():
             f"AND m.next_due_at <= ? ORDER BY m.next_due_at",
             ids + [(today + datetime.timedelta(days=30)).isoformat()]),
         "income_month": round(float(income or 0), 2),
-        "balance": get_owner_balance(db, g.current_user["id"]) if g.current_user["role"] == "operador" else None,
+        "balance": get_owner_balance(db, fleet_owner_id()) if has_perm("finance.wallet") and g.current_user["role"] == "operador" else None,
+        "can_see_income": has_perm("finance.reports"),
     })
 
 
@@ -4621,6 +4808,161 @@ def report_profitability_csv():
         [line(f"{r['marca'] or ''} {r['name']}".strip(), r["plate"], r) for r in rows] + [line("TOTAL", "", tot)])
 
 
+# ---------------------------------------------------------------------------
+# RideMatch Business — gestão da equipa e atribuição de motoristas
+# ---------------------------------------------------------------------------
+def notify_team(owner_id, title, message, ntype="info", roles=("admin_empresa", "gestor_frota", "operador_reservas")):
+    """Notifica o Dono e os funcionários ativos com as funções indicadas."""
+    notify(owner_id, title, message, ntype)
+    for m in get_db().execute(
+            f"SELECT user_id FROM business_members WHERE owner_id=? AND status='ativo' "
+            f"AND role IN ({','.join('?' * len(roles))})", (owner_id, *roles)).fetchall():
+        notify(m["user_id"], title, message, ntype)
+
+
+def _team_owner_or_error():
+    """Só empresas têm equipa: devolve (owner, erro)."""
+    owner = get_db().execute("SELECT * FROM users WHERE id=?", (fleet_owner_id(),)).fetchone()
+    if not owner or owner["owner_type"] != "company":
+        return None, (jsonify({"error": "A gestão de equipa está disponível para contas de empresa. "
+                                        "Mude o tipo de conta em Perfil / Cadastro."}), 409)
+    return owner, None
+
+
+@app.get("/api/business/members")
+@require_roles("operador")
+def list_team_members():
+    owner, err = _team_owner_or_error()
+    if err:
+        return err
+    rows = get_db().execute(
+        "SELECT bm.id, bm.role, bm.status, bm.created_at, u.id AS user_id, u.name, u.email, u.phone FROM business_members bm "
+        "JOIN users u ON u.id=bm.user_id WHERE bm.owner_id=? ORDER BY bm.status, u.name", (owner["id"],)).fetchall()
+    return jsonify({"company": owner["name"], "members": [row_to_dict(r) for r in rows],
+                    "roles": {k: v for k, v in TEAM_ROLE_LABELS.items() if k != "dono"}})
+
+
+@app.post("/api/business/members")
+@require_roles("operador")
+def create_team_member():
+    """Cria a conta de um funcionário com uma senha temporária que o responsável lhe entrega.
+    A conta fica ligada só a esta empresa e só com as permissões da função escolhida."""
+    owner, err = _team_owner_or_error()
+    if err:
+        return err
+    data = request.get_json(force=True, silent=True) or {}
+    role = data.get("role")
+    if role not in ROLE_PERMISSIONS:
+        raise ValidationError("Escolha a função do funcionário.", "role")
+    if role == "admin_empresa" and team_context()["role"] != "dono":
+        return jsonify({"error": "Só o Dono da empresa pode criar outros administradores."}), 403
+    name = v_person_name(data.get("name"))
+    email = v_email(data.get("email"))
+    phone = v_phone(data.get("phone"))
+    password = v_password(data.get("password"))
+    db = get_db()
+    if db.execute("SELECT 1 FROM users WHERE email=?", (email,)).fetchone():
+        raise ValidationError("Já existe uma conta com este email. Use um email só para o trabalho na empresa.", "email")
+    cur = db.execute("INSERT INTO users (name,email,password_hash,role,phone,verification_status) VALUES (?,?,?,?,?,?)",
+                     (name, email, generate_password_hash(password), "operador", phone, "verified"))
+    user_id = cur.lastrowid
+    db.execute("INSERT INTO business_members (owner_id,user_id,role,invited_by) VALUES (?,?,?,?)",
+               (owner["id"], user_id, role, g.current_user["id"]))
+    db.commit()
+    log_action(g.current_user["id"], "membro_criado", f"empresa={owner['id']} utilizador={user_id} função={role}")
+    send_email(email, f"Acesso à equipa {owner['name']} na RideMatch",
+               f"Olá {name},\n\n{g.current_user['name']} adicionou-o à equipa de {owner['name']} na RideMatch como "
+               f"{TEAM_ROLE_LABELS[role]}.\nEntre com este email e a senha temporária que lhe foi entregue, "
+               f"e altere-a em 'Esqueceu a senha?'.\n\n— Equipa RideMatch")
+    return jsonify({"id": user_id, "role": role}), 201
+
+
+@app.put("/api/business/members/<int:member_user_id>")
+@require_roles("operador")
+def update_team_member(member_user_id):
+    owner, err = _team_owner_or_error()
+    if err:
+        return err
+    data = request.get_json(force=True, silent=True) or {}
+    db = get_db()
+    m = db.execute("SELECT * FROM business_members WHERE user_id=? AND owner_id=?", (member_user_id, owner["id"])).fetchone()
+    if not m:
+        return jsonify({"error": "Funcionário não encontrado nesta empresa."}), 404
+    if member_user_id == g.current_user["id"]:
+        return jsonify({"error": "Não pode alterar a sua própria função ou acesso."}), 400
+    me = team_context()
+    if m["role"] == "admin_empresa" and me["role"] != "dono":
+        return jsonify({"error": "Só o Dono da empresa pode alterar administradores."}), 403
+    role = data.get("role", m["role"])
+    status = data.get("status", m["status"])
+    if role not in ROLE_PERMISSIONS or status not in ("ativo", "suspenso"):
+        raise ValidationError("Função ou estado inválido.", "role")
+    if role == "admin_empresa" and me["role"] != "dono":
+        return jsonify({"error": "Só o Dono da empresa pode nomear administradores."}), 403
+    db.execute("UPDATE business_members SET role=?, status=? WHERE id=?", (role, status, m["id"]))
+    if status == "suspenso" or role != "motorista":
+        # motorista suspenso ou que mudou de função deixa de ter viagens futuras atribuídas
+        db.execute("UPDATE bookings SET assigned_driver_id=NULL WHERE assigned_driver_id=? AND status IN ('pendente','confirmada')",
+                   (member_user_id,))
+    db.commit()
+    log_action(g.current_user["id"], "membro_atualizado", f"utilizador={member_user_id} função={role} estado={status}")
+    notify(member_user_id, "Acesso à equipa atualizado",
+           f"A sua função em {owner['name']} é agora: {TEAM_ROLE_LABELS[role]}" + (" (acesso suspenso)." if status == "suspenso" else "."),
+           "alerta" if status == "suspenso" else "info")
+    return jsonify({"ok": True})
+
+
+@app.get("/api/business/drivers")
+@require_roles("admin", "operador")
+def list_team_drivers():
+    """Motoristas ativos da empresa (para atribuir a reservas com motorista)."""
+    if g.current_user["role"] == "admin":
+        return jsonify([])
+    rows = get_db().execute(
+        "SELECT u.id, u.name, u.phone FROM business_members bm JOIN users u ON u.id=bm.user_id "
+        "WHERE bm.owner_id=? AND bm.role='motorista' AND bm.status='ativo' AND u.status='ativo' ORDER BY u.name",
+        (fleet_owner_id(),)).fetchall()
+    return jsonify([row_to_dict(r) for r in rows])
+
+
+@app.put("/api/bookings/<int:bid>/driver")
+@require_roles("admin", "operador")
+def assign_driver(bid):
+    """Atribui (ou retira) um motorista da equipa a uma reserva com motorista."""
+    data = request.get_json(force=True, silent=True) or {}
+    db = get_db()
+    booking, err = _booking_for_viewer(db, bid)
+    if err:
+        return err
+    if not booking["with_driver"]:
+        return jsonify({"error": "Esta reserva é sem motorista."}), 409
+    if booking["status"] not in ("pendente", "confirmada", "em_curso"):
+        return jsonify({"error": "Já não é possível atribuir motorista a esta reserva."}), 409
+    driver_id = data.get("driver_id")
+    if driver_id in (None, "", 0):
+        db.execute("UPDATE bookings SET assigned_driver_id=NULL WHERE id=?", (bid,))
+        db.commit()
+        log_action(g.current_user["id"], "motorista_retirado", f"reserva id={bid}")
+        return jsonify({"ok": True, "driver": None})
+    driver = db.execute(
+        "SELECT u.id, u.name FROM business_members bm JOIN users u ON u.id=bm.user_id WHERE bm.user_id=? "
+        "AND bm.owner_id=? AND bm.role='motorista' AND bm.status='ativo'", (int(driver_id), booking["vehicle_owner_id"])).fetchone()
+    if not driver:
+        raise ValidationError("Escolha um motorista ativo da sua equipa.", "driver_id")
+    clash = db.execute(
+        "SELECT id FROM bookings WHERE assigned_driver_id=? AND id != ? AND status IN ('pendente','confirmada','em_curso') "
+        "AND start_date < ? AND end_date > ? LIMIT 1", (driver["id"], bid, booking["end_date"], booking["start_date"])).fetchone()
+    if clash:
+        return jsonify({"error": f"{driver['name']} já tem a reserva #{clash['id']} nessas datas."}), 409
+    db.execute("UPDATE bookings SET assigned_driver_id=? WHERE id=?", (driver["id"], bid))
+    db.commit()
+    log_action(g.current_user["id"], "motorista_atribuido", f"reserva id={bid} motorista={driver['id']}")
+    notify(driver["id"], "Nova viagem atribuída",
+           f"Foi-lhe atribuída a reserva #{bid}: {booking['vehicle_name']} ({booking['plate']}), "
+           f"de {booking['start_date']} a {booking['end_date']}. Veja os detalhes em Reservas.", "info")
+    return jsonify({"ok": True, "driver": {"id": driver["id"], "name": driver["name"]}})
+
+
 @app.get("/api/calendar")
 @require_roles("admin", "operador")
 def occupancy_calendar():
@@ -4630,7 +4972,7 @@ def occupancy_calendar():
     db = get_db()
     if g.current_user["role"] == "operador":
         vehicles = db.execute("SELECT id, name, plate, category FROM vehicles WHERE owner_id=? ORDER BY name",
-                               (g.current_user["id"],)).fetchall()
+                               (fleet_owner_id(),)).fetchall()
     else:
         vehicles = db.execute("SELECT id, name, plate, category FROM vehicles ORDER BY name").fetchall()
     start_of_month = f"{month}-01"
@@ -4824,12 +5166,13 @@ def get_document_file(did):
 @require_roles("operador")
 def owner_balance():
     db = get_db()
-    owner_id = g.current_user["id"]
+    owner_id = fleet_owner_id()
     balance = get_owner_balance(db, owner_id)
     pending_payouts = db.execute(
         "SELECT COALESCE(SUM(amount),0) s FROM payouts WHERE owner_id=? AND status='pendente'", (owner_id,)
     ).fetchone()["s"]
-    rate = g.current_user["commission_rate"] or DEFAULT_COMMISSION_RATE
+    owner = db.execute("SELECT commission_rate FROM users WHERE id=?", (owner_id,)).fetchone()
+    rate = owner["commission_rate"] or DEFAULT_COMMISSION_RATE
     return jsonify({"balance": balance, "pending_payouts": float(pending_payouts),
                      "available": round(balance - float(pending_payouts), 2), "commission_rate": rate})
 
@@ -4842,7 +5185,7 @@ def owner_ledger():
         """SELECT l.*, b.start_date, b.end_date FROM ledger_entries l
            LEFT JOIN bookings b ON b.id=l.booking_id
            WHERE l.owner_id=? AND l.account_type='owner_payable' ORDER BY l.id DESC LIMIT 100""",
-        (g.current_user["id"],),
+        (fleet_owner_id(),),
     ).fetchall()
     return jsonify([row_to_dict(r) for r in rows])
 
@@ -4856,7 +5199,7 @@ def request_payout():
     if method not in ("mpesa", "emola", "transferencia_bancaria"):
         return jsonify({"error": "Método de levantamento inválido."}), 400
     db = get_db()
-    owner_id = g.current_user["id"]
+    owner_id = fleet_owner_id()
     balance = get_owner_balance(db, owner_id)
     pending = db.execute(
         "SELECT COALESCE(SUM(amount),0) s FROM payouts WHERE owner_id=? AND status='pendente'", (owner_id,)
@@ -4882,7 +5225,7 @@ def request_payout():
 def list_payouts():
     db = get_db()
     if g.current_user["role"] == "operador":
-        rows = db.execute("SELECT * FROM payouts WHERE owner_id=? ORDER BY id DESC", (g.current_user["id"],)).fetchall()
+        rows = db.execute("SELECT * FROM payouts WHERE owner_id=? ORDER BY id DESC", (fleet_owner_id(),)).fetchall()
     else:
         rows = db.execute(
             """SELECT p.*, u.name AS owner_name, u.email AS owner_email FROM payouts p
@@ -4953,7 +5296,7 @@ def reject_payout(pid):
 def admin_stats():
     db = get_db()
     is_owner = g.current_user["role"] == "operador"
-    owner_id = g.current_user["id"]
+    owner_id = fleet_owner_id()
     # Um Dono só pode ver as ESTATÍSTICAS DA SUA PRÓPRIA frota — nunca a receita ou os
     # dados agregados de toda a plataforma (isso é informação confidencial do negócio,
     # só para o Admin).
@@ -5119,6 +5462,7 @@ def _security_headers(resp):
     return resp
 
 
+_check_endpoint_permissions()
 init_db()
 seed_data()
 

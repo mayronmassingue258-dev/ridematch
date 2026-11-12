@@ -44,7 +44,7 @@ def biz(client):
             "adm": member(c, owner, "adm@frotasul.co.mz", "admin_empresa")}
     cli = login(c, "cliente@ridematch.co.mz", "cliente123", "cliente")
     other_owner = login(c, "operador@ridematch.co.mz", "operador123", "operador")
-    b = c.post("/api/bookings", headers=cli, json={"vehicle_id": vid, "start_date": d(10), "end_date": d(12), "with_driver": 1})
+    b = c.post("/api/bookings", headers=cli, json={"vehicle_id": vid, "start_date": d(10), "end_date": d(12), "with_driver": 1, "accept_contract": True})
     assert b.status_code == 201, b.get_json()
     return {"c": c, "owner": owner, "owner_id": owner_id, "admin": admin, "vid": vid, "cli": cli, "other": other_owner,
             "bid": b.get_json()["id"], **team}
@@ -114,7 +114,7 @@ def test_motorista_so_ve_viagens_atribuidas(biz):
     assert c.put(f"/api/bookings/{bid}/status", headers=drv, json={"status": "cancelada"}).status_code == 403
     assert c.put(f"/api/bookings/{bid}/status", headers=drv, json={"status": "em_curso"}).status_code == 200
     # o mesmo motorista não pode ter duas viagens sobrepostas
-    b2 = c.post("/api/bookings", headers=biz["cli"], json={"vehicle_id": biz["vid"], "start_date": d(11), "end_date": d(13),
+    b2 = c.post("/api/bookings", headers=biz["cli"], json={"vehicle_id": biz["vid"], "start_date": d(11), "end_date": d(13), "accept_contract": True,
                                                             "with_driver": 1})
     assert b2.status_code == 409                                                         # veículo ocupado nessas datas
 

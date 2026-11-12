@@ -51,7 +51,7 @@ def test_smartmatch_publico_recomenda_minibus_para_grupo(client, minibus_id):
 
 def test_smartmatch_respeita_reservas_existentes(client, minibus_id):
     h = login(client, "cliente@ridematch.co.mz", "cliente123", "cliente")
-    r = client.post("/api/bookings", headers=h, json={"vehicle_id": minibus_id, "start_date": d(30), "end_date": d(33),
+    r = client.post("/api/bookings", headers=h, json={"vehicle_id": minibus_id, "start_date": d(30), "end_date": d(33), "accept_contract": True,
                                                        "with_driver": 1})
     assert r.status_code == 201, r.get_json()
     r = client.post("/api/smartmatch", json={"purpose": "grupo", "passengers": 8, "start_date": d(31), "end_date": d(32)})

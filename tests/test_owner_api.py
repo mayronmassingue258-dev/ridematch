@@ -23,7 +23,7 @@ def ctx(client):
 
 
 def book(c, h, vid, s, e, **kw):
-    return c.post("/api/bookings", headers=h, json={"vehicle_id": vid, "start_date": s, "end_date": e, "with_driver": 0,
+    return c.post("/api/bookings", headers=h, json={"vehicle_id": vid, "start_date": s, "end_date": e, "with_driver": 0, "accept_contract": True,
                                                      "driver_license_number": "CD123456", **kw})
 
 

@@ -574,6 +574,10 @@ CREATE TABLE IF NOT EXISTS bookings (
     owner_decided_at TEXT,
     owner_decision_note TEXT,
     assigned_driver_id INTEGER REFERENCES users(id),
+    cancelled_by TEXT,
+    cancelled_from TEXT,
+    contract_version INTEGER,
+    contract_accepted_at TEXT,
     created_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
 
@@ -674,6 +678,11 @@ CREATE TABLE IF NOT EXISTS inspections (
     fuel_level TEXT,
     notes TEXT,
     photos TEXT,
+    accessories TEXT,
+    damages TEXT,
+    customer_response TEXT,
+    customer_note TEXT,
+    customer_responded_at TEXT,
     created_by INTEGER REFERENCES users(id),
     created_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
@@ -685,6 +694,9 @@ CREATE TABLE IF NOT EXISTS reviews (
     vehicle_id INTEGER NOT NULL REFERENCES vehicles(id),
     rating INTEGER NOT NULL CHECK(rating BETWEEN 1 AND 5),
     comment TEXT,
+    status TEXT NOT NULL DEFAULT 'publicada',
+    owner_reply TEXT,
+    owner_replied_at TEXT,
     created_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
 
@@ -829,6 +841,8 @@ CREATE TABLE IF NOT EXISTS documents (
     storage_reference TEXT,
     verified_at TEXT,
     verified_by INTEGER REFERENCES users(id),
+    rejection_reason TEXT,
+    expiry_notified TEXT,
     created_at TEXT NOT NULL DEFAULT (datetime('now')),
     updated_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
@@ -873,6 +887,40 @@ CREATE TABLE IF NOT EXISTS vehicle_expenses (
     amount REAL NOT NULL CHECK(amount > 0),
     expense_date TEXT NOT NULL,
     notes TEXT,
+    created_by INTEGER REFERENCES users(id),
+    created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+CREATE TABLE IF NOT EXISTS appeals (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id INTEGER NOT NULL REFERENCES users(id),
+    kind TEXT NOT NULL CHECK(kind IN ('verificacao','documento','avaliacao','avaliacao_cliente','caucao')),
+    target_id INTEGER NOT NULL,
+    reason TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'aberta' CHECK(status IN ('aberta','aceite','recusada')),
+    response TEXT,
+    resolved_by INTEGER REFERENCES users(id),
+    resolved_at TEXT,
+    created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+CREATE TABLE IF NOT EXISTS customer_reviews (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    booking_id INTEGER NOT NULL UNIQUE REFERENCES bookings(id),
+    owner_id INTEGER NOT NULL REFERENCES users(id),
+    customer_id INTEGER NOT NULL REFERENCES users(id),
+    rating INTEGER NOT NULL CHECK(rating BETWEEN 1 AND 5),
+    comment TEXT,
+    status TEXT NOT NULL DEFAULT 'publicada' CHECK(status IN ('publicada','removida')),
+    created_by INTEGER REFERENCES users(id),
+    created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+CREATE TABLE IF NOT EXISTS contract_templates (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    version INTEGER NOT NULL UNIQUE,
+    title TEXT NOT NULL,
+    body TEXT NOT NULL,
     created_by INTEGER REFERENCES users(id),
     created_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
@@ -1142,6 +1190,19 @@ def migrate_db_postgres():
         ("bookings", "owner_decided_at", "TEXT"),
         ("bookings", "owner_decision_note", "TEXT"),
         ("bookings", "assigned_driver_id", "INTEGER REFERENCES users(id)"),   # motorista da equipa atribuído
+        # Fase 3 (Trust)
+        ("bookings", "cancelled_by", "TEXT"),             # cliente / dono / admin / sistema
+        ("bookings", "cancelled_from", "TEXT"),           # estado da reserva quando foi cancelada
+        ("bookings", "contract_version", "INTEGER"),      # versão do contrato aceite pelo cliente
+        ("bookings", "contract_accepted_at", "TEXT"),
+        ("inspections", "accessories", "TEXT"),           # JSON: acessórios presentes
+        ("inspections", "damages", "TEXT"),
+        ("inspections", "customer_response", "TEXT"),     # confirmada / contestada
+        ("inspections", "customer_note", "TEXT"),
+        ("inspections", "customer_responded_at", "TEXT"),
+        ("reviews", "status", "TEXT NOT NULL DEFAULT 'publicada'"),
+        ("reviews", "owner_reply", "TEXT"),
+        ("reviews", "owner_replied_at", "TEXT"),
         ("payments", "external_id", "TEXT"),
         ("payments", "error", "TEXT"),
         ("users", "commission_rate", "REAL"),
@@ -1229,6 +1290,14 @@ def migrate_db_postgres():
         "CREATE INDEX IF NOT EXISTS idx_vehicle_expenses_owner ON vehicle_expenses(owner_id, expense_date)",
         "CREATE INDEX IF NOT EXISTS idx_business_members_owner ON business_members(owner_id)",
         "CREATE INDEX IF NOT EXISTS idx_bookings_driver ON bookings(assigned_driver_id)",
+        "ALTER TABLE documents ADD COLUMN IF NOT EXISTS rejection_reason TEXT",   # tabela criada acima (EXTRA)
+        "ALTER TABLE documents ADD COLUMN IF NOT EXISTS expiry_notified TEXT",
+        "CREATE INDEX IF NOT EXISTS idx_documents_vehicle ON documents(vehicle_id)",
+        "CREATE INDEX IF NOT EXISTS idx_documents_status ON documents(status)",
+        "CREATE INDEX IF NOT EXISTS idx_appeals_status ON appeals(status, kind)",
+        "CREATE INDEX IF NOT EXISTS idx_customer_reviews_customer ON customer_reviews(customer_id)",
+        "ALTER TABLE reviews DROP CONSTRAINT IF EXISTS reviews_status_check",
+        "ALTER TABLE reviews ADD CONSTRAINT reviews_status_check CHECK (status IN ('publicada','removida'))",
         "ALTER TABLE vehicles DROP CONSTRAINT IF EXISTS vehicles_reservation_mode_check",
         "ALTER TABLE vehicles ADD CONSTRAINT vehicles_reservation_mode_check CHECK (reservation_mode IN ('instant','request'))",
         "ALTER TABLE bookings DROP CONSTRAINT IF EXISTS bookings_owner_decision_check",
@@ -1585,6 +1654,12 @@ ENDPOINT_PERMISSIONS = {
     "list_payouts": "finance.wallet",
     "list_team_members": "members", "create_team_member": "members", "update_team_member": "members",
     "list_team_drivers": "bookings.manage",
+    # Fase 3 (Trust)
+    "upload_vehicle_document": "vehicles.manage", "list_vehicle_documents": "vehicles.manage",
+    "get_vehicle_document_file": "vehicles.manage", "reply_review": "reviews",
+    "create_customer_review": "bookings.manage", "get_customer_reputation": "bookings.view",
+    "create_appeal": None, "list_appeals": None,   # o próprio endpoint verifica quem pode contestar o quê
+    "booking_contract": "bookings.view",
 }
 
 
@@ -2279,8 +2354,8 @@ def list_vehicles():
     viewer = current_user()
     viewer_role = viewer["role"] if viewer is not None and viewer["status"] == "ativo" else None
     q = """SELECT v.*,
-                  (SELECT ROUND(AVG(rating),1) FROM reviews r WHERE r.vehicle_id=v.id) AS avg_rating,
-                  (SELECT COUNT(*) FROM reviews r WHERE r.vehicle_id=v.id) AS review_count,
+                  (SELECT ROUND(AVG(rating),1) FROM reviews r WHERE r.vehicle_id=v.id AND r.status='publicada') AS avg_rating,
+                  (SELECT COUNT(*) FROM reviews r WHERE r.vehicle_id=v.id AND r.status='publicada') AS review_count,
                   (SELECT url FROM vehicle_photos p WHERE p.vehicle_id=v.id ORDER BY p.id ASC LIMIT 1) AS cover_photo,
                   (SELECT owner_type FROM users u WHERE u.id=v.owner_id) AS owner_type
            FROM vehicles v WHERE 1=1"""
@@ -2447,8 +2522,8 @@ def smartmatch():
     expire_stale_bookings(db)
     rows = db.execute(
         f"""SELECT v.*,
-                  (SELECT ROUND(AVG(rating),1) FROM reviews r WHERE r.vehicle_id=v.id) AS avg_rating,
-                  (SELECT COUNT(*) FROM reviews r WHERE r.vehicle_id=v.id) AS review_count,
+                  (SELECT ROUND(AVG(rating),1) FROM reviews r WHERE r.vehicle_id=v.id AND r.status='publicada') AS avg_rating,
+                  (SELECT COUNT(*) FROM reviews r WHERE r.vehicle_id=v.id AND r.status='publicada') AS review_count,
                   (SELECT url FROM vehicle_photos p WHERE p.vehicle_id=v.id ORDER BY p.id ASC LIMIT 1) AS cover_photo,
                   (SELECT owner_type FROM users u WHERE u.id=v.owner_id) AS owner_type
            FROM vehicles v WHERE 1=1 {PUBLIC_VEHICLE_SQL}""").fetchall()
@@ -2519,8 +2594,8 @@ def get_vehicle(vid):
     db = get_db()
     row = db.execute(
         """SELECT v.*,
-                  (SELECT ROUND(AVG(rating),1) FROM reviews r WHERE r.vehicle_id=v.id) AS avg_rating,
-                  (SELECT COUNT(*) FROM reviews r WHERE r.vehicle_id=v.id) AS review_count,
+                  (SELECT ROUND(AVG(rating),1) FROM reviews r WHERE r.vehicle_id=v.id AND r.status='publicada') AS avg_rating,
+                  (SELECT COUNT(*) FROM reviews r WHERE r.vehicle_id=v.id AND r.status='publicada') AS review_count,
                   (SELECT owner_type FROM users u WHERE u.id=v.owner_id) AS owner_type
            FROM vehicles v WHERE v.id=?""", (vid,)
     ).fetchone()
@@ -2532,13 +2607,11 @@ def get_vehicle(vid):
     if not can_manage and row["approval_status"] != "approved":
         return jsonify({"error": "Veículo não encontrado."}), 404
     photos = db.execute("SELECT id, url FROM vehicle_photos WHERE vehicle_id=? ORDER BY id ASC", (vid,)).fetchall()
-    reviews = db.execute(
-        """SELECT r.rating, r.comment, r.created_at, u.name AS customer_name FROM reviews r
-           JOIN users u ON u.id=r.user_id WHERE r.vehicle_id=? ORDER BY r.id DESC LIMIT 20""", (vid,)
-    ).fetchall()
     d = row_to_dict(row) if can_manage else public_vehicle_dict(row)
     d["photos"] = [row_to_dict(p) for p in photos]
-    d["reviews"] = [row_to_dict(r) for r in reviews]
+    d["reviews"] = public_reviews(db, vid, 20)
+    d["trust"] = vehicle_trust(db, row)
+    d["owner_reputation"] = owner_reputation(db, row["owner_id"]) if row["owner_id"] else None
     return jsonify(d)
 
 
@@ -3072,8 +3145,8 @@ def expire_stale_bookings(db, force=False):
         (cutoff,),
     ).fetchall()
     for b in stale:
-        db.execute("UPDATE bookings SET status='cancelada', cancel_reason=? WHERE id=? AND status='pendente'",
-                   ("Cancelada automaticamente: pagamento não recebido a tempo.", b["id"]))
+        db.execute("UPDATE bookings SET status='cancelada', cancel_reason=?, cancelled_by='sistema', cancelled_from='pendente' "
+                   "WHERE id=? AND status='pendente'", ("Cancelada automaticamente: pagamento não recebido a tempo.", b["id"]))
         db.execute("INSERT INTO notifications (user_id, title, message, type) VALUES (?,?,?,?)",
                    (b["user_id"], "Reserva expirada",
                     f"A reserva #{b['id']} foi cancelada porque o pagamento não foi feito a tempo.", "alerta"))
@@ -3083,8 +3156,8 @@ def expire_stale_bookings(db, force=False):
         "SELECT id, user_id FROM bookings WHERE status='pendente' AND owner_decision='aguarda' AND created_at < ?",
         (owner_cutoff,)).fetchall()
     for b in unanswered:
-        db.execute("UPDATE bookings SET status='cancelada', owner_decision='recusado', cancel_reason=? "
-                   "WHERE id=? AND status='pendente'", ("O Dono não respondeu ao pedido a tempo.", b["id"]))
+        db.execute("UPDATE bookings SET status='cancelada', owner_decision='recusado', cancel_reason=?, cancelled_by='sistema', "
+                   "cancelled_from='pendente' WHERE id=? AND status='pendente'", ("O Dono não respondeu ao pedido a tempo.", b["id"]))
         db.execute("INSERT INTO notifications (user_id, title, message, type) VALUES (?,?,?,?)",
                    (b["user_id"], "Pedido sem resposta",
                     f"O Dono não respondeu ao pedido #{b['id']} a tempo e o pedido foi cancelado. Não foi cobrado nada — "
@@ -3188,6 +3261,11 @@ def create_booking():
     dropoff_location = v_place(data.get("dropoff_location") or pickup_location, "dropoff_location",
                                "o local de devolução", min_len=3)
 
+    if data.get("accept_contract") not in (True, 1, "1", "true"):
+        raise ValidationError("Leia e aceite o contrato de aluguer para continuar.", "accept_contract")
+    ensure_contract_template(db)
+    contract_version = current_contract_template(db)["version"]
+
     # "Aprovo cada pedido": a reserva fica à espera do Dono e o pagamento só abre depois de aceite
     needs_approval = (vehicle["reservation_mode"] or "instant") == "request"
     if with_driver == 0 and not g.current_user["license_number"]:
@@ -3196,12 +3274,13 @@ def create_booking():
         """INSERT INTO bookings (user_id,vehicle_id,start_date,end_date,total_price,pickup_location,
                                   dropoff_location,delivery_requested,delivery_address,delivery_fee,
                                   coupon_code,discount_amount,deposit_amount,with_driver,driver_license_number,
-                                  driver_fee_amount,owner_decision)
-           VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                                  driver_fee_amount,owner_decision,contract_version,contract_accepted_at)
+           VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
         (g.current_user["id"], vehicle["id"], start_date, end_date, total, pickup_location,
          dropoff_location, int(delivery_requested), delivery_address, delivery_fee,
          coupon_code if discount else None, discount, deposit, with_driver, driver_license, driver_fee_amount,
-         "aguarda" if needs_approval else None),
+         "aguarda" if needs_approval else None, contract_version,
+         datetime.datetime.utcnow().strftime("%Y-%m-%d %H:%M:%S")),
     )
     booking_id = cur.lastrowid
     db.commit()
@@ -3269,7 +3348,9 @@ def update_booking_dates(bid):
 
 def _cancel_booking_effects(db, booking, actor, reason):
     """Efeitos comuns de cancelar uma reserva (pelo cliente, Dono ou Admin)."""
-    db.execute("UPDATE bookings SET status='cancelada', cancel_reason=? WHERE id=?", (reason or "", booking["id"]))
+    by = {"cliente": "cliente", "operador": "dono", "admin": "admin"}.get(actor["role"] if actor else None, "sistema")
+    db.execute("UPDATE bookings SET status='cancelada', cancel_reason=?, cancelled_by=?, cancelled_from=? WHERE id=?",
+               (reason or "", by, booking["status"], booking["id"]))
     # pagamentos ainda em verificação deixam de fazer sentido
     db.execute("UPDATE payments SET status='falhado', error='Reserva cancelada' WHERE booking_id=? AND status='pendente'",
                (booking["id"],))
@@ -3343,8 +3424,8 @@ def booking_decision(bid):
                f"{' Mensagem: ' + note if note else ''} Pague em {PENDING_BOOKING_HOURS:.0f} horas para confirmar a reserva.",
                "sucesso")
     else:
-        db.execute("UPDATE bookings SET status='cancelada', owner_decision='recusado', owner_decided_at=?, "
-                   "owner_decision_note=?, cancel_reason=? WHERE id=? AND owner_decision='aguarda'",
+        db.execute("UPDATE bookings SET status='cancelada', owner_decision='recusado', owner_decided_at=?, cancelled_by='dono', "
+                   "cancelled_from='pendente', owner_decision_note=?, cancel_reason=? WHERE id=? AND owner_decision='aguarda'",
                    (now_str, note, "Recusado pelo Dono" + (f": {note}" if note else ""), bid))
         db.commit()
         notify(booking["user_id"], "Pedido não aceite",
@@ -3530,6 +3611,11 @@ def create_inspection(bid):
     if fuel not in FUEL_LEVELS:
         raise ValidationError("Escolha o nível de combustível.", "fuel_level")
     notes = clean_text(request.form.get("notes"), 1000) or None
+    damages = clean_text(request.form.get("damages"), 1000) or None
+    accessories = sorted({a for a in request.form.getlist("accessories") if a in ACCESSORIES})
+    if db.execute("SELECT 1 FROM inspections WHERE booking_id=? AND type=?", (bid, insp_type)).fetchone():
+        return jsonify({"error": "Já existe uma inspeção de " + ("entrega" if insp_type == "entrega" else "devolução")
+                                 + " para esta reserva. Se algo mudou, registe-o nas notas da devolução."}), 409
     if insp_type == "devolucao":
         delivery = db.execute("SELECT odometer FROM inspections WHERE booking_id=? AND type='entrega' "
                               "ORDER BY id DESC LIMIT 1", (bid,)).fetchone()
@@ -3550,9 +3636,9 @@ def create_inspection(bid):
             out.write(content)
         saved_files.append(f"/uploads/inspections/{filename}")
     cur = db.execute(
-        """INSERT INTO inspections (booking_id,type,odometer,fuel_level,notes,photos,created_by)
-           VALUES (?,?,?,?,?,?,?)""",
-        (bid, insp_type, odometer, fuel, notes, json.dumps(saved_files), g.current_user["id"]),
+        """INSERT INTO inspections (booking_id,type,odometer,fuel_level,notes,photos,created_by,accessories,damages)
+           VALUES (?,?,?,?,?,?,?,?,?)""",
+        (bid, insp_type, odometer, fuel, notes, json.dumps(saved_files), g.current_user["id"], json.dumps(accessories), damages),
     )
     db.execute("UPDATE vehicles SET odometer_km=? WHERE id=? AND (odometer_km IS NULL OR odometer_km < ?)",
                (odometer, booking["vehicle_id"], odometer))
@@ -3582,6 +3668,12 @@ def list_inspections(bid):
     for r in rows:
         d = row_to_dict(r)
         d["photos"] = json.loads(d["photos"] or "[]")
+        try:
+            acc = json.loads(d.get("accessories") or "[]")
+        except ValueError:
+            acc = []
+        d["accessories"] = acc
+        d["accessories_labels"] = [ACCESSORIES[a] for a in acc if a in ACCESSORIES]
         items.append(d)
     return jsonify(items)
 
@@ -3946,7 +4038,7 @@ def public_stats():
     row = get_db().execute(
         f"""SELECT (SELECT COUNT(*) FROM vehicles v WHERE 1=1 {PUBLIC_VEHICLE_SQL}) AS vehicles,
                    (SELECT COUNT(DISTINCT COALESCE(provincia, location)) FROM vehicles v WHERE 1=1 {PUBLIC_VEHICLE_SQL}) AS cities,
-                   (SELECT ROUND(AVG(rating),1) FROM reviews) AS avg_rating,
+                   (SELECT ROUND(AVG(rating),1) FROM reviews WHERE status='publicada') AS avg_rating,
                    (SELECT COUNT(*) FROM reviews) AS reviews""").fetchone()
     return jsonify({"vehicles": row["vehicles"], "cities": row["cities"], "reviews": row["reviews"],
                     "avg_rating": float(row["avg_rating"]) if row["avg_rating"] is not None else None})
@@ -4817,6 +4909,843 @@ def report_profitability_csv():
 
 
 # ---------------------------------------------------------------------------
+# RideMatch Trust — documentos do veículo, selos de confiança, reputação com dados reais,
+# respostas e contestações, avaliação do cliente e contrato digital.
+# Regras: nada de pontuações inventadas — cada número vem de reservas, avaliações e
+# verificações reais; abaixo de REPUTATION_MIN_SAMPLE casos não se mostra percentagem.
+# ---------------------------------------------------------------------------
+VEHICLE_DOCUMENT_TYPES = {"livrete": "Livrete / título de registo de propriedade", "seguro": "Seguro do veículo",
+                          "inspecao_periodica": "Inspeção periódica obrigatória"}
+VEHICLE_DOCS_WITH_EXPIRY = ("seguro", "inspecao_periodica")
+VERIFICATION_LABELS = {"pending": "Não verificado", "under_review": "Em análise", "verified": "Verificado",
+                       "rejected": "Rejeitado", "suspended": "Suspenso", "expired": "Documentação expirada"}
+REPUTATION_MIN_SAMPLE = int(os.environ.get("REPUTATION_MIN_SAMPLE", "3"))
+DOC_EXPIRY_WARNING_DAYS = 30
+ACCESSORIES = {"pneu_sobressalente": "Pneu sobressalente", "macaco": "Macaco e chave de rodas",
+               "triangulo": "Triângulo de sinalização", "colete": "Colete refletor", "extintor": "Extintor",
+               "documentos": "Documentos do veículo", "chave_extra": "Chave suplente", "radio": "Rádio / ecrã"}
+APPEAL_KINDS = {"verificacao": "Decisão de verificação da conta", "documento": "Documento rejeitado",
+                "avaliacao": "Avaliação recebida pelo veículo", "avaliacao_cliente": "Avaliação recebida como cliente",
+                "caucao": "Caução retida"}
+CONTRACT_LEGAL_NOTE = ("Modelo de referência gerado com os dados reais da reserva. A sua validade jurídica está "
+                       "sujeita à legislação moçambicana aplicável; recomenda-se a revisão por um jurista.")
+CONTRACT_FIELDS = ("contrato_numero", "data_contrato", "cliente_nome", "cliente_telefone", "cliente_email",
+                   "condutor_carta", "dono_nome", "dono_tipo", "veiculo", "matricula", "categoria", "local_levantamento",
+                   "local_devolucao", "data_inicio", "data_fim", "dias", "preco_dia", "valor_aluguer", "motorista",
+                   "valor_motorista", "desconto", "taxa_entrega", "caucao", "total", "limite_km", "politica_combustivel")
+DEFAULT_CONTRACT_TITLE = "Contrato de aluguer de veículo"
+DEFAULT_CONTRACT_BODY = """CONTRATO DE ALUGUER DE VEÍCULO N.º {{contrato_numero}}
+Celebrado através da plataforma RideMatch em {{data_contrato}}.
+
+1. PARTES
+Locador: {{dono_nome}} ({{dono_tipo}}), proprietário do veículo identificado abaixo.
+Locatário: {{cliente_nome}}, telefone {{cliente_telefone}}, email {{cliente_email}}.
+Condutor: {{condutor_carta}}.
+
+2. VEÍCULO
+{{veiculo}} ({{categoria}}), matrícula {{matricula}}.
+
+3. PERÍODO E LOCAIS
+De {{data_inicio}} a {{data_fim}} ({{dias}} dias).
+Levantamento: {{local_levantamento}}. Devolução: {{local_devolucao}}.
+
+4. VALORES
+Aluguer: MT {{preco_dia}} por dia, total MT {{valor_aluguer}}.
+Motorista: {{motorista}} (MT {{valor_motorista}}).
+Desconto: MT {{desconto}}. Entrega ao domicílio: MT {{taxa_entrega}}.
+Caução reembolsável: MT {{caucao}}.
+Total a pagar: MT {{total}}.
+Limite de quilometragem: {{limite_km}}. Combustível: {{politica_combustivel}}.
+
+5. ENTREGA E DEVOLUÇÃO
+Na entrega e na devolução é feita uma inspeção registada na plataforma (quilometragem, combustível,
+acessórios, danos e fotografias). O Locatário pode confirmar ou contestar cada inspeção na plataforma.
+
+6. OBRIGAÇÕES DO LOCATÁRIO
+Usar o veículo com cuidado e segundo o Código da Estrada; não o subalugar; devolvê-lo no local, data e
+estado acordados; comunicar de imediato qualquer acidente, avaria, roubo ou multa.
+
+7. OBRIGAÇÕES DO LOCADOR
+Entregar o veículo em bom estado de funcionamento, com os documentos obrigatórios em dia e o seguro válido.
+
+8. CAUÇÃO, DANOS E MULTAS
+A caução é devolvida no fim do aluguer, salvo danos, falta de combustível ou multas do período do aluguer,
+devidamente registados e justificados. O Locatário pode contestar a retenção na plataforma.
+
+9. CANCELAMENTO
+Aplicam-se as regras de cancelamento e reembolso da plataforma RideMatch em vigor na data da reserva.
+
+10. LEI APLICÁVEL
+Este contrato rege-se pela lei da República de Moçambique."""
+
+
+def today_iso():
+    return datetime.date.today().isoformat()
+
+
+def document_state(doc):
+    """Estado mostrado de um documento: o guardado, ou 'expired' quando a validade já passou."""
+    if doc["status"] == "verified" and doc["expires_at"] and doc["expires_at"] < today_iso():
+        return "expired"
+    return doc["status"]
+
+
+def _doc_out(d):
+    out = {k: d[k] for k in ("id", "document_type", "document_number", "status", "expires_at", "rejection_reason",
+                             "created_at", "verified_at") if k in d.keys()}
+    out["state"] = document_state(d)
+    out["state_label"] = VERIFICATION_LABELS.get(out["state"], out["state"])
+    out["type_label"] = VEHICLE_DOCUMENT_TYPES.get(d["document_type"]) or DOCUMENT_TYPE_LABELS.get(d["document_type"], d["document_type"])
+    return out
+
+
+def _v_expiry(value, required):
+    value = (value or "").strip()
+    if not value:
+        if required:
+            raise ValidationError("Indique a data de validade do documento.", "expires_at")
+        return None
+    try:
+        dt = datetime.date.fromisoformat(value)
+    except ValueError:
+        raise ValidationError("Data de validade inválida.", "expires_at")
+    if dt < datetime.date.today():
+        raise ValidationError("Este documento já está fora da validade — envie o documento renovado.", "expires_at")
+    if dt > datetime.date.today() + datetime.timedelta(days=366 * 15):
+        raise ValidationError("Data de validade improvável — confirme a data.", "expires_at")
+    return dt.isoformat()
+
+
+def _read_document_upload():
+    if "file" not in request.files:
+        raise ValidationError("Selecione a foto ou o PDF do documento.", "file")
+    content = request.files["file"].read()
+    ext = image_kind(content) or ("pdf" if content[:5] == b"%PDF-" else None)
+    if not ext:
+        raise ValidationError("Ficheiro inválido. Envie uma foto (JPG, PNG, WEBP) ou PDF do documento.", "file")
+    if len(content) < 10 * 1024:
+        raise ValidationError("O ficheiro é demasiado pequeno — envie uma foto legível do documento.", "file")
+    stored_name = f"{uuid.uuid4().hex}.{ext}"
+    with open(os.path.join(DOCUMENTS_FOLDER, stored_name), "wb") as out:
+        out.write(content)
+    return stored_name
+
+
+def vehicle_trust(db, vehicle):
+    """Selos públicos de um veículo — só booleanos e datas, nunca documentos ou números."""
+    docs = db.execute("SELECT document_type, status, expires_at FROM documents WHERE vehicle_id=? AND status='verified'",
+                      (vehicle["id"],)).fetchall()
+    valid = {d["document_type"] for d in docs if document_state(d) == "verified"}
+    expired = sorted({d["document_type"] for d in docs if document_state(d) == "expired"} - valid)
+    owner = db.execute("SELECT owner_type FROM users WHERE id=?", (vehicle["owner_id"],)).fetchone()
+    return {"owner_verified": owner_is_verified(db, vehicle["owner_id"]) if vehicle["owner_id"] else False,
+            "owner_type": owner["owner_type"] if owner else None,
+            "plate_confirmed": "livrete" in valid, "insurance_valid": "seguro" in valid,
+            "inspection_valid": "inspecao_periodica" in valid,
+            "documents_verified": {"livrete", "seguro"} <= valid,
+            "expired_documents": [VEHICLE_DOCUMENT_TYPES[t] for t in expired]}
+
+
+def _rate(part, whole):
+    return round(100.0 * part / whole, 0) if whole >= REPUTATION_MIN_SAMPLE else None
+
+
+def _parse_ts(value):
+    try:
+        return datetime.datetime.fromisoformat(str(value)[:19].replace("T", " "))
+    except (TypeError, ValueError):
+        return None
+
+
+def owner_reputation(db, owner_id):
+    """Reputação de um Dono a partir das reservas e avaliações reais da sua frota."""
+    rows = db.execute(
+        """SELECT b.status, b.start_date, b.trip_started_at, b.created_at, b.owner_decision, b.owner_decided_at,
+                  b.cancelled_by, b.cancelled_from
+           FROM bookings b JOIN vehicles v ON v.id=b.vehicle_id WHERE v.owner_id=?""", (owner_id,)).fetchall()
+    completed = sum(1 for r in rows if r["status"] == "concluida")
+    owner_cancel = sum(1 for r in rows if r["cancelled_by"] == "dono" and r["cancelled_from"] in ("confirmada", "em_curso"))
+    committed = sum(1 for r in rows if r["status"] in ("confirmada", "em_curso", "concluida")) + owner_cancel
+    decided = [r for r in rows if r["owner_decision"] in ("aceite", "recusado")]
+    accepted = sum(1 for r in decided if r["owner_decision"] == "aceite")
+    hours = sorted(h for h in ((_parse_ts(r["owner_decided_at"]) - _parse_ts(r["created_at"])).total_seconds() / 3600
+                               for r in decided if _parse_ts(r["owner_decided_at"]) and _parse_ts(r["created_at"])) if h >= 0)
+    handovers = [r for r in rows if r["trip_started_at"]]
+    on_time = sum(1 for r in handovers if str(r["trip_started_at"])[:10] <= r["start_date"])
+    rating = db.execute("""SELECT ROUND(AVG(r.rating),1) a, COUNT(*) c FROM reviews r JOIN vehicles v ON v.id=r.vehicle_id
+                           WHERE v.owner_id=? AND r.status='publicada'""", (owner_id,)).fetchone()
+    since = db.execute("SELECT created_at FROM users WHERE id=?", (owner_id,)).fetchone()
+    return {"completed_bookings": completed,
+            "owner_cancellations": owner_cancel,
+            "owner_cancellation_rate": _rate(owner_cancel, committed),
+            "requests_decided": len(decided), "request_acceptance_rate": _rate(accepted, len(decided)),
+            "median_response_hours": round(hours[len(hours) // 2], 1) if len(hours) >= REPUTATION_MIN_SAMPLE else None,
+            "handovers": len(handovers), "on_time_handover_rate": _rate(on_time, len(handovers)),
+            "rating": float(rating["a"]) if rating and rating["a"] is not None else None,
+            "rating_count": rating["c"] if rating else 0,
+            "member_since": str(since["created_at"])[:7] if since else None,
+            "is_new": completed < REPUTATION_MIN_SAMPLE, "min_sample": REPUTATION_MIN_SAMPLE}
+
+
+def customer_reputation(db, customer_id):
+    rows = db.execute("SELECT status, end_date, trip_ended_at, deposit_status, cancelled_by, cancelled_from FROM bookings "
+                      "WHERE user_id=?", (customer_id,)).fetchall()
+    completed = [r for r in rows if r["status"] == "concluida"]
+    returns = [r for r in completed if r["trip_ended_at"]]
+    on_time = sum(1 for r in returns if str(r["trip_ended_at"])[:10] <= r["end_date"])
+    late_cancel = sum(1 for r in rows if r["cancelled_by"] == "cliente" and r["cancelled_from"] in ("confirmada",))
+    rating = db.execute("SELECT ROUND(AVG(rating),1) a, COUNT(*) c FROM customer_reviews WHERE customer_id=? "
+                        "AND status='publicada'", (customer_id,)).fetchone()
+    since = db.execute("SELECT created_at FROM users WHERE id=?", (customer_id,)).fetchone()
+    return {"completed_bookings": len(completed),
+            "on_time_return_rate": _rate(on_time, len(returns)), "returns": len(returns),
+            "cancellations_after_payment": late_cancel,
+            "deposits_retained": sum(1 for r in completed if r["deposit_status"] == "retida"),
+            "rating": float(rating["a"]) if rating and rating["a"] is not None else None,
+            "rating_count": rating["c"] if rating else 0,
+            "member_since": str(since["created_at"])[:7] if since else None,
+            "is_new": len(completed) < REPUTATION_MIN_SAMPLE, "min_sample": REPUTATION_MIN_SAMPLE}
+
+
+def public_author(name):
+    """Nas avaliações públicas mostra-se só o primeiro nome e a inicial do apelido."""
+    parts = (name or "").split()
+    if not parts:
+        return "Cliente"
+    return parts[0] + (f" {parts[-1][0]}." if len(parts) > 1 else "")
+
+
+def public_reviews(db, vid, limit=20):
+    rows = db.execute(
+        """SELECT r.id, r.rating, r.comment, r.created_at, r.owner_reply, r.owner_replied_at, u.name FROM reviews r
+           JOIN users u ON u.id=r.user_id WHERE r.vehicle_id=? AND r.status='publicada' ORDER BY r.id DESC LIMIT ?""",
+        (vid, limit)).fetchall()
+    return [{"id": r["id"], "rating": r["rating"], "comment": r["comment"], "created_at": r["created_at"],
+             "customer_name": public_author(r["name"]), "owner_reply": r["owner_reply"],
+             "owner_replied_at": r["owner_replied_at"], "verified_booking": True} for r in rows]
+
+
+_last_doc_expiry_check = 0.0
+
+
+def check_document_expiry(db, force=False):
+    """Avisa os Donos 30 dias antes e no dia em que um documento verificado expira (no máximo 1x/hora)."""
+    global _last_doc_expiry_check
+    if not force and time.time() - _last_doc_expiry_check < 3600:
+        return
+    _last_doc_expiry_check = time.time()
+    today = datetime.date.today()
+    soon = (today + datetime.timedelta(days=DOC_EXPIRY_WARNING_DAYS)).isoformat()
+    rows = db.execute(
+        """SELECT d.id, d.owner_id, d.document_type, d.expires_at, d.expiry_notified, v.name AS vehicle_name, v.plate
+           FROM documents d LEFT JOIN vehicles v ON v.id=d.vehicle_id
+           WHERE d.status='verified' AND d.expires_at IS NOT NULL AND d.expires_at <= ?
+             AND COALESCE(d.expiry_notified,'') != 'expired'""", (soon,)).fetchall()
+    for d in rows:
+        expired = d["expires_at"] < today.isoformat()
+        stage = "expired" if expired else "30d"
+        if d["expiry_notified"] == stage:
+            continue
+        label = VEHICLE_DOCUMENT_TYPES.get(d["document_type"]) or DOCUMENT_TYPE_LABELS.get(d["document_type"], "Documento")
+        what = f"{label} de {d['vehicle_name']} ({d['plate']})" if d["plate"] else label
+        if expired:
+            notify_team(d["owner_id"], "Documento expirado",
+                        f"{what} expirou em {d['expires_at']}. O selo deixou de aparecer no anúncio — envie o documento renovado.",
+                        "alerta", roles=("admin_empresa", "gestor_frota"))
+        else:
+            notify_team(d["owner_id"], "Documento a expirar",
+                        f"{what} expira em {d['expires_at']}. Envie o documento renovado para manter o selo de verificação.",
+                        "alerta", roles=("admin_empresa", "gestor_frota"))
+        db.execute("UPDATE documents SET expiry_notified=? WHERE id=?", (stage, d["id"]))
+    if rows:
+        db.commit()
+
+
+def _vehicle_for_manager(db, vid):
+    v = db.execute("SELECT * FROM vehicles WHERE id=?", (vid,)).fetchone()
+    if not v:
+        return None, (jsonify({"error": "Veículo não encontrado."}), 404)
+    if not owns_vehicle(v, g.current_user):
+        return None, (jsonify({"error": "Este veículo não é da sua frota."}), 403)
+    return v, None
+
+
+@app.post("/api/vehicles/<int:vid>/documents")
+@require_roles("admin", "operador")
+def upload_vehicle_document(vid):
+    """Livrete, seguro e inspeção periódica: ficam privados (só a frota e o Admin) e são
+    verificados por uma pessoa da RideMatch. Publicamente só aparece o selo."""
+    db = get_db()
+    v, err = _vehicle_for_manager(db, vid)
+    if err:
+        return err
+    doc_type = request.form.get("document_type")
+    if doc_type not in VEHICLE_DOCUMENT_TYPES:
+        raise ValidationError("Escolha o tipo de documento.", "document_type")
+    expires_at = _v_expiry(request.form.get("expires_at"), doc_type in VEHICLE_DOCS_WITH_EXPIRY)
+    number = clean_text(request.form.get("document_number"), 40) or None
+    stored = _read_document_upload()
+    # o documento anterior do mesmo tipo fica no histórico, mas deixa de contar se este for verificado
+    cur = db.execute("INSERT INTO documents (owner_id, vehicle_id, document_type, document_number, status, expires_at, "
+                     "storage_reference) VALUES (?,?,?,?,?,?,?)",
+                     (v["owner_id"], vid, doc_type, number, "pending", expires_at, stored))
+    db.commit()
+    log_action(g.current_user["id"], "documento_veiculo_enviado", f"veiculo id={vid} tipo={doc_type}")
+    notify_role("admin", "Documento para verificar",
+                f"{VEHICLE_DOCUMENT_TYPES[doc_type]} de {v['marca'] or ''} {v['name']} ({v['plate']}) aguarda verificação.")
+    return jsonify({"id": cur.lastrowid, "status": "pending"}), 201
+
+
+@app.get("/api/vehicles/<int:vid>/documents")
+@require_roles("admin", "operador")
+def list_vehicle_documents(vid):
+    db = get_db()
+    v, err = _vehicle_for_manager(db, vid)
+    if err:
+        return err
+    check_document_expiry(db)
+    rows = db.execute("SELECT * FROM documents WHERE vehicle_id=? ORDER BY id DESC", (vid,)).fetchall()
+    return jsonify({"documents": [_doc_out(r) for r in rows], "trust": vehicle_trust(db, v),
+                    "types": VEHICLE_DOCUMENT_TYPES, "with_expiry": list(VEHICLE_DOCS_WITH_EXPIRY)})
+
+
+@app.get("/api/vehicles/<int:vid>/documents/<int:did>/file")
+@require_roles("admin", "operador")
+def get_vehicle_document_file(vid, did):
+    db = get_db()
+    v, err = _vehicle_for_manager(db, vid)
+    if err:
+        return err
+    doc = db.execute("SELECT * FROM documents WHERE id=? AND vehicle_id=?", (did, vid)).fetchone()
+    if not doc or not doc["storage_reference"]:
+        return jsonify({"error": "Documento não encontrado."}), 404
+    log_action(g.current_user["id"], "documento_acedido", f"documento id={did}")
+    return send_from_directory(DOCUMENTS_FOLDER, doc["storage_reference"])
+
+
+@app.get("/api/admin/documents")
+@require_roles("admin")
+def admin_list_documents():
+    """Fila de verificação: documentos de Donos e de veículos (por defeito, os por verificar)."""
+    status = request.args.get("status", "pending")
+    if status not in ("pending", "under_review", "verified", "rejected", "all"):
+        status = "pending"
+    db = get_db()
+    q = ("SELECT d.*, u.name AS owner_name, u.email AS owner_email, u.owner_type, v.name AS vehicle_name, v.marca, v.plate "
+         "FROM documents d JOIN users u ON u.id=d.owner_id LEFT JOIN vehicles v ON v.id=d.vehicle_id")
+    params = ()
+    if status == "pending":
+        q += " WHERE d.status IN ('pending','under_review')"
+    elif status != "all":
+        q += " WHERE d.status=?"
+        params = (status,)
+    rows = db.execute(q + " ORDER BY d.id ASC LIMIT 300", params).fetchall()
+    out = []
+    for r in rows:
+        d = _doc_out(r)
+        d.update({"owner_id": r["owner_id"], "owner_name": r["owner_name"], "owner_email": r["owner_email"],
+                  "owner_type": r["owner_type"], "vehicle_id": r["vehicle_id"],
+                  "vehicle": f"{r['marca'] or ''} {r['vehicle_name']}".strip() if r["vehicle_id"] else None,
+                  "plate": r["plate"]})
+        out.append(d)
+    return jsonify(out)
+
+
+@app.put("/api/admin/documents/<int:did>")
+@require_roles("admin")
+def admin_review_document(did):
+    """O Admin verifica cada documento (nunca é automático) e o motivo da rejeição fica registado."""
+    data = request.get_json(force=True, silent=True) or {}
+    status = data.get("status")
+    reason = clean_text(data.get("reason"), 300) or None
+    if status not in ("verified", "rejected", "under_review"):
+        raise ValidationError("Escolha verificar ou rejeitar.", "status")
+    if status == "rejected" and not reason:
+        raise ValidationError("Indique o motivo da rejeição — o Dono vai vê-lo.", "reason")
+    db = get_db()
+    doc = db.execute("SELECT d.*, v.name AS vehicle_name, v.plate FROM documents d LEFT JOIN vehicles v ON v.id=d.vehicle_id "
+                     "WHERE d.id=?", (did,)).fetchone()
+    if not doc:
+        return jsonify({"error": "Documento não encontrado."}), 404
+    if status == "verified" and doc["expires_at"] and doc["expires_at"] < today_iso():
+        raise ValidationError("Este documento já expirou — não pode ser verificado.", "status")
+    now_str = datetime.datetime.utcnow().strftime("%Y-%m-%d %H:%M:%S")
+    db.execute("UPDATE documents SET status=?, rejection_reason=?, verified_at=?, verified_by=?, expiry_notified=NULL, "
+               "updated_at=? WHERE id=?", (status, reason if status == "rejected" else None,
+                                           now_str if status == "verified" else None, g.current_user["id"], now_str, did))
+    db.execute("INSERT INTO verification_audit_log (owner_id,actor_id,action,previous_status,new_status,reason) "
+               "VALUES (?,?,?,?,?,?)", (doc["owner_id"], g.current_user["id"], f"documento_{doc['document_type']}",
+                                        doc["status"], status, reason))
+    db.commit()
+    log_action(g.current_user["id"], "documento_revisto", f"documento id={did} {doc['status']}->{status}")
+    label = VEHICLE_DOCUMENT_TYPES.get(doc["document_type"]) or DOCUMENT_TYPE_LABELS.get(doc["document_type"], "Documento")
+    what = f"{label} de {doc['vehicle_name']} ({doc['plate']})" if doc["vehicle_id"] else label
+    if status == "verified":
+        notify(doc["owner_id"], "Documento verificado", f"{what} foi verificado pela equipa RideMatch.", "sucesso")
+    elif status == "rejected":
+        notify(doc["owner_id"], "Documento rejeitado",
+               f"{what} foi rejeitado: {reason}. Envie um documento correto ou conteste a decisão.", "alerta")
+    review_owner_vehicles(db, doc["owner_id"])
+    return jsonify({"ok": True, "status": status})
+
+
+@app.get("/api/vehicles/<int:vid>/reviews")
+def vehicle_public_reviews(vid):
+    db = get_db()
+    v = db.execute("SELECT id, approval_status FROM vehicles WHERE id=?", (vid,)).fetchone()
+    if not v or v["approval_status"] != "approved":
+        return jsonify({"error": "Veículo não encontrado."}), 404
+    return jsonify(public_reviews(db, vid, 100))
+
+
+@app.post("/api/reviews/<int:rid>/reply")
+@require_roles("admin", "operador")
+def reply_review(rid):
+    """O Dono responde publicamente a uma avaliação (uma vez; a avaliação não é alterada)."""
+    data = request.get_json(force=True, silent=True) or {}
+    reply = clean_text(data.get("reply"), 1000)
+    if not reply or len(reply) < 5:
+        raise ValidationError("Escreva a resposta (pelo menos 5 caracteres).", "reply")
+    db = get_db()
+    r = db.execute("SELECT r.*, v.owner_id, v.name AS vehicle_name FROM reviews r JOIN vehicles v ON v.id=r.vehicle_id "
+                   "WHERE r.id=?", (rid,)).fetchone()
+    if not r:
+        return jsonify({"error": "Avaliação não encontrada."}), 404
+    if g.current_user["role"] != "admin" and r["owner_id"] != fleet_owner_id():
+        return jsonify({"error": "Esta avaliação não é de um veículo seu."}), 403
+    if r["owner_reply"]:
+        return jsonify({"error": "Esta avaliação já tem resposta."}), 409
+    db.execute("UPDATE reviews SET owner_reply=?, owner_replied_at=? WHERE id=?",
+               (reply, datetime.datetime.utcnow().strftime("%Y-%m-%d %H:%M:%S"), rid))
+    db.commit()
+    log_action(g.current_user["id"], "avaliacao_respondida", f"avaliacao id={rid}")
+    notify(r["user_id"], "Resposta à sua avaliação", f"O Dono de {r['vehicle_name']} respondeu à sua avaliação.")
+    return jsonify({"ok": True})
+
+
+@app.post("/api/bookings/<int:bid>/customer-review")
+@require_roles("admin", "operador")
+def create_customer_review(bid):
+    """O Dono avalia o cliente depois de uma reserva concluída (visível para outros Donos e para o cliente)."""
+    data = request.get_json(force=True, silent=True) or {}
+    try:
+        rating = int(data.get("rating"))
+    except (TypeError, ValueError):
+        rating = None
+    if rating not in (1, 2, 3, 4, 5):
+        raise ValidationError("Escolha uma classificação de 1 a 5.", "rating")
+    comment = clean_text(data.get("comment"), 600) or None
+    if rating <= 2 and (not comment or len(comment) < 10):
+        raise ValidationError("Para uma classificação baixa, explique o que aconteceu (pelo menos 10 caracteres).", "comment")
+    db = get_db()
+    booking, err = _booking_for_viewer(db, bid)
+    if err:
+        return err
+    if booking["status"] != "concluida":
+        return jsonify({"error": "Só pode avaliar o cliente depois de a reserva estar concluída."}), 409
+    if db.execute("SELECT 1 FROM customer_reviews WHERE booking_id=?", (bid,)).fetchone():
+        return jsonify({"error": "Já avaliou o cliente desta reserva."}), 409
+    db.execute("INSERT INTO customer_reviews (booking_id, owner_id, customer_id, rating, comment, created_by) "
+               "VALUES (?,?,?,?,?,?)", (bid, booking["vehicle_owner_id"], booking["user_id"], rating, comment,
+                                        g.current_user["id"]))
+    db.commit()
+    log_action(g.current_user["id"], "cliente_avaliado", f"reserva id={bid} nota={rating}")
+    notify(booking["user_id"], "Foi avaliado pelo Dono",
+           f"O Dono avaliou a reserva #{bid} com {rating}★. Pode ver e, se discordar, contestar em Perfil.")
+    return jsonify({"ok": True}), 201
+
+
+@app.get("/api/customers/<int:cid>/reputation")
+@require_roles("admin", "operador")
+def get_customer_reputation(cid):
+    """Histórico real de um cliente — só para Donos com quem ele tem (ou teve) uma reserva."""
+    db = get_db()
+    if g.current_user["role"] != "admin":
+        link = db.execute("SELECT 1 FROM bookings b JOIN vehicles v ON v.id=b.vehicle_id WHERE b.user_id=? AND v.owner_id=? "
+                          "LIMIT 1", (cid, fleet_owner_id())).fetchone()
+        if not link:
+            return jsonify({"error": "Só pode ver o histórico de clientes que reservaram na sua frota."}), 403
+    u = db.execute("SELECT name FROM users WHERE id=? AND role='cliente'", (cid,)).fetchone()
+    if not u:
+        return jsonify({"error": "Cliente não encontrado."}), 404
+    rep = customer_reputation(db, cid)
+    rep["name"] = u["name"]
+    rep["reviews"] = [row_to_dict(r) for r in db.execute(
+        "SELECT rating, comment, created_at FROM customer_reviews WHERE customer_id=? AND status='publicada' "
+        "ORDER BY id DESC LIMIT 10", (cid,)).fetchall()]
+    return jsonify(rep)
+
+
+@app.get("/api/me/reputation")
+@require_roles("cliente")
+def my_reputation():
+    """O cliente vê exatamente o mesmo histórico que os Donos veem sobre ele."""
+    db = get_db()
+    rep = customer_reputation(db, g.current_user["id"])
+    rep["reviews"] = [row_to_dict(r) for r in db.execute(
+        "SELECT id, booking_id, rating, comment, created_at FROM customer_reviews WHERE customer_id=? AND status='publicada' "
+        "ORDER BY id DESC", (g.current_user["id"],)).fetchall()]
+    return jsonify(rep)
+
+
+def _appeal_target_ok(db, kind, target_id, user):
+    """Confirma que quem contesta é a parte afetada pela decisão. Devolve (owner_id_afetado, erro)."""
+    role = user["role"]
+    if kind == "verificacao":
+        if role != "operador" or team_context(user)["role"] != "dono" or target_id != user["id"]:
+            return None, "Só o Dono pode contestar a verificação da sua conta."
+        if user["verification_status"] not in ("rejected", "suspended"):
+            return None, "Só pode contestar uma conta rejeitada ou suspensa."
+        return user["id"], None
+    if kind == "documento":
+        if role != "operador" or not (has_perm("vehicles.manage") or has_perm("company_profile")):
+            return None, "Sem permissão para contestar documentos."
+        d = db.execute("SELECT owner_id, status FROM documents WHERE id=?", (target_id,)).fetchone()
+        if not d or d["owner_id"] != fleet_owner_id(user):
+            return None, "Documento não encontrado."
+        if d["status"] != "rejected":
+            return None, "Só pode contestar documentos rejeitados."
+        return d["owner_id"], None
+    if kind == "avaliacao":
+        if role != "operador" or not has_perm("reviews"):
+            return None, "Sem permissão para contestar avaliações."
+        r = db.execute("SELECT v.owner_id, r.status FROM reviews r JOIN vehicles v ON v.id=r.vehicle_id WHERE r.id=?",
+                       (target_id,)).fetchone()
+        if not r or r["owner_id"] != fleet_owner_id(user) or r["status"] != "publicada":
+            return None, "Avaliação não encontrada."
+        return r["owner_id"], None
+    if kind == "avaliacao_cliente":
+        r = db.execute("SELECT customer_id, owner_id, status FROM customer_reviews WHERE id=?", (target_id,)).fetchone()
+        if role != "cliente" or not r or r["customer_id"] != user["id"] or r["status"] != "publicada":
+            return None, "Avaliação não encontrada."
+        return r["owner_id"], None
+    if kind == "caucao":
+        b = db.execute("SELECT b.user_id, b.deposit_status, v.owner_id FROM bookings b JOIN vehicles v ON v.id=b.vehicle_id "
+                       "WHERE b.id=?", (target_id,)).fetchone()
+        if role != "cliente" or not b or b["user_id"] != user["id"]:
+            return None, "Reserva não encontrada."
+        if b["deposit_status"] != "retida":
+            return None, "Só pode contestar uma caução retida."
+        return b["owner_id"], None
+    return None, "Tipo de contestação inválido."
+
+
+@app.post("/api/appeals")
+@require_roles("cliente", "operador")
+def create_appeal():
+    """Contestação de uma decisão (verificação, documento, avaliação ou caução): é sempre
+    decidida por uma pessoa da equipa RideMatch, com resposta registada."""
+    data = request.get_json(force=True, silent=True) or {}
+    kind = data.get("kind")
+    if kind not in APPEAL_KINDS:
+        raise ValidationError("Tipo de contestação inválido.", "kind")
+    try:
+        target_id = int(data.get("target_id"))
+    except (TypeError, ValueError):
+        raise ValidationError("Indique o que está a contestar.", "target_id")
+    reason = clean_text(data.get("reason"), 1500)
+    if not reason or len(reason) < 20:
+        raise ValidationError("Explique o motivo da contestação (pelo menos 20 caracteres).", "reason")
+    db = get_db()
+    _owner, error = _appeal_target_ok(db, kind, target_id, g.current_user)
+    if error:
+        return jsonify({"error": error}), 403
+    if db.execute("SELECT 1 FROM appeals WHERE kind=? AND target_id=? AND status='aberta'", (kind, target_id)).fetchone():
+        return jsonify({"error": "Já existe uma contestação em análise sobre isto."}), 409
+    cur = db.execute("INSERT INTO appeals (user_id, kind, target_id, reason) VALUES (?,?,?,?)",
+                     (g.current_user["id"], kind, target_id, reason))
+    db.commit()
+    log_action(g.current_user["id"], "contestacao_criada", f"{kind} id={target_id}")
+    notify_role("admin", "Nova contestação", f"{g.current_user['name']} contestou: {APPEAL_KINDS[kind]}.", "alerta")
+    return jsonify({"id": cur.lastrowid, "status": "aberta"}), 201
+
+
+@app.get("/api/appeals")
+@require_roles("cliente", "operador", "admin")
+def list_appeals():
+    db = get_db()
+    if g.current_user["role"] == "admin":
+        rows = db.execute("SELECT a.*, u.name AS user_name, u.email AS user_email, u.role AS user_role FROM appeals a "
+                          "JOIN users u ON u.id=a.user_id ORDER BY CASE WHEN a.status='aberta' THEN 0 ELSE 1 END, a.id DESC "
+                          "LIMIT 300").fetchall()
+    else:
+        rows = db.execute("SELECT * FROM appeals WHERE user_id=? ORDER BY id DESC", (g.current_user["id"],)).fetchall()
+    out = []
+    for r in rows:
+        d = row_to_dict(r)
+        d["kind_label"] = APPEAL_KINDS.get(r["kind"], r["kind"])
+        if g.current_user["role"] == "admin":
+            d["context"] = _appeal_context(db, r["kind"], r["target_id"])
+        out.append(d)
+    return jsonify(out)
+
+
+def _appeal_context(db, kind, target_id):
+    """Resumo do que está a ser contestado, para o Admin decidir sem procurar noutro sítio."""
+    if kind == "verificacao":
+        u = db.execute("SELECT name, verification_status FROM users WHERE id=?", (target_id,)).fetchone()
+        last = db.execute("SELECT reason FROM verification_audit_log WHERE owner_id=? ORDER BY id DESC LIMIT 1",
+                          (target_id,)).fetchone()
+        return u and f"Conta de {u['name']} — estado {VERIFICATION_LABELS.get(u['verification_status'])}" + \
+            (f". Motivo registado: {last['reason']}" if last and last["reason"] else "")
+    if kind == "documento":
+        d = db.execute("SELECT document_type, rejection_reason FROM documents WHERE id=?", (target_id,)).fetchone()
+        return d and f"{VEHICLE_DOCUMENT_TYPES.get(d['document_type']) or DOCUMENT_TYPE_LABELS.get(d['document_type'])} " \
+                     f"(documento #{target_id}) rejeitado: {d['rejection_reason'] or '—'}"
+    if kind == "avaliacao":
+        r = db.execute("SELECT rating, comment, booking_id FROM reviews WHERE id=?", (target_id,)).fetchone()
+        return r and f"{r['rating']}★ na reserva #{r['booking_id']}: {r['comment'] or '(sem comentário)'}"
+    if kind == "avaliacao_cliente":
+        r = db.execute("SELECT rating, comment, booking_id FROM customer_reviews WHERE id=?", (target_id,)).fetchone()
+        return r and f"{r['rating']}★ dada pelo Dono na reserva #{r['booking_id']}: {r['comment'] or '(sem comentário)'}"
+    if kind == "caucao":
+        b = db.execute("SELECT deposit_amount, deposit_notes FROM bookings WHERE id=?", (target_id,)).fetchone()
+        return b and f"Reserva #{target_id}: caução de MT {b['deposit_amount']:,.2f} retida — motivo: {b['deposit_notes'] or '—'}"
+    return None
+
+
+@app.put("/api/admin/appeals/<int:aid>")
+@require_roles("admin")
+def resolve_appeal(aid):
+    data = request.get_json(force=True, silent=True) or {}
+    status = data.get("status")
+    response = clean_text(data.get("response"), 1000)
+    if status not in ("aceite", "recusada"):
+        raise ValidationError("Escolha aceitar ou recusar a contestação.", "status")
+    if not response or len(response) < 10:
+        raise ValidationError("Escreva a resposta à contestação (pelo menos 10 caracteres).", "response")
+    db = get_db()
+    a = db.execute("SELECT * FROM appeals WHERE id=?", (aid,)).fetchone()
+    if not a:
+        return jsonify({"error": "Contestação não encontrada."}), 404
+    if a["status"] != "aberta":
+        return jsonify({"error": "Esta contestação já foi decidida."}), 409
+    now_str = datetime.datetime.utcnow().strftime("%Y-%m-%d %H:%M:%S")
+    kind, tid = a["kind"], a["target_id"]
+    if status == "aceite":
+        if kind == "verificacao":
+            prev = db.execute("SELECT verification_status FROM users WHERE id=?", (tid,)).fetchone()
+            db.execute("UPDATE users SET verification_status='under_review' WHERE id=?", (tid,))
+            db.execute("UPDATE companies SET verification_status='under_review' WHERE owner_id=?", (tid,))
+            db.execute("INSERT INTO verification_audit_log (owner_id,actor_id,action,previous_status,new_status,reason) "
+                       "VALUES (?,?,?,?,?,?)", (tid, g.current_user["id"], "contestacao_aceite",
+                                                prev["verification_status"] if prev else None, "under_review", response))
+        elif kind == "documento":
+            db.execute("UPDATE documents SET status='under_review', rejection_reason=NULL, updated_at=? WHERE id=?",
+                       (now_str, tid))
+        elif kind == "avaliacao":
+            db.execute("UPDATE reviews SET status='removida' WHERE id=?", (tid,))
+        elif kind == "avaliacao_cliente":
+            db.execute("UPDATE customer_reviews SET status='removida' WHERE id=?", (tid,))
+        elif kind == "caucao":
+            b = db.execute("SELECT deposit_notes, deposit_amount FROM bookings WHERE id=?", (tid,)).fetchone()
+            db.execute("UPDATE bookings SET deposit_status='devolvida', deposit_notes=? WHERE id=?",
+                       (f"{b['deposit_notes'] or ''} | Contestação aceite pela RideMatch: {response}".strip(" |"), tid))
+            notify_role("admin", "Devolução de caução a processar",
+                        f"Contestação aceite: devolva a caução da reserva #{tid} (MT {b['deposit_amount']:,.2f}).", "alerta")
+    db.execute("UPDATE appeals SET status=?, response=?, resolved_by=?, resolved_at=? WHERE id=?",
+               (status, response, g.current_user["id"], now_str, aid))
+    db.commit()
+    log_action(g.current_user["id"], "contestacao_decidida", f"id={aid} {kind} -> {status}")
+    notify(a["user_id"], "Contestação " + ("aceite" if status == "aceite" else "recusada"),
+           f"{APPEAL_KINDS[kind]}: {response}", "sucesso" if status == "aceite" else "alerta")
+    if kind in ("avaliacao_cliente", "caucao") and status == "aceite":
+        owner = _appeal_target_owner(db, kind, tid)
+        if owner:
+            notify_team(owner, "Contestação de cliente aceite", f"{APPEAL_KINDS[kind]} (#{tid}): {response}", "alerta")
+    return jsonify({"ok": True, "status": status})
+
+
+def _appeal_target_owner(db, kind, tid):
+    if kind == "avaliacao_cliente":
+        r = db.execute("SELECT owner_id FROM customer_reviews WHERE id=?", (tid,)).fetchone()
+    else:
+        r = db.execute("SELECT v.owner_id FROM bookings b JOIN vehicles v ON v.id=b.vehicle_id WHERE b.id=?", (tid,)).fetchone()
+    return r["owner_id"] if r else None
+
+
+# ---------- contrato digital ----------
+def current_contract_template(db, version=None):
+    if version:
+        row = db.execute("SELECT * FROM contract_templates WHERE version=?", (version,)).fetchone()
+        if row:
+            return row
+    return db.execute("SELECT * FROM contract_templates ORDER BY version DESC LIMIT 1").fetchone()
+
+
+def ensure_contract_template(db):
+    if not db.execute("SELECT 1 FROM contract_templates LIMIT 1").fetchone():
+        db.execute("INSERT INTO contract_templates (version, title, body) VALUES (?,?,?)",
+                   (1, DEFAULT_CONTRACT_TITLE, DEFAULT_CONTRACT_BODY))
+        db.commit()
+
+
+def _fmt_mt(value):
+    return f"{float(value or 0):,.2f}".replace(",", " ").replace(".", ",")
+
+
+def contract_fields(db, booking_id):
+    b = db.execute(
+        """SELECT b.*, v.name AS vname, v.marca, v.year, v.plate, v.category, v.price_per_day, v.km_limit, v.fuel_policy,
+                  v.owner_id, c.name AS cname, c.phone AS cphone, c.email AS cemail,
+                  o.name AS oname, o.owner_type
+           FROM bookings b JOIN vehicles v ON v.id=b.vehicle_id JOIN users c ON c.id=b.user_id
+           JOIN users o ON o.id=v.owner_id WHERE b.id=?""", (booking_id,)).fetchone()
+    start, end = datetime.date.fromisoformat(b["start_date"]), datetime.date.fromisoformat(b["end_date"])
+    days = max(1, (end - start).days)
+    total = b["total_price"] - b["discount_amount"] + b["delivery_fee"] + (b["driver_fee_amount"] or 0) + b["deposit_amount"]
+    signed = b["contract_accepted_at"] or b["created_at"]
+    return {
+        "contrato_numero": f"RM-{b['id']:06d}", "data_contrato": str(signed)[:10],
+        "cliente_nome": b["cname"], "cliente_telefone": b["cphone"] or "—", "cliente_email": b["cemail"],
+        "condutor_carta": "motorista fornecido pelo Locador" if b["with_driver"]
+        else f"o Locatário ou condutor com carta n.º {b['driver_license_number'] or '—'}",
+        "dono_nome": company_display_name(b["owner_id"]) or b["oname"],
+        "dono_tipo": "empresa" if b["owner_type"] == "company" else "particular",
+        "veiculo": f"{b['marca'] or ''} {b['vname']} {b['year'] or ''}".strip(), "matricula": b["plate"],
+        "categoria": CAT_LABEL_PT.get(b["category"], b["category"]),
+        "local_levantamento": b["pickup_location"] or "—",
+        "local_devolucao": b["dropoff_location"] or b["pickup_location"] or "—",
+        "data_inicio": b["start_date"], "data_fim": b["end_date"], "dias": str(days),
+        "preco_dia": _fmt_mt(b["price_per_day"]), "valor_aluguer": _fmt_mt(b["total_price"]),
+        "motorista": "incluído" if b["with_driver"] else "não incluído",
+        "valor_motorista": _fmt_mt(b["driver_fee_amount"]), "desconto": _fmt_mt(b["discount_amount"]),
+        "taxa_entrega": _fmt_mt(b["delivery_fee"]), "caucao": _fmt_mt(b["deposit_amount"]), "total": _fmt_mt(total),
+        "limite_km": f"{b['km_limit']} km por dia" if b["km_limit"] else "sem limite",
+        "politica_combustivel": b["fuel_policy"] or "devolver com o mesmo nível da entrega",
+    }, b
+
+
+def render_contract(body, fields):
+    out = body
+    for k, v in fields.items():
+        out = out.replace("{{" + k + "}}", str(v))
+    return out
+
+
+def operation_summary(db, booking_id):
+    """Resumo digital da operação: compara a inspeção de entrega com a de devolução."""
+    insp = {r["type"]: r for r in db.execute("SELECT * FROM inspections WHERE booking_id=? ORDER BY id ASC",
+                                              (booking_id,)).fetchall()}
+    ent, dev = insp.get("entrega"), insp.get("devolucao")
+
+    def acc(r):
+        try:
+            return set(json.loads(r["accessories"] or "[]")) if r else set()
+        except ValueError:
+            return set()
+    summary = {"delivery": None, "return": None}
+    for key, r in (("delivery", ent), ("return", dev)):
+        if r:
+            summary[key] = {"date": r["created_at"], "odometer": r["odometer"], "fuel": FUEL_LEVELS.get(r["fuel_level"]),
+                            "accessories": [ACCESSORIES[a] for a in sorted(acc(r)) if a in ACCESSORIES],
+                            "damages": r["damages"], "notes": r["notes"],
+                            "customer_response": r["customer_response"], "customer_note": r["customer_note"]}
+    if ent and dev:
+        summary["km_driven"] = (dev["odometer"] - ent["odometer"]) if ent["odometer"] is not None and dev["odometer"] is not None else None
+        summary["missing_accessories"] = [ACCESSORIES[a] for a in sorted(acc(ent) - acc(dev)) if a in ACCESSORIES]
+        levels = list(FUEL_LEVELS)
+        if ent["fuel_level"] in levels and dev["fuel_level"] in levels:
+            summary["fuel_change"] = levels.index(dev["fuel_level"]) - levels.index(ent["fuel_level"])
+    return summary
+
+
+@app.get("/api/contract-template")
+def public_contract_template():
+    """Modelo em vigor (para o cliente ler antes de reservar)."""
+    db = get_db()
+    ensure_contract_template(db)
+    t = current_contract_template(db)
+    return jsonify({"version": t["version"], "title": t["title"], "body": t["body"], "legal_note": CONTRACT_LEGAL_NOTE})
+
+
+@app.get("/api/bookings/<int:bid>/contract")
+@require_roles("cliente", "admin", "operador")
+def booking_contract(bid):
+    db = get_db()
+    booking, err = _booking_for_viewer(db, bid)
+    if err:
+        return err
+    ensure_contract_template(db)
+    fields, b = contract_fields(db, bid)
+    t = current_contract_template(db, b["contract_version"])
+    return jsonify({"booking_id": bid, "number": fields["contrato_numero"], "version": t["version"],
+                    "title": t["title"], "text": render_contract(t["body"], fields),
+                    "accepted_at": b["contract_accepted_at"], "accepted_by": fields["cliente_nome"] if b["contract_accepted_at"] else None,
+                    "status": b["status"], "legal_note": CONTRACT_LEGAL_NOTE, "operation": operation_summary(db, bid)})
+
+
+@app.get("/api/admin/contract-templates")
+@require_roles("admin")
+def admin_contract_templates():
+    db = get_db()
+    ensure_contract_template(db)
+    rows = db.execute("SELECT * FROM contract_templates ORDER BY version DESC").fetchall()
+    return jsonify({"templates": [row_to_dict(r) for r in rows], "fields": list(CONTRACT_FIELDS),
+                    "legal_note": CONTRACT_LEGAL_NOTE})
+
+
+@app.post("/api/admin/contract-templates")
+@require_roles("admin")
+def admin_create_contract_template():
+    """Cada alteração cria uma versão nova: as reservas antigas continuam ligadas à versão que o cliente aceitou."""
+    data = request.get_json(force=True, silent=True) or {}
+    title = clean_text(data.get("title"), 120)
+    body = (data.get("body") or "").replace("\r\n", "\n").strip()
+    if not title or len(title) < 5:
+        raise ValidationError("Indique o título do contrato.", "title")
+    if len(body) < 200 or len(body) > 20000:
+        raise ValidationError("O texto do contrato deve ter entre 200 e 20 000 caracteres.", "body")
+    used = set(re.findall(r"\{\{(\w+)\}\}", body))
+    unknown = used - set(CONTRACT_FIELDS)
+    if unknown:
+        raise ValidationError("Campos desconhecidos: " + ", ".join("{{" + u + "}}" for u in sorted(unknown)), "body")
+    for needed in ("cliente_nome", "matricula", "data_inicio", "data_fim", "total"):
+        if needed not in used:
+            raise ValidationError(f"O contrato tem de incluir o campo {{{{{needed}}}}}.", "body")
+    db = get_db()
+    ensure_contract_template(db)
+    version = db.execute("SELECT MAX(version) m FROM contract_templates").fetchone()["m"] + 1
+    db.execute("INSERT INTO contract_templates (version, title, body, created_by) VALUES (?,?,?,?)",
+               (version, title, body, g.current_user["id"]))
+    db.commit()
+    log_action(g.current_user["id"], "contrato_modelo_novo", f"versão {version}")
+    return jsonify({"version": version}), 201
+
+
+@app.put("/api/inspections/<int:iid>/response")
+@require_roles("cliente")
+def respond_inspection(iid):
+    """O cliente confirma a inspeção ou contesta-a (com o motivo) — fica no histórico da reserva."""
+    data = request.get_json(force=True, silent=True) or {}
+    response = data.get("response")
+    if response not in ("confirmada", "contestada"):
+        raise ValidationError("Escolha confirmar ou contestar a inspeção.", "response")
+    note = clean_text(data.get("note"), 1000) or None
+    if response == "contestada" and (not note or len(note) < 10):
+        raise ValidationError("Explique o que não está correto (pelo menos 10 caracteres).", "note")
+    db = get_db()
+    insp = db.execute("SELECT i.*, b.user_id, b.id AS bid, v.owner_id FROM inspections i JOIN bookings b ON b.id=i.booking_id "
+                      "JOIN vehicles v ON v.id=b.vehicle_id WHERE i.id=?", (iid,)).fetchone()
+    if not insp or insp["user_id"] != g.current_user["id"]:
+        return jsonify({"error": "Inspeção não encontrada."}), 404
+    if insp["customer_response"]:
+        return jsonify({"error": "Já respondeu a esta inspeção."}), 409
+    db.execute("UPDATE inspections SET customer_response=?, customer_note=?, customer_responded_at=? WHERE id=?",
+               (response, note, datetime.datetime.utcnow().strftime("%Y-%m-%d %H:%M:%S"), iid))
+    db.commit()
+    log_action(g.current_user["id"], "inspecao_" + response, f"inspecao id={iid}")
+    kind = "entrega" if insp["type"] == "entrega" else "devolução"
+    if response == "contestada":
+        notify_team(insp["owner_id"], "Inspeção contestada",
+                    f"O cliente contestou a inspeção de {kind} da reserva #{insp['bid']}: {note}", "alerta")
+        notify_role("admin", "Inspeção contestada", f"Reserva #{insp['bid']} ({kind}): {note}", "alerta")
+    else:
+        notify_team(insp["owner_id"], "Inspeção confirmada", f"O cliente confirmou a inspeção de {kind} da reserva #{insp['bid']}.")
+    return jsonify({"ok": True})
+
+
+# ---------------------------------------------------------------------------
 # RideMatch Business — gestão da equipa e atribuição de motoristas
 # ---------------------------------------------------------------------------
 def notify_team(owner_id, title, message, ntype="info", roles=("admin_empresa", "gestor_frota", "operador_reservas")):
@@ -5024,11 +5953,22 @@ def occupancy_calendar():
 def owner_profile_get():
     db = get_db()
     u = row_to_dict(g.current_user)
-    u.pop("password_hash")
+    for k in ("password_hash", "reset_token", "reset_token_expires"):
+        u.pop(k, None)
     company = None
     if u["owner_type"] == "company":
         company = row_to_dict(db.execute("SELECT * FROM companies WHERE owner_id=?", (u["id"],)).fetchone())
-    return jsonify({"user": u, "company": company})
+    last = db.execute("SELECT new_status, reason, created_at FROM verification_audit_log WHERE owner_id=? "
+                      "AND action IN ('revisao_admin','contestacao_aceite') ORDER BY id DESC LIMIT 1", (u["id"],)).fetchone()
+    appeal = db.execute("SELECT status, response, created_at FROM appeals WHERE kind='verificacao' AND target_id=? "
+                        "ORDER BY id DESC LIMIT 1", (u["id"],)).fetchone()
+    return jsonify({"user": u, "company": company,
+                    "verification": {"status": u["verification_status"],
+                                     "label": VERIFICATION_LABELS.get(u["verification_status"], u["verification_status"]),
+                                     "reason": last["reason"] if last else None,
+                                     "decided_at": last["created_at"] if last else None,
+                                     "appeal": row_to_dict(appeal)},
+                    "reputation": owner_reputation(db, u["id"])})
 
 
 @app.put("/api/owner/profile")
@@ -5120,13 +6060,14 @@ def upload_owner_document():
     if len(content) < 10 * 1024:
         return jsonify({"error": "O ficheiro é demasiado pequeno — envie uma foto legível do documento."}), 400
     owner = g.current_user
+    expires_at = _v_expiry(request.form.get("expires_at"), False)
     stored_name = f"{uuid.uuid4().hex}.{ext}"
     with open(os.path.join(DOCUMENTS_FOLDER, stored_name), "wb") as out:
         out.write(content)
     db = get_db()
     db.execute(
-        "INSERT INTO documents (owner_id, document_type, status, storage_reference) VALUES (?,?,?,?)",
-        (owner["id"], document_type, "pending", stored_name),
+        "INSERT INTO documents (owner_id, document_type, status, storage_reference, expires_at) VALUES (?,?,?,?,?)",
+        (owner["id"], document_type, "pending", stored_name, expires_at),
     )
     db.commit()
     log_action(owner["id"], "documento_enviado", document_type)
@@ -5138,21 +6079,20 @@ def upload_owner_document():
 @require_roles("operador")
 def list_own_documents():
     db = get_db()
+    check_document_expiry(db)
     rows = db.execute(
-        "SELECT id, document_type, status, created_at FROM documents WHERE owner_id=? ORDER BY id DESC",
+        "SELECT * FROM documents WHERE owner_id=? AND vehicle_id IS NULL ORDER BY id DESC",
         (g.current_user["id"],),
     ).fetchall()
-    return jsonify([row_to_dict(r) for r in rows])
+    return jsonify([_doc_out(r) for r in rows])
 
 
 @app.get("/api/admin/owners/<int:oid>/documents")
 @require_roles("admin")
 def list_owner_documents_admin(oid):
     db = get_db()
-    rows = db.execute(
-        "SELECT id, document_type, status, created_at FROM documents WHERE owner_id=? ORDER BY id DESC", (oid,)
-    ).fetchall()
-    return jsonify([row_to_dict(r) for r in rows])
+    rows = db.execute("SELECT * FROM documents WHERE owner_id=? ORDER BY id DESC", (oid,)).fetchall()
+    return jsonify([_doc_out(r) | {"vehicle_id": r["vehicle_id"]} for r in rows])
 
 
 @app.get("/api/documents/<int:did>/file")

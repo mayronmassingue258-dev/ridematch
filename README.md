@@ -66,6 +66,29 @@ função permite. O servidor verifica cada pedido — esconder botões é só co
   painel de administração. Cada endpoint de Dono tem uma regra de permissão — o servidor recusa arrancar
   se algum endpoint novo ficar sem regra (`ENDPOINT_PERMISSIONS` em `app.py`).
 
+## RideMatch Trust — confiança e verificação
+
+- **Documentos do veículo:** livrete, seguro e inspeção periódica (com validade), enviados em *Veículos →
+  Documentos*. Ficam privados; uma pessoa da RideMatch verifica cada um em *Verificações* (Admin).
+- **Selos no anúncio:** "Dono/Empresa verificada", "Matrícula confirmada" (livrete), "Seguro válido",
+  "Inspeção em dia". Nunca se mostram números nem imagens dos documentos. Quando a validade passa, o selo
+  desaparece e o Dono é avisado 30 dias antes e no dia.
+- **Estados de verificação:** Não verificado, Em análise, Verificado, Rejeitado (com motivo), Documentação expirada.
+- **Reputação com dados reais:** alugueres concluídos, avaliações, entregas no dia combinado, cancelamentos de
+  reservas pagas pelo Dono, pedidos aceites e tempo de resposta. As percentagens só aparecem a partir de
+  `REPUTATION_MIN_SAMPLE` (3) casos — não há pontuações inventadas.
+- **Avaliações:** só de reservas concluídas ("Reserva verificada"); o anúncio mostra o primeiro nome e a
+  inicial; o Dono responde uma vez, publicamente. O Dono também avalia o cliente (visível para outros Donos
+  e para o próprio cliente, em *Perfil*).
+- **Contestações:** verificação da conta, documento rejeitado, avaliação, avaliação de cliente e caução
+  retida. São decididas pelo Admin em *Contestações*, com resposta registada.
+- **Inspeções:** acessórios (pneu sobressalente, macaco, triângulo…), danos e fotos; o cliente confirma ou
+  contesta cada inspeção na app.
+- **Contrato digital:** o cliente aceita o contrato ao reservar (versão e data ficam guardadas). O texto é
+  gerado a partir de um modelo configurável em *Contrato* (Admin) com os dados reais da reserva, e inclui o
+  resumo da operação (km percorridos, combustível, acessórios em falta). A validade jurídica está sujeita à
+  legislação moçambicana aplicável — recomenda-se revisão do modelo por um jurista.
+
 ## Testes
 
 ```bash

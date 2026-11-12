@@ -38,6 +38,8 @@ Contas de demonstração: `admin@ridematch.co.mz / admin123`, `operador@ridematc
 
 **Equipas de empresa (Fase 2B):** `business_members` (liga um utilizador `operador` à empresa de um Dono: `owner_id`, `user_id` único, `role` = admin_empresa / gestor_frota / operador_reservas / motorista, `status` ativo/suspenso, `invited_by`). Nova coluna `bookings.assigned_driver_id` (motorista da equipa atribuído à viagem).
 
+**Confiança (Fase 3):** `appeals` (contestações: tipo, alvo, motivo, decisão e resposta do Admin), `customer_reviews` (avaliação do cliente pelo Dono), `contract_templates` (modelos de contrato versionados). Novas colunas: `documents.rejection_reason`, `documents.expiry_notified` (documentos de veículo usam `documents.vehicle_id`), `reviews.status` ('publicada'/'removida'), `reviews.owner_reply`, `reviews.owner_replied_at`, `inspections.accessories` (JSON), `inspections.damages`, `inspections.customer_response`/`customer_note`/`customer_responded_at`, `bookings.cancelled_by` (cliente/dono/admin/sistema), `bookings.cancelled_from`, `bookings.contract_version`, `bookings.contract_accepted_at`.
+
 **SmartMatch:** `smartmatch_requests` — cada pesquisa (critérios em JSON, veículos recomendados/possíveis). Não guarda dados pessoais além do id do utilizador, quando autenticado.
 
 **Sistema:** `app_meta` — versão do esquema (as migrações só correm quando o esquema muda).

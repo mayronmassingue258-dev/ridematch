@@ -126,6 +126,23 @@
   .spec-item b{font-size:14px;}
   .review-item{padding:10px 0; border-bottom:1px solid var(--border); font-size:13px;}
   .review-item:last-child{border-bottom:none;}
+  .review-reply{margin-top:6px; padding:8px 10px; background:var(--surface-2); border-radius:8px; font-size:12.5px;}
+  .trust-row{display:flex; flex-wrap:wrap; gap:6px; margin:12px 0 4px;}
+  .trust-chip{display:inline-flex; align-items:center; gap:5px; padding:5px 10px; border-radius:999px; background:var(--ok-bg); color:var(--ok); font-size:12.5px; font-weight:600;}
+  .trust-chip .ic{width:14px; height:14px;}
+  .trust-chip.muted{background:var(--surface-2); color:var(--text-soft); font-weight:500;}
+  .rep-box{margin-top:12px; padding:12px 14px; border:1px solid var(--border); border-radius:12px;}
+  .rep-title{font-size:12.5px; color:var(--text-soft); font-weight:600; margin-bottom:8px;}
+  .rep-facts{display:grid; grid-template-columns:repeat(auto-fit, minmax(120px,1fr)); gap:10px;}
+  .rep-facts div{display:flex; flex-direction:column;} .rep-facts b{font-size:17px;} .rep-facts span{font-size:12px; color:var(--text-soft);}
+  .contract-text{white-space:pre-wrap; font-family:Georgia, serif; font-size:13px; line-height:1.55; max-height:46vh; overflow:auto; padding:14px; margin-top:10px; border:1px solid var(--border); border-radius:10px; background:var(--surface-2);}
+  .op-grid{display:grid; grid-template-columns:1fr 1fr; gap:10px;} @media (max-width:600px){ .op-grid{grid-template-columns:1fr;} }
+  .op-col{display:flex; flex-direction:column; gap:3px; padding:10px 12px; border:1px solid var(--border); border-radius:10px; font-size:12.5px;}
+  .op-col .badge{align-self:flex-start;}
+  .rate-stars{display:flex; gap:4px; margin:10px 0;} .rate-stars button{font-size:28px; color:var(--warn); background:none; padding:0 2px;}
+  .contract-check{display:flex; align-items:flex-start; gap:8px; margin-top:14px; font-size:13px;} .contract-check a{color:var(--azure-600); font-weight:600;}
+  .acc-grid{display:grid; grid-template-columns:repeat(auto-fit, minmax(170px,1fr)); gap:4px 12px; font-size:13px; margin-top:4px;}
+  .acc-grid label{display:flex; align-items:center; gap:6px;}
   .review-stars{color:var(--warn); font-weight:700; font-size:13px;}
   .compare-table{width:100%; border-collapse:collapse; font-size:13px;}
   .compare-table th, .compare-table td{padding:9px 10px; border-bottom:1px solid var(--border); text-align:left;}
@@ -1345,6 +1362,9 @@ const NAV = {
     ["maintenance","Manutenção", `<path d="M14.7 6.3a4 4 0 1 1-5.4 5.4L4 17v3h3l5.3-5.3a4 4 0 0 1 5.4-5.4z"/>`],
     ["customers","Clientes", `<circle cx="9" cy="8" r="3.2"/><path d="M2.5 20c0-3.6 3-6 6.5-6s6.5 2.4 6.5 6M16 8.5a3 3 0 1 1 4 2.8M21.5 20c0-2.7-1.8-4.7-4-5.5"/>`],
     ["operators","Donos", `<circle cx="9" cy="8" r="3.2"/><path d="M2.5 20c0-3.6 3-6 6.5-6s6.5 2.4 6.5 6M16 8.5a3 3 0 1 1 4 2.8M21.5 20c0-2.7-1.8-4.7-4-5.5"/>`],
+    ["verifications","Verificações", `<path d="M12 2l8 4v6c0 5-3.4 8.4-8 10-4.6-1.6-8-5-8-10V6z"/><path d="M9 12l2 2 4-4"/>`],
+    ["appeals","Contestações", `<path d="M12 9v4M12 17h.01"/><circle cx="12" cy="12" r="9"/>`],
+    ["contract","Contrato", `<path d="M9 2h6l5 5v13a2 2 0 0 1-2 2H9a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2z"/><path d="M9 12h6M9 16h6"/>`],
     ["payouts","Levantamentos", `<rect x="2" y="5" width="20" height="14" rx="2"/><path d="M2 10h20M7 15h4"/>`],
     ["fines","Multas", `<path d="M12 9v4M12 17h.01M10.3 3.9L2.7 17a1.6 1.6 0 0 0 1.4 2.4h15.8a1.6 1.6 0 0 0 1.4-2.4L13.7 3.9a1.6 1.6 0 0 0-2.8 0z"/>`],
     ["payments","Pagamentos", `<rect x="2" y="5" width="20" height="14" rx="2"/><path d="M2 10h20"/>`],
@@ -1461,7 +1481,7 @@ async function setView(view){
   state.view = view;
   setActiveNav(view);
   if(window.__viewRefreshTimer){ clearInterval(window.__viewRefreshTimer); window.__viewRefreshTimer = null; }
-  const titles = {smartmatch:"Encontrar veículo", dashboard:"Painel", profitability:"Rentabilidade", overview:"Visão geral", vehicles:"Frota de veículos", bookings:"Reservas", calendar:"Calendário de ocupação", maintenance:"Manutenção da frota", customers:"Clientes", operators:"Donos", payouts:"Levantamentos", wallet:"A minha carteira", fines:"Multas & infrações", payments:"Pagamentos", coupons:"Cupões & descontos", messages:"Mensagens", emails:"Registo de emails", reviews:"Avaliações", location:"Localização em tempo real", security:"Segurança & auditoria", docrules:"Regras de documentos", team:"Equipa da empresa", browse:"Veículos disponíveis", mybookings:"Minhas reservas", myfines:"Minhas multas", profile:"Perfil"};
+  const titles = {smartmatch:"Encontrar veículo", dashboard:"Painel", profitability:"Rentabilidade", overview:"Visão geral", vehicles:"Frota de veículos", bookings:"Reservas", calendar:"Calendário de ocupação", maintenance:"Manutenção da frota", customers:"Clientes", operators:"Donos", payouts:"Levantamentos", wallet:"A minha carteira", fines:"Multas & infrações", payments:"Pagamentos", coupons:"Cupões & descontos", messages:"Mensagens", emails:"Registo de emails", reviews:"Avaliações", location:"Localização em tempo real", security:"Segurança & auditoria", docrules:"Regras de documentos", team:"Equipa da empresa", verifications:"Verificação de documentos", appeals:"Contestações", contract:"Modelo de contrato", browse:"Veículos disponíveis", mybookings:"Minhas reservas", myfines:"Minhas multas", profile:"Perfil"};
   if(isDriver()) titles.bookings = "As minhas viagens";
   if(isTeamMember()) titles.profile = "O meu perfil";
   const pt = document.getElementById('pageTitle'); if(pt) pt.textContent = titles[view]||"";
@@ -1538,15 +1558,16 @@ window.openVehicleDetail = async (vid)=>{
       ? `<img class="gallery-main" id="galleryMain" src="${esc(mainImg)}" alt="${esc(v.name)}">
          <div class="gallery-thumbs">${photos.map((p,i)=>`<img src="${esc(p)}" class="${i===0?'active':''}" onclick="document.getElementById('galleryMain').src=this.src; this.parentElement.querySelectorAll('img').forEach(x=>x.classList.remove('active')); this.classList.add('active');">`).join('')}</div>`
       : `<div class="car-media" style="height:180px;border-radius:12px;">${ICONS[v.category]||ICONS.hatchback}</div>`}
+    ${trustBadgesHtml(v.trust)}
     ${specGridHtml(v)}
+    ${ownerRepHtml(v.owner_reputation)}
     <div id="vd_avail" class="avail-wrap"></div>
     ${v.description ? `<p style="margin-top:16px; font-size:13.5px; color:var(--text-soft); line-height:1.6;">${escapeHtml(v.description)}</p>` : ''}
     <div style="display:flex; justify-content:space-between; align-items:center; margin-top:18px;">
       <div class="price" style="font-size:20px;">MT ${v.price_per_day.toLocaleString('pt-PT')}<span>/dia</span></div>
       ${v.review_count>0 ? `<div class="car-rating">★ ${v.avg_rating.toFixed(1)} <span>(${v.review_count} avaliações)</span></div>` : ''}
     </div>
-    ${v.reviews.length ? `<h3 style="margin-top:20px; font-size:14px;">Avaliações</h3>
-      ${v.reviews.map(r=>`<div class="review-item"><span class="review-stars">${'★'.repeat(r.rating)}${'☆'.repeat(5-r.rating)}</span> <b>${escapeHtml(r.customer_name)}</b>${r.comment? ' — '+escapeHtml(r.comment) : ''}</div>`).join('')}` : ''}
+    ${v.reviews.length ? `<h3 style="margin-top:20px; font-size:14px;">Avaliações de clientes com reserva concluída</h3>${reviewsHtml(v.reviews)}` : ''}
     <div style="display:flex; gap:10px; margin-top:20px;">
       <button class="btn-ghost" style="flex:1" id="vd_close">Fechar</button>
       ${v.status!=='manutencao' && v.approval_status==='approved' && state.user && ['cliente','visitante'].includes(state.user.role) ? `<button class="btn-primary" style="flex:1" id="vd_book">${isGuest()?'Entrar para reservar':'Reservar'}</button>` : (state.user && state.user.role==='cliente' ? `<button class="btn-primary" style="flex:1" disabled>Indisponível</button>` : '')}
@@ -2023,6 +2044,7 @@ window.openBooking = (vid, pre={})=>{
     <label class="field-label">Código de cupão (opcional)</label>
     <input class="input" id="bk_coupon" placeholder="Ex: BEMVINDO15" style="text-transform:uppercase;">
     <div id="bk_estimate" class="sub" style="margin-top:14px;"></div>
+    <label class="contract-check"><input type="checkbox" id="bk_contract"> <span>Li e aceito o <a href="#" onclick="openContractTemplate(); return false;">contrato de aluguer</a>, preenchido com os dados desta reserva.</span></label>
     <div id="bk_error" class="auth-error hidden" style="margin-top:10px;"></div>
     <div style="display:flex; gap:10px; margin-top:20px;">
       <button class="btn-ghost" style="flex:1" id="bk_cancel">Cancelar</button>
@@ -2081,7 +2103,8 @@ window.openBooking = (vid, pre={})=>{
     if(firstError([[withDriver===0 ? docError('carta_conducao', licenseInput, true) : null, 'bk_license'],
                    [V.place(backdrop.querySelector('#bk_pickup').value, 'o local de levantamento', true, 3), 'bk_pickup'],
                    [V.place(backdrop.querySelector('#bk_dropoff').value, 'o local de devolução', true, 3), 'bk_dropoff'],
-                   [deliveryRequested ? V.place(deliveryAddress, 'a morada de entrega (rua, bairro e cidade)', true, 10) : null, 'bk_delivery_addr']], errBox, backdrop)) return;
+                   [deliveryRequested ? V.place(deliveryAddress, 'a morada de entrega (rua, bairro e cidade)', true, 10) : null, 'bk_delivery_addr'],
+                   [backdrop.querySelector('#bk_contract').checked ? null : 'Leia e aceite o contrato de aluguer para continuar.', 'bk_contract']], errBox, backdrop)) return;
     confirmBtn.disabled = true;
     try{
       const r = await api('/api/bookings', {method:'POST', body:JSON.stringify({
@@ -2093,6 +2116,7 @@ window.openBooking = (vid, pre={})=>{
         delivery_requested: deliveryRequested,
         delivery_address: deliveryAddress,
         coupon_code: backdrop.querySelector('#bk_coupon').value.trim() || undefined,
+        accept_contract: true,
       })});
       if(withDriver===0 && licenseInput) state.user.license_number = licenseInput;
       backdrop.remove();
@@ -2110,7 +2134,7 @@ window.openBooking = (vid, pre={})=>{
         openPaymentModal({booking_id:r.id, amount:r.grand_total, label, onDone:()=> setView('mybookings')});
       }
     }catch(err){
-      showFormError(errBox, err, {driver_license_number:'bk_license', pickup_location:'bk_pickup', dropoff_location:'bk_dropoff', delivery_address:'bk_delivery_addr'}, backdrop);
+      showFormError(errBox, err, {driver_license_number:'bk_license', accept_contract:'bk_contract', pickup_location:'bk_pickup', dropoff_location:'bk_dropoff', delivery_address:'bk_delivery_addr'}, backdrop);
       confirmBtn.disabled = false;
       if(err.field==='phone'){ backdrop.remove(); setView('profile'); toast(err.message, true); }
     }
@@ -2231,7 +2255,10 @@ RENDERERS.mybookings = async (el)=>{
     <td style="white-space:nowrap;">
     ${b.status==='pendente' && !b.payment_in_review && b.owner_decision!=='aguarda' ? `<button class="btn-mini solid-primary" onclick='openPaymentModal({booking_id:${b.id}, amount:${due}, label:"Reserva de ${jsAttrEscape(b.vehicle_name)} (aluguer+caução)", onDone:()=>setView("mybookings")})'>Pagar</button>` : ''}
     ${b.status==='pendente' && !b.payment_in_review && !b.owner_decision ? `<button class="btn-mini" onclick="openEditDates(${b.id}, '${esc(b.start_date)}', '${esc(b.end_date)}')">Alterar datas</button>` : ''}
-    ${['confirmada','em_curso','concluida'].includes(b.status) ? `<button class="btn-mini" onclick="openInspections(${b.id}, false)">Inspeções</button>` : ''}
+    ${['confirmada','em_curso','concluida'].includes(b.status) ? `<button class="btn-mini ${b.inspections_to_confirm?'solid-primary':''}" onclick="openInspections(${b.id}, false)">Inspeções${b.inspections_to_confirm?` (${b.inspections_to_confirm} por confirmar)`:''}</button>` : ''}
+    ${b.status!=='cancelada' ? `<button class="btn-mini" onclick="openContract(${b.id})">Contrato</button>` : ''}
+    ${b.deposit_status==='retida' && !b.deposit_appeal ? `<button class="btn-mini" onclick="openAppeal('caucao', ${b.id}, 'Caução retida na reserva #${b.id}: ${jsAttrEscape(b.deposit_notes||'')}', ()=>setView('mybookings'))">Contestar caução</button>` : ''}
+    ${b.deposit_appeal ? `<span class="badge ${b.deposit_appeal==='aberta'?'warn':b.deposit_appeal==='aceite'?'ok':'danger'}">Contestação da caução: ${b.deposit_appeal==='aberta'?'em análise':b.deposit_appeal}</span>` : ''}
     ${['pendente','confirmada'].includes(b.status) ? `<button class="btn-mini danger" onclick="openCancelBooking(${b.id}, ${b.status==='confirmada'})">Cancelar</button>` : ''}
     ${b.status==='em_curso' ? `<button class="btn-mini solid-danger" onclick="openVehicleLocation(${b.vehicle_id})">${IC.live}Viagem em curso — ver localização</button>` : ''}
     ${b.status==='confirmada' ? `<button class="btn-mini" onclick="openVehicleLocation(${b.vehicle_id})">Localização</button>` : ''}
@@ -2470,7 +2497,7 @@ RENDERERS.profile = async (el)=>{
       <input class="input" id="me_license" data-doctype="carta_conducao" maxlength="15" value="${esc(u.license_number||'')}">` : ''}
       <div id="me_error" class="auth-error hidden" style="margin-top:10px;"></div>
       <button class="btn-primary" style="width:100%; margin-top:18px;" id="me_save">Guardar</button>
-    </div>`;
+    </div><div id="me_rep"></div>`;
     el.querySelector('#me_save').onclick = async ()=>{
       const errBox = el.querySelector('#me_error'); errBox.classList.add('hidden');
       const lic = el.querySelector('#me_license');
@@ -2484,13 +2511,18 @@ RENDERERS.profile = async (el)=>{
         toast('Perfil atualizado.');
       }catch(err){ showFormError(errBox, err, {name:'me_name', phone:'me_phone_num', city:'me_city', license_number:'me_license'}, el); }
     };
+    if(u.role==='cliente') loadMyReputation(el);
     return;
   }
   const data = await api('/api/owner/profile');
   const p = data.user, c = data.company || {};
   const ot = p.owner_type || 'individual';
   el.innerHTML = `<div class="sectionhead"><div><h2>Perfil / Cadastro de Dono</h2>
-    <p>Estado de verificação: ${badge(p.verification_status)}</p></div></div>
+    <p>Estado de verificação: ${verifBadge(data.verification.status)}</p></div></div>
+  ${['rejected','suspended'].includes(data.verification.status) ? `<div class="card notice" style="max-width:560px;">
+    ${data.verification.status==='rejected'?'O seu cadastro foi rejeitado':'A sua conta está suspensa'}${data.verification.reason?`: <b>${esc(data.verification.reason)}</b>`:''}.
+    Corrija os dados abaixo ou ${data.verification.appeal && data.verification.appeal.status==='aberta' ? 'aguarde a resposta à sua contestação.' : `<a href="#" onclick="openAppeal('verificacao', ${p.id}, 'Decisão sobre a sua conta: ${jsAttrEscape(data.verification.reason||'')}', ()=>setView('profile')); return false;">conteste a decisão</a>.`}</div>` : ''}
+  ${data.verification.status==='under_review' ? `<div class="card notice" style="max-width:560px;">A equipa RideMatch está a analisar o seu cadastro. Recebe uma notificação com a decisão.</div>` : ''}
   <div class="card" style="max-width:560px;">
     <p><b>${esc(p.name)}</b></p>
     <p style="color:var(--text-soft); margin-top:2px; margin-bottom:16px;">${esc(p.email)}</p>
@@ -2536,6 +2568,8 @@ RENDERERS.profile = async (el)=>{
       <p style="font-size:12.5px; color:var(--text-soft); margin-bottom:10px;">Ficam guardados em privado — só o Admin (para a verificação) e você têm acesso.
         <b>Para os seus anúncios serem publicados automaticamente envie a foto do ${ot==='company'?'registo da empresa ou comprovativo de NUIT':'BI'}.</b></p>
       <div id="docList" style="margin-bottom:10px;"><span class="empty">A carregar…</span></div>
+      <label class="field-label" style="margin-top:0;">Válido até <span>(se o documento tiver validade, ex: BI)</span></label>
+      <input class="input" type="date" id="doc_expires" style="margin-bottom:8px;">
       <div class="row-2">
         <select class="input" id="doc_type">
           <option value="bi">BI</option>
@@ -2550,15 +2584,20 @@ RENDERERS.profile = async (el)=>{
     </div>
     <button class="btn-primary" style="width:100%; margin-top:18px;" id="ptSaveBtn">Guardar</button>
     <div id="ptError" class="auth-error hidden" style="margin-top:10px;"></div>
-  </div>`;
+  </div>
+  <div class="card" style="max-width:560px;"><h3 class="card-title">A sua reputação pública</h3>
+    <p class="sub">É o que os clientes veem nos seus anúncios. Calculada só com reservas e avaliações reais.</p>${ownerRepHtml(data.reputation, 'O seu historial')}</div>
+  <div class="card" style="max-width:560px;"><h3 class="card-title">As minhas contestações</h3><div id="ownAppeals"><span class="empty">A carregar…</span></div></div>`;
+  api('/api/appeals').then(a=>{ const box = el.querySelector('#ownAppeals'); if(box) box.innerHTML = appealsListHtml(a); }).catch(()=>{});
 
   async function loadOwnDocuments(){
     const docs = await api('/api/owner/documents').catch(()=>[]);
     const list = el.querySelector('#docList');
     list.innerHTML = docs.length ? docs.map(d=>`
       <div style="display:flex; justify-content:space-between; align-items:center; padding:6px 0; font-size:13px;">
-        <span>${DOCUMENT_TYPE_LABELS[d.document_type]||d.document_type}</span>
-        <span>${badge(d.status)}</span>
+        <span>${DOCUMENT_TYPE_LABELS[d.document_type]||d.document_type}${d.expires_at?` <span style="color:var(--text-soft); font-size:12px;">· válido até ${fmtDate(d.expires_at)}</span>`:''}
+          ${d.rejection_reason?`<br><span style="color:var(--danger); font-size:12px;">Motivo: ${esc(d.rejection_reason)}</span>`:''}</span>
+        <span style="white-space:nowrap;">${verifBadge(d.state)} ${d.state==='rejected'?`<button class="btn-mini" onclick="openAppeal('documento', ${d.id}, '${jsAttrEscape(d.type_label)} rejeitado: ${jsAttrEscape(d.rejection_reason||'')}', ()=>setView('profile'))">Contestar</button>`:''}</span>
       </div>`).join('') : '<span class="empty">Ainda não enviou nenhum documento.</span>';
   }
   loadOwnDocuments();
@@ -2568,6 +2607,7 @@ RENDERERS.profile = async (el)=>{
     const fd = new FormData();
     fd.append('file', fileInput.files[0]);
     fd.append('document_type', el.querySelector('#doc_type').value);
+    if(el.querySelector('#doc_expires').value) fd.append('expires_at', el.querySelector('#doc_expires').value);
     try{
       const headers = {}; if(state.token) headers['Authorization'] = 'Bearer ' + state.token;
       const res = await fetch('/api/owner/documents', {method:'POST', headers, body:fd});
@@ -2827,7 +2867,8 @@ RENDERERS.vehicles = async (el)=>{
         <button class="btn-mini" onclick="openEditVehicle(${v.id})">Editar</button>
         <button class="btn-mini" onclick="openManagePhotos(${v.id}, '${jsAttrEscape(v.name)}')">Fotos</button>` : ''}
         ${can('location.share') ? `<button class="btn-mini" onclick="openShareLocation(${v.id}, '${jsAttrEscape(v.name)}')">${IC.pin}GPS</button>` : ''}
-        ${can('vehicles.manage') ? `<button class="btn-mini" onclick="openBlocks(${v.id}, '${jsAttrEscape(v.name)}')">Datas</button>` : ''}
+        ${can('vehicles.manage') ? `<button class="btn-mini" onclick="openBlocks(${v.id}, '${jsAttrEscape(v.name)}')">Datas</button>
+          <button class="btn-mini" onclick="openVehicleDocs(${v.id}, '${jsAttrEscape(v.name)}')">Documentos</button>` : ''}
         ${isAdmin && v.approval_status!=='approved' ? `<button class="btn-mini solid-ok" onclick="approveVehicle(${v.id})">Aprovar</button>` : ''}
         ${isAdmin && v.approval_status!=='rejected' ? `<button class="btn-mini danger" onclick="rejectVehiclePrompt(${v.id})">Rejeitar</button>` : ''}
       </td>
@@ -3383,6 +3424,10 @@ RENDERERS.bookings = async (el)=>{
       ${['pendente','confirmada','em_curso','concluida','cancelada'].map(s=>`<option value="${s}" ${s===b.status?'selected':''}>${STATUS_LABEL[s]}</option>`).join('')}
     </select>` : ''}
     ${!driver && b.status!=='pendente' ? `<button class="btn-mini" style="margin-top:6px;" onclick="openReceipt(${b.id})">Comprovativo</button>` : ''}
+    ${b.status!=='cancelada' ? `<button class="btn-mini" style="margin-top:6px;" onclick="openContract(${b.id})">Contrato</button>` : ''}
+    ${!isAdmin && !driver ? `<button class="btn-mini" style="margin-top:6px;" onclick="openCustomerRep(${b.user_id})">Historial do cliente</button>` : ''}
+    ${!isAdmin && manage && b.status==='concluida' && !b.customer_reviewed ? `<button class="btn-mini" style="margin-top:6px;" onclick="openCustomerReview(${b.id}, '${jsAttrEscape(b.customer_name)}')">Avaliar cliente</button>` : ''}
+    ${b.inspections_contested ? `<br><span class="badge danger" style="margin-top:4px;">Inspeção contestada pelo cliente</span>` : ''}
     <button class="btn-mini" style="margin-top:6px;" onclick="openChat(${b.id}, '${jsAttrEscape(b.vehicle_name)}')">${IC.chat}Chat</button>
   </td></tr>`).join('')}</tbody></table>` : '<div class="empty">Sem reservas.</div>'}</div>`;
 };
@@ -3409,6 +3454,8 @@ window.decideBooking = (id, decision)=>{
 
 /* ---------- inspeções de entrega e devolução ---------- */
 const FUEL_LABEL = {vazio:'Reserva / vazio', '1/4':'1/4', '1/2':'1/2', '3/4':'3/4', cheio:'Cheio'};
+const ACCESSORY_LABEL = {pneu_sobressalente:'Pneu sobressalente', macaco:'Macaco e chave de rodas', triangulo:'Triângulo', colete:'Colete refletor',
+  extintor:'Extintor', documentos:'Documentos do veículo', chave_extra:'Chave suplente', radio:'Rádio / ecrã'};
 window.openInspections = async (bid, canCreate)=>{
   const backdrop = document.createElement('div'); backdrop.className='modal-backdrop';
   backdrop.innerHTML = `<div class="modal wide"><h3>Inspeções — reserva #${bid}</h3>
@@ -3421,8 +3468,12 @@ window.openInspections = async (bid, canCreate)=>{
         <div><label class="field-label">Combustível</label><select class="input" id="in_fuel"><option value="">Escolha</option>${Object.entries(FUEL_LABEL).map(([k,l])=>`<option value="${k}">${l}</option>`).join('')}</select></div>
       </div>
       <label class="field-label">Quilometragem (km)</label><input class="input" type="number" min="0" id="in_km" placeholder="Ex: 85240">
-      <label class="field-label">Danos e observações <span>(opcional)</span></label>
-      <textarea class="input" id="in_notes" rows="2" maxlength="1000" placeholder="Ex: risco na porta traseira esquerda; pneu sobresselente e macaco presentes"></textarea>
+      <label class="field-label">Acessórios presentes</label>
+      <div class="acc-grid" id="in_acc">${Object.entries(ACCESSORY_LABEL).map(([k,l])=>`<label><input type="checkbox" value="${k}"> ${l}</label>`).join('')}</div>
+      <label class="field-label">Danos visíveis <span>(opcional)</span></label>
+      <textarea class="input" id="in_damages" rows="2" maxlength="1000" placeholder="Ex: risco na porta traseira esquerda; jante dianteira riscada"></textarea>
+      <label class="field-label">Outras observações <span>(opcional)</span></label>
+      <textarea class="input" id="in_notes" rows="2" maxlength="1000" placeholder="Ex: interior limpo; luz do óleo acesa"></textarea>
       <label class="field-label">Fotos <span>(frente, traseira, laterais, painel com km)</span></label>
       <input class="input" type="file" id="in_photos" accept="image/png,image/jpeg,image/webp" multiple>
       <div id="in_error" class="auth-error hidden"></div>
@@ -3438,7 +3489,12 @@ window.openInspections = async (bid, canCreate)=>{
         <div class="insp-item"><div class="insp-head"><b>${i.type==='entrega'?'Entrega':'Devolução'}</b>
           <span class="sub" style="margin:0;">${esc(fmtDateTime(i.created_at))}</span></div>
           <div class="insp-facts"><span>${i.odometer!=null? money(i.odometer)+' km' : 'km —'}</span><span>Combustível: ${esc(FUEL_LABEL[i.fuel_level]||i.fuel_level||'—')}</span></div>
+          ${(i.accessories_labels||[]).length ? `<p class="insp-notes"><b>Acessórios:</b> ${esc(i.accessories_labels.join(', '))}</p>` : ''}
+          ${i.damages? `<p class="insp-notes"><b>Danos:</b> ${esc(i.damages)}</p>` : ''}
           ${i.notes? `<p class="insp-notes">${esc(i.notes)}</p>` : ''}
+          ${i.customer_response ? `<p class="insp-notes"><span class="badge ${i.customer_response==='confirmada'?'ok':'danger'}">${i.customer_response==='confirmada'?'Confirmada pelo cliente':'Contestada pelo cliente'}</span>${i.customer_note?` ${esc(i.customer_note)}`:''}</p>`
+            : (state.user.role==='cliente' ? `<div style="display:flex; gap:8px; margin-top:8px;"><button class="btn-mini solid-ok" onclick="respondInspection(${i.id}, 'confirmada', ${bid})">${IC.check}Confirmo</button><button class="btn-mini danger" onclick="respondInspection(${i.id}, 'contestada', ${bid})">Não está correto</button></div>`
+              : '<p class="sub" style="margin:4px 0 0;">Por confirmar pelo cliente</p>')}
           ${(i.photos||[]).length ? `<div class="gallery-thumbs">${i.photos.map(p=>`<a href="${esc(p)}" target="_blank" rel="noopener"><img src="${esc(p)}" alt="foto da inspeção"></a>`).join('')}</div>` : ''}
         </div>`).join('') : '<div class="empty">Ainda não há inspeções registadas.</div>';
     }catch(err){ backdrop.querySelector('#insp_list').innerHTML = `<div class="empty">${esc(err.message)}</div>`; }
@@ -3453,6 +3509,8 @@ window.openInspections = async (bid, canCreate)=>{
     if(firstError([[km!=='' && +km>=0 ? null : 'Indique a quilometragem.', 'in_km'], [fuel ? null : 'Escolha o nível de combustível.', 'in_fuel']], errBox, backdrop)) return;
     const fd = new FormData();
     fd.append('type', type); fd.append('odometer', km); fd.append('fuel_level', fuel); fd.append('notes', backdrop.querySelector('#in_notes').value);
+    fd.append('damages', backdrop.querySelector('#in_damages').value);
+    backdrop.querySelectorAll('#in_acc input:checked').forEach(x=> fd.append('accessories', x.value));
     for(const f of backdrop.querySelector('#in_photos').files) fd.append('photos', f);
     const btn = backdrop.querySelector('#in_save'); btn.disabled = true;
     try{
@@ -3461,6 +3519,7 @@ window.openInspections = async (bid, canCreate)=>{
       if(!res.ok){ const e = new Error(d.error||'Erro ao registar.'); e.field = d.field; throw e; }
       toast('Inspeção registada — o cliente foi notificado.');
       backdrop.querySelector('#in_km').value=''; backdrop.querySelector('#in_notes').value=''; backdrop.querySelector('#in_photos').value='';
+      backdrop.querySelector('#in_damages').value=''; backdrop.querySelectorAll('#in_acc input').forEach(x=> x.checked=false);
       load();
     }catch(err){ showFormError(errBox, err, {odometer:'in_km', fuel_level:'in_fuel'}, backdrop); }
     btn.disabled = false;
@@ -3570,6 +3629,355 @@ window.openAddMember = (roles)=>{
   };
 };
 
+/* ================= TRUST — selos, reputação, contrato, inspeções e contestações ================= */
+const VERIF_LABEL = {pending:'Não verificado', under_review:'Em análise', verified:'Verificado', rejected:'Rejeitado', suspended:'Suspenso', expired:'Documentação expirada'};
+const VERIF_TONE = {pending:'neutral', under_review:'warn', verified:'ok', rejected:'danger', suspended:'danger', expired:'danger'};
+function verifBadge(st){ return `<span class="badge ${VERIF_TONE[st]||'neutral'}">${VERIF_LABEL[st]||esc(st)}</span>`; }
+const starsTxt = n => '★'.repeat(n)+'☆'.repeat(5-n);
+const pct = v => v==null ? null : `${Math.round(v)}%`;
+function fmtMonth(ym){ const m = String(ym||'').match(/^(\d{4})-(\d{2})/); return m ? `${MESES[+m[2]-1]} ${m[1]}` : ''; }
+async function openPrivateFile(url){
+  try{
+    const headers = {}; if(state.token) headers['Authorization'] = 'Bearer ' + state.token;
+    if(ADMIN_ENTRY) headers['X-Admin-Entry'] = ADMIN_ENTRY;
+    const res = await fetch(url, {headers});
+    if(!res.ok){ const d = await res.json().catch(()=>({})); throw new Error(d.error||'Erro ao abrir o ficheiro.'); }
+    window.open(URL.createObjectURL(await res.blob()), '_blank');
+  }catch(err){ toast(err.message, true); }
+}
+async function postForm(url, fd){
+  const headers = {}; if(state.token) headers['Authorization'] = 'Bearer ' + state.token;
+  const res = await fetch(url, {method:'POST', headers, body:fd});
+  const d = await res.json().catch(()=>({}));
+  if(!res.ok){ const e = new Error(d.error||'Erro ao enviar.'); e.field = d.field; throw e; }
+  return d;
+}
+function modalShell(inner, wide){
+  const backdrop = document.createElement('div'); backdrop.className='modal-backdrop';
+  backdrop.innerHTML = `<div class="modal${wide?' wide':''}">${inner}</div>`;
+  document.body.appendChild(backdrop);
+  backdrop.addEventListener('click', e=>{ if(e.target.dataset.close!==undefined) backdrop.remove(); });
+  return backdrop;
+}
+
+function trustBadgesHtml(t){
+  if(!t) return '';
+  const items = [];
+  if(t.owner_verified) items.push([t.owner_type==='company'?'Empresa verificada':'Dono verificado', 'Identidade confirmada por uma pessoa da equipa RideMatch']);
+  if(t.plate_confirmed) items.push(['Matrícula confirmada', 'Livrete verificado: a matrícula pertence a este veículo']);
+  if(t.insurance_valid) items.push(['Seguro válido', 'Apólice verificada e dentro da validade']);
+  if(t.inspection_valid) items.push(['Inspeção em dia', 'Inspeção periódica verificada e dentro da validade']);
+  if(!items.length) return `<div class="trust-row"><span class="trust-chip muted">Documentos do veículo ainda não verificados pela RideMatch</span></div>`;
+  return `<div class="trust-row">${items.map(([l,tip])=>`<span class="trust-chip" title="${esc(tip)}">${IC.check}${esc(l)}</span>`).join('')}</div>`;
+}
+function repFacts(facts){ return `<div class="rep-facts">${facts.map(([b,s])=>`<div><b>${b}</b><span>${s}</span></div>`).join('')}</div>`; }
+function ownerRepHtml(r, title='Historial do Dono'){
+  if(!r) return '';
+  const f = [[r.completed_bookings, `aluguer${r.completed_bookings===1?'':'es'} concluído${r.completed_bookings===1?'':'s'}`]];
+  if(r.rating!=null) f.push([`★ ${r.rating.toFixed(1)}`, `${r.rating_count} avaliaç${r.rating_count===1?'ão':'ões'}`]);
+  if(r.on_time_handover_rate!=null) f.push([pct(r.on_time_handover_rate), 'entregas no dia combinado']);
+  if(r.owner_cancellation_rate!=null) f.push([pct(r.owner_cancellation_rate), 'reservas pagas canceladas pelo Dono']);
+  if(r.request_acceptance_rate!=null) f.push([pct(r.request_acceptance_rate), 'pedidos aceites']);
+  if(r.median_response_hours!=null) f.push([r.median_response_hours<1 ? '< 1 h' : `${Math.round(r.median_response_hours)} h`, 'tempo típico de resposta']);
+  return `<div class="rep-box"><div class="rep-title">${title}${r.member_since?` · na RideMatch desde ${fmtMonth(r.member_since)}`:''}</div>${repFacts(f)}
+    ${r.is_new?`<p class="sub" style="margin:8px 0 0;">Ainda com poucos alugueres: as percentagens aparecem a partir de ${r.min_sample} casos reais.</p>`:''}</div>`;
+}
+function customerRepHtml(r, title='Historial do cliente'){
+  const f = [[r.completed_bookings, `aluguer${r.completed_bookings===1?'':'es'} concluído${r.completed_bookings===1?'':'s'}`]];
+  if(r.rating!=null) f.push([`★ ${r.rating.toFixed(1)}`, `${r.rating_count} avaliaç${r.rating_count===1?'ão':'ões'} de Donos`]);
+  if(r.on_time_return_rate!=null) f.push([pct(r.on_time_return_rate), 'devoluções a tempo']);
+  f.push([r.cancellations_after_payment, 'cancelamentos depois de pagar']);
+  f.push([r.deposits_retained, `caução retida`]);
+  return `<div class="rep-box"><div class="rep-title">${title}${r.member_since?` · na RideMatch desde ${fmtMonth(r.member_since)}`:''}</div>${repFacts(f)}
+    ${r.is_new?`<p class="sub" style="margin:8px 0 0;">Cliente com poucos alugueres: as percentagens aparecem a partir de ${r.min_sample} casos reais.</p>`:''}</div>`;
+}
+function reviewsHtml(list){
+  return list.map(r=>`<div class="review-item"><div><span class="review-stars">${starsTxt(r.rating)}</span> <b>${esc(r.customer_name)}</b>
+      <span class="badge ok" style="font-size:10.5px;">Reserva verificada</span> <span class="sub" style="margin:0; display:inline;">${fmtDate(r.created_at)}</span></div>
+      ${r.comment?`<p style="margin:4px 0 0;">${esc(r.comment)}</p>`:''}
+      ${r.owner_reply?`<div class="review-reply"><b>Resposta do Dono:</b> ${esc(r.owner_reply)}</div>`:''}</div>`).join('');
+}
+
+window.openAppeal = (kind, targetId, what, onDone)=>{
+  const b = modalShell(`<h3>Contestar decisão</h3><div class="sub">${esc(what)}</div>
+    <p class="sub">A contestação é analisada por uma pessoa da equipa RideMatch, que lhe responde por notificação. Explique o que está errado e, se possível, onde está a prova (inspeção, fotos, documento).</p>
+    <label class="field-label">Motivo</label><textarea class="input" id="ap_reason" rows="4" maxlength="1500" placeholder="Pelo menos 20 caracteres"></textarea>
+    <div id="ap_error" class="auth-error hidden" style="margin-top:10px;"></div>
+    <div style="display:flex; gap:10px; margin-top:18px;"><button class="btn-ghost" style="flex:1" data-close>Cancelar</button><button class="btn-primary" style="flex:1" id="ap_send">Enviar contestação</button></div>`);
+  b.querySelector('#ap_send').onclick = async ()=>{
+    const errBox = b.querySelector('#ap_error'); errBox.classList.add('hidden');
+    const reason = b.querySelector('#ap_reason').value.trim();
+    if(firstError([[reason.length>=20 ? null : 'Explique o motivo (pelo menos 20 caracteres).', 'ap_reason']], errBox, b)) return;
+    try{ await api('/api/appeals', {method:'POST', body:JSON.stringify({kind, target_id:targetId, reason})});
+      b.remove(); toast('Contestação enviada. Vai receber a resposta por notificação.'); if(onDone) onDone(); }
+    catch(err){ showFormError(errBox, err, {reason:'ap_reason'}, b); }
+  };
+};
+function appealsListHtml(list){
+  if(!list.length) return '<p class="sub">Não tem contestações.</p>';
+  const tone = {aberta:'warn', aceite:'ok', recusada:'danger'}, lab = {aberta:'Em análise', aceite:'Aceite', recusada:'Recusada'};
+  return list.map(a=>`<div class="maint-row"><div><b>${esc(a.kind_label)}</b> <span class="sub" style="margin:0; display:inline;">${fmtDate(a.created_at)}</span>
+    <div style="font-size:12.5px; color:var(--text-soft);">${esc(a.reason)}</div>${a.response?`<div style="font-size:12.5px; margin-top:4px;"><b>Resposta:</b> ${esc(a.response)}</div>`:''}</div>
+    <span class="badge ${tone[a.status]}">${lab[a.status]}</span></div>`).join('');
+}
+
+/* ---------- contrato ---------- */
+function printText(title, text){
+  const w = window.open('', '_blank'); if(!w){ toast('Permita janelas pop-up para imprimir.', true); return; }
+  w.document.write(`<!doctype html><meta charset="utf-8"><title>${esc(title)}</title><style>body{font:14px/1.55 Georgia,serif; max-width:760px; margin:32px auto; padding:0 16px; white-space:pre-wrap;}</style>${esc(text)}`);
+  w.document.close(); w.focus(); w.print();
+}
+window.openContractTemplate = async ()=>{
+  let t; try{ t = await api('/api/contract-template'); }catch(err){ toast(err.message, true); return; }
+  const body = t.body.replace(/\{\{(\w+)\}\}/g, (_, k)=> `[${k.replace(/_/g,' ')}]`);
+  modalShell(`<h3>${esc(t.title)} <span class="sub" style="display:inline;">versão ${t.version}</span></h3>
+    <div class="sub">Os campos entre [ ] são preenchidos com os dados reais da sua reserva.</div>
+    <div class="contract-text">${esc(body)}</div><p class="sub">${esc(t.legal_note)}</p>
+    <button class="btn-primary" style="width:100%; margin-top:12px;" data-close>Fechar</button>`, true);
+};
+function opColumn(label, x){
+  if(!x) return `<div class="op-col"><b>${label}</b><span class="sub" style="margin:0;">Ainda não registada</span></div>`;
+  return `<div class="op-col"><b>${label}</b><span>${esc(fmtDateTime(x.date))}</span>
+    <span>${x.odometer!=null ? money(x.odometer)+' km' : 'km —'} · combustível ${esc(x.fuel||'—')}</span>
+    ${x.accessories.length?`<span>Acessórios: ${esc(x.accessories.join(', '))}</span>`:''}
+    ${x.damages?`<span>Danos: ${esc(x.damages)}</span>`:''}
+    ${x.customer_response ? `<span class="badge ${x.customer_response==='confirmada'?'ok':'danger'}">${x.customer_response==='confirmada'?'Confirmada pelo cliente':'Contestada pelo cliente'}</span>${x.customer_note?`<span>${esc(x.customer_note)}</span>`:''}`
+      : '<span class="sub" style="margin:0;">Por confirmar pelo cliente</span>'}</div>`;
+}
+window.openContract = async (bid)=>{
+  let k; try{ k = await api(`/api/bookings/${bid}/contract`); }catch(err){ toast(err.message, true); return; }
+  const op = k.operation || {};
+  const extra = [];
+  if(op.km_driven!=null) extra.push(`${money(op.km_driven)} km percorridos`);
+  if(op.fuel_change!=null) extra.push(op.fuel_change===0 ? 'combustível igual à entrega' : op.fuel_change<0 ? `combustível abaixo da entrega (${-op.fuel_change} ${op.fuel_change===-1?'nível':'níveis'})` : 'combustível acima da entrega');
+  if(op.missing_accessories && op.missing_accessories.length) extra.push(`em falta na devolução: ${op.missing_accessories.join(', ')}`);
+  const b = modalShell(`<h3>Contrato ${esc(k.number)}</h3>
+    <div class="sub">${k.accepted_at ? `Aceite por ${esc(k.accepted_by)} em ${esc(fmtDateTime(k.accepted_at))} · versão ${k.version} do modelo` : 'Reserva anterior ao contrato digital — o texto mostra os dados da reserva com o modelo atual.'}</div>
+    <div class="contract-text">${esc(k.text)}</div>
+    <h3 style="font-size:15px; margin-top:16px;">Resumo da operação</h3>
+    <div class="op-grid">${opColumn('Entrega', op.delivery)}${opColumn('Devolução', op['return'])}</div>
+    ${extra.length?`<p style="font-size:13px; margin-top:8px;"><b>Comparação:</b> ${esc(extra.join(' · '))}</p>`:''}
+    <p class="sub">${esc(k.legal_note)}</p>
+    <div style="display:flex; gap:10px; margin-top:12px;"><button class="btn-ghost" style="flex:1" data-close>Fechar</button><button class="btn-primary" style="flex:1" id="ct_print">Imprimir / PDF</button></div>`, true);
+  b.querySelector('#ct_print').onclick = ()=> printText(k.number, k.text);
+};
+
+/* ---------- documentos do veículo ---------- */
+window.openVehicleDocs = async (vid, vname)=>{
+  const b = modalShell(`<h3>Documentos — ${esc(vname)}</h3>
+    <div class="sub">Ficam privados: só a sua frota e a equipa RideMatch os veem. Depois de verificados, o anúncio mostra os selos (sem números nem imagens).</div>
+    <div id="vd_trust"></div><div id="vd_docs"><div class="empty">A carregar…</div></div>
+    <div class="card" style="margin-top:12px;"><h3 style="font-size:15px;">Enviar documento</h3>
+      <div class="row-2"><div><label class="field-label">Tipo</label><select class="input" id="vdoc_type"></select></div>
+        <div><label class="field-label">Válido até <span id="vdoc_exp_hint">(se aplicável)</span></label><input class="input" type="date" id="vdoc_exp"></div></div>
+      <label class="field-label">Número do documento <span>(opcional)</span></label><input class="input" id="vdoc_number" maxlength="40">
+      <label class="field-label">Foto ou PDF</label><input class="input" type="file" id="vdoc_file" accept="application/pdf,image/png,image/jpeg,image/webp">
+      <div id="vdoc_error" class="auth-error hidden" style="margin-top:10px;"></div>
+      <button class="btn-primary" style="width:100%; margin-top:12px;" id="vdoc_send">Enviar para verificação</button></div>
+    <button class="btn-ghost" style="width:100%; margin-top:12px;" data-close>Fechar</button>`, true);
+  let meta = {types:{}, with_expiry:[]};
+  const load = async ()=>{
+    try{
+      const r = await api(`/api/vehicles/${vid}/documents`); meta = r;
+      const sel = b.querySelector('#vdoc_type');
+      if(!sel.options.length) sel.innerHTML = Object.entries(r.types).map(([k,l])=>`<option value="${k}">${esc(l)}</option>`).join('');
+      sel.onchange = ()=> b.querySelector('#vdoc_exp_hint').textContent = r.with_expiry.includes(sel.value) ? '(obrigatório)' : '(se aplicável)';
+      sel.onchange();
+      b.querySelector('#vd_trust').innerHTML = trustBadgesHtml(r.trust);
+      b.querySelector('#vd_docs').innerHTML = r.documents.length ? r.documents.map(d=>`<div class="maint-row"><div><b>${esc(d.type_label)}</b> ${verifBadge(d.state)}
+          <div style="font-size:12px; color:var(--text-soft);">Enviado ${fmtDate(d.created_at)}${d.expires_at?` · válido até ${fmtDate(d.expires_at)}`:''}${d.document_number?` · n.º ${esc(d.document_number)}`:''}</div>
+          ${d.rejection_reason?`<div style="font-size:12.5px; color:var(--danger);">Motivo: ${esc(d.rejection_reason)}</div>`:''}</div>
+        <div style="white-space:nowrap;"><button class="btn-mini" onclick="openPrivateFile('/api/vehicles/${vid}/documents/${d.id}/file')">Ver</button>
+          ${d.state==='rejected'?`<button class="btn-mini" onclick="openAppeal('documento', ${d.id}, '${jsAttrEscape(d.type_label)} rejeitado: ${jsAttrEscape(d.rejection_reason||'')}')">Contestar</button>`:''}</div></div>`).join('')
+        : '<p class="sub">Ainda não enviou documentos deste veículo. Envie o livrete e o seguro para ganhar os selos de confiança.</p>';
+    }catch(err){ b.querySelector('#vd_docs').innerHTML = `<div class="empty">${esc(err.message)}</div>`; }
+  };
+  load();
+  b.querySelector('#vdoc_send').onclick = async ()=>{
+    const errBox = b.querySelector('#vdoc_error'); errBox.classList.add('hidden');
+    const type = b.querySelector('#vdoc_type').value, exp = b.querySelector('#vdoc_exp').value, file = b.querySelector('#vdoc_file').files[0];
+    if(firstError([[meta.with_expiry.includes(type) && !exp ? 'Indique a data de validade.' : null, 'vdoc_exp'],
+                   [exp && exp < localIso(new Date()) ? 'Este documento já está fora da validade.' : null, 'vdoc_exp'],
+                   [file ? null : 'Escolha a foto ou o PDF do documento.', 'vdoc_file']], errBox, b)) return;
+    const fd = new FormData(); fd.append('document_type', type); fd.append('file', file);
+    if(exp) fd.append('expires_at', exp); fd.append('document_number', b.querySelector('#vdoc_number').value.trim());
+    const btn = b.querySelector('#vdoc_send'); btn.disabled = true;
+    try{ await postForm(`/api/vehicles/${vid}/documents`, fd); toast('Documento enviado — a equipa RideMatch vai verificá-lo.');
+      b.querySelector('#vdoc_file').value=''; b.querySelector('#vdoc_number').value=''; b.querySelector('#vdoc_exp').value=''; load(); }
+    catch(err){ showFormError(errBox, err, {expires_at:'vdoc_exp', file:'vdoc_file', document_type:'vdoc_type'}, b); }
+    btn.disabled = false;
+  };
+};
+
+/* ---------- cliente: histórico e avaliação ---------- */
+window.openCustomerRep = async (cid)=>{
+  let r; try{ r = await api(`/api/customers/${cid}/reputation`); }catch(err){ toast(err.message, true); return; }
+  modalShell(`<h3>${esc(r.name)}</h3>${customerRepHtml(r)}
+    ${r.reviews.length?`<h3 style="font-size:14px; margin-top:14px;">Avaliações de Donos</h3>${r.reviews.map(x=>`<div class="review-item"><span class="review-stars">${starsTxt(x.rating)}</span> <span class="sub" style="margin:0; display:inline;">${fmtDate(x.created_at)}</span>${x.comment?`<p style="margin:4px 0 0;">${esc(x.comment)}</p>`:''}</div>`).join('')}`:''}
+    <p class="sub">Dados reais das reservas na RideMatch. O cliente vê exatamente esta informação e pode contestar avaliações.</p>
+    <button class="btn-primary" style="width:100%; margin-top:12px;" data-close>Fechar</button>`);
+};
+window.openCustomerReview = (bid, name)=>{
+  let rating = 0;
+  const b = modalShell(`<h3>Avaliar o cliente</h3><div class="sub">${esc(name)} · reserva #${bid}. Os outros Donos veem esta avaliação; o cliente também a vê e pode contestá-la.</div>
+    <div class="rate-stars" id="cr_stars">${[1,2,3,4,5].map(n=>`<button type="button" data-n="${n}">☆</button>`).join('')}</div>
+    <label class="field-label">Comentário <span id="cr_hint">(opcional)</span></label><textarea class="input" id="cr_comment" rows="3" maxlength="600" placeholder="Ex: devolveu a horas e com o depósito cheio"></textarea>
+    <div id="cr_error" class="auth-error hidden" style="margin-top:10px;"></div>
+    <div style="display:flex; gap:10px; margin-top:18px;"><button class="btn-ghost" style="flex:1" data-close>Cancelar</button><button class="btn-primary" style="flex:1" id="cr_send">Guardar avaliação</button></div>`);
+  b.querySelectorAll('#cr_stars button').forEach(x=> x.onclick = ()=>{ rating = +x.dataset.n;
+    b.querySelectorAll('#cr_stars button').forEach(y=> y.textContent = +y.dataset.n <= rating ? '★' : '☆');
+    b.querySelector('#cr_hint').textContent = rating<=2 ? '(obrigatório para 1–2 estrelas)' : '(opcional)'; });
+  b.querySelector('#cr_send').onclick = async ()=>{
+    const errBox = b.querySelector('#cr_error'); errBox.classList.add('hidden');
+    const comment = b.querySelector('#cr_comment').value.trim();
+    if(!rating){ showFormError(errBox, 'Escolha de 1 a 5 estrelas.'); return; }
+    if(firstError([[rating<=2 && comment.length<10 ? 'Explique o que aconteceu (pelo menos 10 caracteres).' : null, 'cr_comment']], errBox, b)) return;
+    try{ await api(`/api/bookings/${bid}/customer-review`, {method:'POST', body:JSON.stringify({rating, comment})}); b.remove(); toast('Avaliação do cliente guardada.'); setView('bookings'); }
+    catch(err){ showFormError(errBox, err, {comment:'cr_comment'}, b); }
+  };
+};
+async function loadMyReputation(el){
+  const box = el.querySelector('#me_rep'); if(!box) return;
+  try{
+    const [r, appeals] = await Promise.all([api('/api/me/reputation'), api('/api/appeals')]);
+    box.innerHTML = `<div class="card" style="max-width:560px; margin-top:16px;"><h3 class="card-title">A sua reputação</h3>
+      <p class="sub">É isto que os Donos veem sobre si quando faz uma reserva.</p>${customerRepHtml(r, 'O seu historial')}
+      ${r.reviews.length?`<h3 style="font-size:14px; margin-top:14px;">Avaliações que recebeu</h3>${r.reviews.map(x=>`<div class="review-item"><span class="review-stars">${starsTxt(x.rating)}</span> <span class="sub" style="margin:0; display:inline;">Reserva #${x.booking_id} · ${fmtDate(x.created_at)}</span>
+        ${x.comment?`<p style="margin:4px 0 0;">${esc(x.comment)}</p>`:''}
+        ${appeals.some(a=>a.kind==='avaliacao_cliente' && a.target_id===x.id) ? '' : `<button class="btn-mini" style="margin-top:6px;" onclick="openAppeal('avaliacao_cliente', ${x.id}, 'Avaliação de ${x.rating}★ na reserva #${x.booking_id}', ()=>setView('profile'))">Contestar</button>`}</div>`).join('')}`:''}
+      <h3 style="font-size:14px; margin-top:14px;">As minhas contestações</h3>${appealsListHtml(appeals)}</div>`;
+  }catch(err){ box.innerHTML = ''; }
+}
+window.respondInspection = async (iid, response, bid)=>{
+  if(response==='contestada'){
+    const b = modalShell(`<h3>Contestar inspeção</h3><div class="sub">Diga o que não corresponde ao estado real do veículo. O Dono e a equipa RideMatch são avisados e fica registado no contrato.</div>
+      <textarea class="input" id="ir_note" rows="4" maxlength="1000" placeholder="Ex: o risco na porta já existia; o depósito estava cheio"></textarea>
+      <div id="ir_error" class="auth-error hidden" style="margin-top:10px;"></div>
+      <div style="display:flex; gap:10px; margin-top:18px;"><button class="btn-ghost" style="flex:1" data-close>Cancelar</button><button class="btn-primary" style="flex:1" id="ir_send">Enviar</button></div>`);
+    b.querySelector('#ir_send').onclick = async ()=>{
+      const errBox = b.querySelector('#ir_error'); const note = b.querySelector('#ir_note').value.trim();
+      if(firstError([[note.length>=10 ? null : 'Explique o que não está correto (pelo menos 10 caracteres).', 'ir_note']], errBox, b)) return;
+      try{ await api(`/api/inspections/${iid}/response`, {method:'PUT', body:JSON.stringify({response, note})}); b.remove(); toast('Contestação registada.');
+        document.querySelectorAll('.modal-backdrop').forEach(x=>x.remove()); openInspections(bid, false); }
+      catch(err){ showFormError(errBox, err, {note:'ir_note'}, b); }
+    };
+    return;
+  }
+  try{ await api(`/api/inspections/${iid}/response`, {method:'PUT', body:JSON.stringify({response})}); toast('Inspeção confirmada.');
+    document.querySelectorAll('.modal-backdrop').forEach(x=>x.remove()); openInspections(bid, false); }
+  catch(err){ toast(err.message, true); }
+};
+
+/* ---------- avaliações (Dono e Admin) ---------- */
+RENDERERS.reviews = async (el)=>{
+  const [rows, appeals] = await Promise.all([api('/api/reviews'), state.user.role==='operador' ? api('/api/appeals').catch(()=>[]) : []]);
+  const isAdmin = state.user.role === 'admin';
+  const contested = new Set(appeals.filter(a=>a.kind==='avaliacao').map(a=>a.target_id));
+  const avg = rows.filter(r=>r.status==='publicada');
+  el.innerHTML = `<div class="sectionhead"><div><h2>Avaliações</h2><p>${avg.length} avaliações publicadas${avg.length?` · média ★ ${(avg.reduce((s,r)=>s+r.rating,0)/avg.length).toFixed(1)}`:''}. Só clientes com uma reserva concluída podem avaliar.</p></div></div>
+  <div class="card">${rows.length ? `<table><thead><tr><th>Veículo</th><th>Cliente</th><th>Avaliação</th><th>Resposta</th><th></th></tr></thead><tbody>
+  ${rows.map(r=>`<tr><td>${esc(r.vehicle_name)}<br><span class="nowrap" style="color:var(--text-soft);font-size:12px;">${esc(r.plate)}</span></td>
+    <td>${esc(r.customer_name)}<br><span style="font-size:12px;color:var(--text-soft);">Reserva #${r.booking_id} · ${fmtDate(r.created_at)}</span></td>
+    <td><span class="review-stars">${starsTxt(r.rating)}</span>${r.comment?`<div style="font-size:13px; max-width:320px;">${esc(r.comment)}</div>`:''}${r.status==='removida'?'<span class="badge danger">Removida após contestação</span>':''}</td>
+    <td style="font-size:13px; max-width:260px;">${r.owner_reply ? esc(r.owner_reply) : '<span class="sub" style="margin:0;">—</span>'}</td>
+    <td style="white-space:nowrap;">${!isAdmin && !r.owner_reply && r.status==='publicada' ? `<button class="btn-mini" onclick="openReplyReview(${r.id})">Responder</button>` : ''}
+      ${!isAdmin && r.status==='publicada' ? (contested.has(r.id) ? '<span class="badge warn">Contestação enviada</span>' : `<button class="btn-mini" onclick="openAppeal('avaliacao', ${r.id}, 'Avaliação de ${r.rating}★ de ${jsAttrEscape(r.customer_name)} (reserva #${r.booking_id})', ()=>setView('reviews'))">Contestar</button>`) : ''}</td></tr>`).join('')}
+  </tbody></table>` : '<div class="empty">Ainda não há avaliações.</div>'}</div>`;
+};
+window.openReplyReview = (rid)=>{
+  const b = modalShell(`<h3>Responder à avaliação</h3><div class="sub">A resposta fica pública por baixo da avaliação, no anúncio. Só pode responder uma vez.</div>
+    <textarea class="input" id="rr_text" rows="4" maxlength="1000"></textarea><div id="rr_error" class="auth-error hidden" style="margin-top:10px;"></div>
+    <div style="display:flex; gap:10px; margin-top:18px;"><button class="btn-ghost" style="flex:1" data-close>Cancelar</button><button class="btn-primary" style="flex:1" id="rr_send">Publicar resposta</button></div>`);
+  b.querySelector('#rr_send').onclick = async ()=>{
+    const errBox = b.querySelector('#rr_error'); const reply = b.querySelector('#rr_text').value.trim();
+    if(firstError([[reply.length>=5 ? null : 'Escreva a resposta.', 'rr_text']], errBox, b)) return;
+    try{ await api(`/api/reviews/${rid}/reply`, {method:'POST', body:JSON.stringify({reply})}); b.remove(); toast('Resposta publicada.'); setView('reviews'); }
+    catch(err){ showFormError(errBox, err, {reply:'rr_text'}, b); }
+  };
+};
+
+/* ---------- Admin: verificações, contestações e contrato ---------- */
+RENDERERS.verifications = async (el)=>{
+  const filter = window.__docFilter || 'pending';
+  const rows = await api(`/api/admin/documents?status=${filter}`);
+  el.innerHTML = `<div class="sectionhead"><div><h2>Verificação de documentos</h2><p>Cada documento é verificado por uma pessoa: confirme que é legível, válido e que corresponde ao Dono e ao veículo.</p></div>
+    <select class="input" style="max-width:200px;" onchange="window.__docFilter=this.value; setView('verifications')">
+      ${[['pending','Por verificar'],['verified','Verificados'],['rejected','Rejeitados'],['all','Todos']].map(([k,l])=>`<option value="${k}" ${k===filter?'selected':''}>${l}</option>`).join('')}</select></div>
+  <div class="card">${rows.length ? `<table><thead><tr><th>Dono</th><th>Documento</th><th>Veículo</th><th>Validade</th><th>Estado</th><th></th></tr></thead><tbody>
+  ${rows.map(d=>`<tr><td><b>${esc(d.owner_name)}</b><br><span style="font-size:12px;color:var(--text-soft);">${esc(d.owner_email)} · ${d.owner_type==='company'?'Empresa':'Particular'}</span></td>
+    <td>${esc(d.type_label)}${d.document_number?`<br><span class="mono" style="font-size:12px;">${esc(d.document_number)}</span>`:''}<br><span style="font-size:12px;color:var(--text-soft);">Enviado ${fmtDate(d.created_at)}</span></td>
+    <td>${d.vehicle ? `${esc(d.vehicle)}<br><span class="mono" style="font-size:12px;">${esc(d.plate)}</span>` : '<span class="sub" style="margin:0;">Documento do Dono</span>'}</td>
+    <td>${d.expires_at ? fmtDate(d.expires_at) : '—'}</td>
+    <td>${verifBadge(d.state)}${d.rejection_reason?`<div style="font-size:12px;color:var(--text-soft);max-width:200px;">${esc(d.rejection_reason)}</div>`:''}</td>
+    <td style="white-space:nowrap;"><button class="btn-mini" onclick="openPrivateFile('/api/documents/${d.id}/file')">Ver ficheiro</button>
+      ${d.state!=='verified' && d.state!=='expired' ? `<button class="btn-mini solid-ok" onclick="reviewDocument(${d.id}, 'verified')">Verificar</button>` : ''}
+      ${d.state!=='rejected' ? `<button class="btn-mini danger" onclick="reviewDocument(${d.id}, 'rejected')">Rejeitar</button>` : ''}</td></tr>`).join('')}
+  </tbody></table>` : '<div class="empty">Nada para mostrar.</div>'}</div>`;
+};
+window.reviewDocument = async (did, status)=>{
+  if(status==='rejected'){
+    const b = modalShell(`<h3>Rejeitar documento</h3><div class="sub">O Dono vê este motivo e pode enviar outro documento ou contestar.</div>
+      <input class="input" id="rd_reason" maxlength="300" placeholder="Ex: imagem ilegível; documento de outro veículo">
+      <div id="rd_error" class="auth-error hidden" style="margin-top:10px;"></div>
+      <div style="display:flex; gap:10px; margin-top:18px;"><button class="btn-ghost" style="flex:1" data-close>Cancelar</button><button class="btn-primary" style="flex:1" id="rd_send">Rejeitar</button></div>`);
+    b.querySelector('#rd_send').onclick = async ()=>{
+      const errBox = b.querySelector('#rd_error'); const reason = b.querySelector('#rd_reason').value.trim();
+      if(firstError([[reason.length>=3 ? null : 'Indique o motivo.', 'rd_reason']], errBox, b)) return;
+      try{ await api(`/api/admin/documents/${did}`, {method:'PUT', body:JSON.stringify({status, reason})}); b.remove(); toast('Documento rejeitado — o Dono foi avisado.'); setView('verifications'); }
+      catch(err){ showFormError(errBox, err, {reason:'rd_reason'}, b); }
+    };
+    return;
+  }
+  try{ await api(`/api/admin/documents/${did}`, {method:'PUT', body:JSON.stringify({status})}); toast('Documento verificado.'); setView('verifications'); }
+  catch(err){ toast(err.message, true); }
+};
+RENDERERS.appeals = async (el)=>{
+  const rows = await api('/api/appeals');
+  const open = rows.filter(a=>a.status==='aberta').length;
+  const tone = {aberta:'warn', aceite:'ok', recusada:'danger'}, lab = {aberta:'Em análise', aceite:'Aceite', recusada:'Recusada'};
+  const effect = {verificacao:'a conta volta a "Em análise"', documento:'o documento volta a "Em análise"', avaliacao:'a avaliação deixa de ser pública',
+                  avaliacao_cliente:'a avaliação do cliente deixa de contar', caucao:'a caução passa a "Devolvida" (processe a devolução)'};
+  el.innerHTML = `<div class="sectionhead"><div><h2>Contestações</h2><p>${open} por decidir. Aceitar aplica o efeito indicado; a resposta é enviada a quem contestou.</p></div></div>
+  <div class="card">${rows.length ? rows.map(a=>`<div class="maint-row" style="align-items:flex-start;"><div style="flex:1;">
+      <b>${esc(a.kind_label)}</b> <span class="badge ${tone[a.status]}">${lab[a.status]}</span>
+      <div style="font-size:12.5px; color:var(--text-soft);">${esc(a.user_name)} (${a.user_role==='cliente'?'cliente':'Dono'}) · ${fmtDate(a.created_at)}</div>
+      ${a.context?`<div style="font-size:13px; margin-top:4px;"><b>Decisão contestada:</b> ${esc(a.context)}</div>`:''}
+      <div style="font-size:13px; margin-top:4px;"><b>Motivo:</b> ${esc(a.reason)}</div>
+      ${a.response?`<div style="font-size:13px; margin-top:4px;"><b>Resposta:</b> ${esc(a.response)}</div>`:''}
+      ${a.status==='aberta'?`<div style="font-size:12px; color:var(--text-soft); margin-top:4px;">Se aceitar: ${effect[a.kind]}.</div>`:''}</div>
+      ${a.status==='aberta'?`<div style="white-space:nowrap;"><button class="btn-mini solid-ok" onclick="resolveAppeal(${a.id}, 'aceite')">Aceitar</button> <button class="btn-mini danger" onclick="resolveAppeal(${a.id}, 'recusada')">Recusar</button></div>`:''}</div>`).join('')
+    : '<div class="empty">Ainda não há contestações.</div>'}</div>`;
+};
+window.resolveAppeal = (aid, status)=>{
+  const b = modalShell(`<h3>${status==='aceite'?'Aceitar':'Recusar'} contestação</h3><div class="sub">A resposta é enviada a quem contestou.</div>
+    <textarea class="input" id="ra_text" rows="3" maxlength="1000" placeholder="Explique a decisão"></textarea><div id="ra_error" class="auth-error hidden" style="margin-top:10px;"></div>
+    <div style="display:flex; gap:10px; margin-top:18px;"><button class="btn-ghost" style="flex:1" data-close>Cancelar</button><button class="btn-primary" style="flex:1" id="ra_send">Confirmar</button></div>`);
+  b.querySelector('#ra_send').onclick = async ()=>{
+    const errBox = b.querySelector('#ra_error'); const response = b.querySelector('#ra_text').value.trim();
+    if(firstError([[response.length>=10 ? null : 'Escreva a resposta (pelo menos 10 caracteres).', 'ra_text']], errBox, b)) return;
+    try{ await api(`/api/admin/appeals/${aid}`, {method:'PUT', body:JSON.stringify({status, response})}); b.remove(); toast('Contestação decidida.'); setView('appeals'); }
+    catch(err){ showFormError(errBox, err, {response:'ra_text'}, b); }
+  };
+};
+RENDERERS.contract = async (el)=>{
+  const r = await api('/api/admin/contract-templates');
+  const cur = r.templates[0];
+  el.innerHTML = `<div class="sectionhead"><div><h2>Modelo de contrato</h2><p>Versão em vigor: ${cur.version}. Guardar cria uma versão nova — as reservas já feitas mantêm a versão que o cliente aceitou.</p></div></div>
+  <div class="card notice">${esc(r.legal_note)}</div>
+  <div class="card"><label class="field-label">Título</label><input class="input" id="ct_title" maxlength="120" value="${esc(cur.title)}">
+    <label class="field-label">Texto</label><textarea class="input mono" id="ct_body" rows="22" style="font-size:12.5px;">${esc(cur.body)}</textarea>
+    <p class="sub">Campos disponíveis: ${r.fields.map(f=>`<code>{{${f}}}</code>`).join(' ')}</p>
+    <div id="ct_error" class="auth-error hidden" style="margin-top:10px;"></div>
+    <button class="btn-primary" style="margin-top:12px;" id="ct_save">Guardar nova versão</button></div>
+  <div class="card"><h3 class="card-title">Histórico</h3>${r.templates.map(t=>`<div class="maint-row"><span>Versão ${t.version} — ${esc(t.title)}</span><span class="sub" style="margin:0;">${fmtDateTime(t.created_at)}</span></div>`).join('')}</div>`;
+  el.querySelector('#ct_save').onclick = async ()=>{
+    const errBox = el.querySelector('#ct_error'); errBox.classList.add('hidden');
+    try{ const res = await api('/api/admin/contract-templates', {method:'POST', body:JSON.stringify({title: el.querySelector('#ct_title').value, body: el.querySelector('#ct_body').value})});
+      toast(`Versão ${res.version} publicada.`); setView('contract'); }
+    catch(err){ showFormError(errBox, err, {title:'ct_title', body:'ct_body'}, el); }
+  };
+};
+
 RENDERERS.customers = async (el)=>{
   const rows = await api('/api/admin/users?role=cliente');
   el.innerHTML = `<div class="sectionhead"><div><h2>Clientes</h2><p>${rows.length} clientes registados.</p></div></div>
@@ -3646,15 +4054,7 @@ window.viewOwnerDocuments = async (id, name)=>{
   document.body.appendChild(backdrop);
   backdrop.querySelector('#docs_close').onclick = ()=> backdrop.remove();
 };
-window.downloadOwnerDocument = async (did)=>{
-  try{
-    const headers = {}; if(state.token) headers['Authorization'] = 'Bearer ' + state.token;
-    const res = await fetch(`/api/documents/${did}/file`, {headers});
-    if(!res.ok){ const d = await res.json().catch(()=>({})); throw new Error(d.error||'Erro ao abrir ficheiro.'); }
-    const blob = await res.blob();
-    window.open(URL.createObjectURL(blob), '_blank');
-  }catch(err){ toast(err.message, true); }
-};
+window.downloadOwnerDocument = (did)=> openPrivateFile(`/api/documents/${did}/file`);
 window.updateCommission = async (id, rate)=>{
   try{ await api(`/api/admin/owners/${id}/commission`, {method:'PUT', body:JSON.stringify({commission_rate:parseFloat(rate)})}); toast('Comissão atualizada.'); }
   catch(err){ toast(err.message, true); setView('operators'); }

@@ -1,5 +1,33 @@
 # Changelog
 
+## RideMatch 2.0 — Fase 3: RideMatch Trust (Novembro 2026)
+
+**Novo**
+- Documentos do veículo (livrete, seguro, inspeção periódica) com validade, verificados um a um pelo Admin
+  numa fila de verificação; motivo de rejeição visível para o Dono.
+- Selos públicos no anúncio (Dono/Empresa verificada, Matrícula confirmada, Seguro válido, Inspeção em dia)
+  que desaparecem quando a validade passa; avisos ao Dono 30 dias antes e no dia.
+- Reputação do Dono e do cliente calculada só com dados reais (sem percentagens abaixo de 3 casos).
+- Avaliações com "Reserva verificada", nome abreviado, resposta pública do Dono; avaliação do cliente pelo Dono.
+- Contestações (verificação, documento, avaliação, avaliação de cliente, caução retida) decididas pelo Admin.
+- Inspeções com acessórios e danos; o cliente confirma ou contesta cada inspeção.
+- Contrato digital: aceite obrigatório ao reservar, modelo configurável e versionado no Admin, resumo da
+  operação (km, combustível, acessórios em falta) e impressão/PDF.
+
+**Correções**
+- O menu "Avaliações" do Dono e do Admin não abria (ficava em "A carregar…"): agora tem ecrã próprio.
+- As avaliações públicas deixaram de mostrar o nome completo do cliente.
+- O perfil do Dono deixou de devolver campos internos de recuperação de senha.
+- Ver documentos no Admin passa a enviar a chave da página de administração.
+
+**Mudança de comportamento:** criar uma reserva pela API exige `accept_contract: true`.
+
+**Base de dados (migração automática, só aditiva):** tabelas `appeals`, `customer_reviews`, `contract_templates`;
+novas colunas em `documents`, `reviews`, `inspections` e `bookings` (ver DATABASE.md). As avaliações existentes
+ficam "publicada"; as reservas antigas mostram o contrato como "anterior ao contrato digital".
+
+**Testes:** +8 de integração (`tests/test_trust_api.py`).
+
 ## RideMatch 2.0 — Fase 2B: RideMatch Business (Novembro 2026)
 
 **Novo**

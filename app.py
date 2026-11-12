@@ -3032,6 +3032,8 @@ def list_bookings():
         rows = db.execute(
             """SELECT b.*, v.name AS vehicle_name, v.plate,
                       EXISTS(SELECT 1 FROM reviews r WHERE r.booking_id=b.id) AS has_review,
+                      (SELECT COUNT(*) FROM inspections i WHERE i.booking_id=b.id AND i.customer_response IS NULL) AS inspections_to_confirm,
+                      (SELECT a.status FROM appeals a WHERE a.kind='caucao' AND a.target_id=b.id ORDER BY a.id DESC LIMIT 1) AS deposit_appeal,
                       EXISTS(SELECT 1 FROM payments p WHERE p.booking_id=b.id AND p.status='pendente' AND p.provider='manual') AS payment_in_review
                FROM bookings b
                JOIN vehicles v ON v.id=b.vehicle_id WHERE b.user_id=? ORDER BY b.id DESC""",
@@ -3044,6 +3046,8 @@ def list_bookings():
         rows = db.execute(
             f"""SELECT b.*, v.name AS vehicle_name, v.plate, u.name AS customer_name, u.phone AS customer_phone,
                       (SELECT dr.name FROM users dr WHERE dr.id=b.assigned_driver_id) AS driver_name,
+                      EXISTS(SELECT 1 FROM customer_reviews cr WHERE cr.booking_id=b.id) AS customer_reviewed,
+                      (SELECT COUNT(*) FROM inspections i WHERE i.booking_id=b.id AND i.customer_response='contestada') AS inspections_contested,
                       EXISTS(SELECT 1 FROM payments p WHERE p.booking_id=b.id AND p.status='pendente' AND p.provider='manual') AS payment_in_review
                FROM bookings b
                JOIN vehicles v ON v.id=b.vehicle_id
@@ -3054,6 +3058,8 @@ def list_bookings():
         rows = db.execute(
             """SELECT b.*, v.name AS vehicle_name, v.plate, u.name AS customer_name, u.phone AS customer_phone,
                       (SELECT dr.name FROM users dr WHERE dr.id=b.assigned_driver_id) AS driver_name,
+                      EXISTS(SELECT 1 FROM customer_reviews cr WHERE cr.booking_id=b.id) AS customer_reviewed,
+                      (SELECT COUNT(*) FROM inspections i WHERE i.booking_id=b.id AND i.customer_response='contestada') AS inspections_contested,
                       EXISTS(SELECT 1 FROM payments p WHERE p.booking_id=b.id AND p.status='pendente' AND p.provider='manual') AS payment_in_review
                FROM bookings b
                JOIN vehicles v ON v.id=b.vehicle_id

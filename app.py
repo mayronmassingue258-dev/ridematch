@@ -48,6 +48,9 @@ from services.recommendation import (CriteriaError, parse_criteria, recommend as
                                      load_weights as smartmatch_weights)
 from services.fleet import vehicle_stats as fleet_vehicle_stats, totals as fleet_totals
 from services.nl_parser import FIELD_LABELS as NL_FIELD_LABELS, interpret as nl_interpret
+from services.gps import (clean_position as gps_clean_position, geofence_transitions as gps_geofence_transitions,
+                          parse_traccar_payload as gps_parse_traccar, should_store as gps_should_store,
+                          track_summary as gps_track_summary, valid_coords as gps_valid_coords)
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 DB_PATH = os.path.join(BASE_DIR, "ridematch.db")  # só usado com ALLOW_SQLITE=1 (testes rápidos)
@@ -258,7 +261,7 @@ _rate_limit_lock = threading.Lock()  # gunicorn corre com várias threads por pr
 
 @app.before_request
 def _enforce_rate_limit():
-    if not request.path.startswith("/api/") or request.path == "/api/webhooks/paysuite":
+    if not request.path.startswith("/api/") or request.path in ("/api/webhooks/paysuite", "/api/integrations/traccar/positions"):
         return None
     ip = request.remote_addr or "desconhecido"
     now = time.time()
@@ -926,6 +929,69 @@ CREATE TABLE IF NOT EXISTS contract_templates (
     created_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
 
+CREATE TABLE IF NOT EXISTS gps_devices (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    owner_id INTEGER NOT NULL REFERENCES users(id),
+    vehicle_id INTEGER REFERENCES vehicles(id),
+    provider TEXT NOT NULL CHECK(provider IN ('traccar','telemovel')),
+    identifier TEXT NOT NULL,
+    name TEXT,
+    status TEXT NOT NULL DEFAULT 'ativo' CHECK(status IN ('ativo','inativo')),
+    last_seen_at TEXT,
+    created_by INTEGER REFERENCES users(id),
+    created_at TEXT NOT NULL DEFAULT (datetime('now')),
+    UNIQUE(provider, identifier)
+);
+
+CREATE TABLE IF NOT EXISTS gps_positions (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    vehicle_id INTEGER NOT NULL REFERENCES vehicles(id),
+    device_id INTEGER REFERENCES gps_devices(id),
+    source TEXT NOT NULL CHECK(source IN ('telemovel','traccar')),
+    lat REAL NOT NULL,
+    lng REAL NOT NULL,
+    speed_kmh REAL,
+    heading REAL,
+    accuracy_m REAL,
+    recorded_at TEXT NOT NULL,
+    booking_id INTEGER REFERENCES bookings(id),
+    reported_by INTEGER REFERENCES users(id),
+    received_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+CREATE TABLE IF NOT EXISTS geofences (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    owner_id INTEGER NOT NULL REFERENCES users(id),
+    vehicle_id INTEGER REFERENCES vehicles(id),
+    name TEXT NOT NULL,
+    center_lat REAL NOT NULL,
+    center_lng REAL NOT NULL,
+    radius_m INTEGER NOT NULL,
+    alert_on TEXT NOT NULL DEFAULT 'saida' CHECK(alert_on IN ('saida','entrada','ambos')),
+    active INTEGER NOT NULL DEFAULT 1,
+    created_by INTEGER REFERENCES users(id),
+    created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+CREATE TABLE IF NOT EXISTS geofence_states (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    geofence_id INTEGER NOT NULL REFERENCES geofences(id),
+    vehicle_id INTEGER NOT NULL REFERENCES vehicles(id),
+    inside INTEGER NOT NULL,
+    updated_at TEXT NOT NULL DEFAULT (datetime('now')),
+    UNIQUE(geofence_id, vehicle_id)
+);
+
+CREATE TABLE IF NOT EXISTS geofence_events (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    geofence_id INTEGER NOT NULL REFERENCES geofences(id),
+    vehicle_id INTEGER NOT NULL REFERENCES vehicles(id),
+    position_id INTEGER REFERENCES gps_positions(id) ON DELETE SET NULL,
+    event TEXT NOT NULL CHECK(event IN ('entrada','saida')),
+    booking_id INTEGER REFERENCES bookings(id),
+    created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
 CREATE TABLE IF NOT EXISTS smartmatch_requests (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     user_id INTEGER REFERENCES users(id),
@@ -1294,6 +1360,11 @@ def migrate_db_postgres():
         "ALTER TABLE documents ADD COLUMN IF NOT EXISTS rejection_reason TEXT",   # tabela criada acima (EXTRA)
         "ALTER TABLE documents ADD COLUMN IF NOT EXISTS expiry_notified TEXT",
         "CREATE INDEX IF NOT EXISTS idx_documents_vehicle ON documents(vehicle_id)",
+        "CREATE INDEX IF NOT EXISTS idx_gps_positions_vehicle ON gps_positions(vehicle_id, recorded_at)",
+        "CREATE INDEX IF NOT EXISTS idx_gps_positions_booking ON gps_positions(booking_id)",
+        "CREATE INDEX IF NOT EXISTS idx_gps_devices_vehicle ON gps_devices(vehicle_id)",
+        "CREATE INDEX IF NOT EXISTS idx_geofences_owner ON geofences(owner_id, active)",
+        "CREATE INDEX IF NOT EXISTS idx_geofence_events_fence ON geofence_events(geofence_id)",
         "CREATE INDEX IF NOT EXISTS idx_documents_status ON documents(status)",
         "CREATE INDEX IF NOT EXISTS idx_appeals_status ON appeals(status, kind)",
         "CREATE INDEX IF NOT EXISTS idx_customer_reviews_customer ON customer_reviews(customer_id)",
@@ -1661,6 +1732,10 @@ ENDPOINT_PERMISSIONS = {
     "create_customer_review": "bookings.manage", "get_customer_reputation": "bookings.view",
     "create_appeal": None, "list_appeals": None,   # o próprio endpoint verifica quem pode contestar o quê
     "booking_contract": "bookings.view",
+    # Fase 5 (GPS)
+    "list_gps_devices": "location.view", "create_gps_device": "vehicles.manage", "update_gps_device": "vehicles.manage",
+    "gps_fleet": "location.view", "vehicle_track": "location.view", "list_geofences": "location.view",
+    "create_geofence": "vehicles.manage", "delete_geofence": "vehicles.manage", "list_gps_alerts": "location.view",
 }
 
 
@@ -3013,23 +3088,17 @@ def delete_vehicle_photo(vid, pid):
 @app.put("/api/vehicles/<int:vid>/location")
 @require_roles("admin", "operador")
 def update_vehicle_location(vid):
-    data = request.get_json(force=True)
-    lat, lng = data.get("lat"), data.get("lng")
-    if lat is None or lng is None:
-        return jsonify({"error": "lat e lng são obrigatórios."}), 400
+    data = request.get_json(force=True, silent=True) or {}
+    pos = gps_clean_position(data)
+    if not pos:
+        raise ValidationError("Posição GPS inválida.", "lat")
     db = get_db()
     vehicle = db.execute("SELECT * FROM vehicles WHERE id=?", (vid,)).fetchone()
     if not vehicle:
         return jsonify({"error": "Veículo não encontrado."}), 404
     if not owns_vehicle(vehicle, g.current_user) or not driver_has_vehicle(db, g.current_user, vid):
         return jsonify({"error": "Sem permissão para atualizar a localização deste veículo."}), 403
-    now_str = datetime.datetime.utcnow().strftime("%Y-%m-%d %H:%M:%S")
-    db.execute(
-        "UPDATE vehicles SET lat=?, lng=?, last_location_update=? WHERE id=?",
-        (lat, lng, now_str, vid),
-    )
-    db.commit()
-    log_action(g.current_user["id"], "localizacao_atualizada", f"veiculo id={vid}")
+    record_position(db, vehicle, pos, "telemovel", user_id=g.current_user["id"])
     row = db.execute("SELECT * FROM vehicles WHERE id=?", (vid,)).fetchone()
     return jsonify(row_to_dict(row))
 
@@ -4074,7 +4143,7 @@ def public_config():
                     "manual_payment_instructions": MANUAL_PAYMENT_INSTRUCTIONS if PAYMENT_MODE == "manual" else None,
                     "delivery_fee": DELIVERY_FEE, "deposit_days": DEPOSIT_DAYS,
                     "pending_booking_hours": PENDING_BOOKING_HOURS, "owner_response_hours": OWNER_RESPONSE_HOURS,
-                    "ai_enabled": AI_ENABLED})
+                    "ai_enabled": AI_ENABLED, "traccar_enabled": bool(TRACCAR_WEBHOOK_SECRET)})
 
 
 @app.get("/healthz")
@@ -5799,6 +5868,366 @@ def respond_inspection(iid):
     else:
         notify_team(insp["owner_id"], "Inspeção confirmada", f"O cliente confirmou a inspeção de {kind} da reserva #{insp['bid']}.")
     return jsonify({"ok": True})
+
+
+# ---------------------------------------------------------------------------
+# RideMatch GPS (Fase 5) — histórico de posições, dispositivos, Traccar, zonas e trajetos.
+# Posições só chegam do telemóvel no carro ("Partilhar GPS") ou de um servidor Traccar; nunca se
+# inventam. Coordenadas nunca são públicas: só a frota (com location.view), o Admin e o cliente da
+# reserva (apenas os pontos da sua viagem). Corte remoto de motor: fora de âmbito (não existe).
+# ---------------------------------------------------------------------------
+TRACCAR_WEBHOOK_SECRET = os.environ.get("TRACCAR_WEBHOOK_SECRET", "").strip()
+GPS_RETENTION_DAYS = int(os.environ.get("GPS_RETENTION_DAYS", "180"))
+GPS_STALE_MINUTES = int(os.environ.get("GPS_STALE_MINUTES", "15"))
+GPS_PROVIDERS = {"traccar": "Rastreador (Traccar)", "telemovel": "Telemóvel no carro"}
+GEOFENCE_ALERTS = {"saida": "ao sair", "entrada": "ao entrar", "ambos": "ao entrar e ao sair"}
+_last_gps_purge = 0.0
+
+
+def _gps_now():
+    return datetime.datetime.utcnow().strftime("%Y-%m-%d %H:%M:%S")
+
+
+def _purge_old_positions(db):
+    """Privacidade: apaga posições com mais de GPS_RETENTION_DAYS (no máximo 1x por dia, por processo)."""
+    global _last_gps_purge
+    if time.time() - _last_gps_purge < 86400:
+        return
+    _last_gps_purge = time.time()
+    cutoff = (datetime.datetime.utcnow() - datetime.timedelta(days=GPS_RETENTION_DAYS)).strftime("%Y-%m-%d %H:%M:%S")
+    db.execute("DELETE FROM gps_positions WHERE recorded_at < ?", (cutoff,))
+
+
+def _evaluate_geofences(db, vehicle, position_id, lat, lng, booking_id):
+    fences = [row_to_dict(f) for f in db.execute(
+        "SELECT * FROM geofences WHERE owner_id=? AND active=1 AND (vehicle_id IS NULL OR vehicle_id=?)",
+        (vehicle["owner_id"], vehicle["id"])).fetchall()]
+    if not fences:
+        return
+    states = {r["geofence_id"]: bool(r["inside"]) for r in db.execute(
+        "SELECT geofence_id, inside FROM geofence_states WHERE vehicle_id=?", (vehicle["id"],)).fetchall()}
+    names = {f["id"]: f["name"] for f in fences}
+    for fid, event, inside in gps_geofence_transitions(fences, states, lat, lng):
+        db.execute("INSERT INTO geofence_states (geofence_id, vehicle_id, inside, updated_at) VALUES (?,?,?,?) "
+                   "ON CONFLICT (geofence_id, vehicle_id) DO UPDATE SET inside=EXCLUDED.inside, updated_at=EXCLUDED.updated_at",
+                   (fid, vehicle["id"], 1 if inside else 0, _gps_now()))
+        if event:
+            db.execute("INSERT INTO geofence_events (geofence_id, vehicle_id, position_id, event, booking_id) VALUES (?,?,?,?,?)",
+                       (fid, vehicle["id"], position_id, event, booking_id))
+            verb = "saiu da" if event == "saida" else "entrou na"
+            notify_team(vehicle["owner_id"], "Alerta de zona",
+                        f"{vehicle['marca'] or ''} {vehicle['name']} ({vehicle['plate']}) {verb} zona \"{names[fid]}\""
+                        + (f" durante a reserva #{booking_id}" if booking_id else "") + ".", "alerta",
+                        roles=("admin_empresa", "gestor_frota"))
+
+
+def record_position(db, vehicle, pos, source, device_id=None, user_id=None):
+    """Guarda uma posição real (com filtro de repetidos), atualiza a última posição do veículo e avalia as zonas.
+    Devolve o id da posição guardada, ou None quando era repetida/fora de ordem."""
+    _purge_old_positions(db)
+    last = db.execute("SELECT lat, lng, recorded_at FROM gps_positions WHERE vehicle_id=? ORDER BY recorded_at DESC, id DESC "
+                      "LIMIT 1", (vehicle["id"],)).fetchone()
+    newer = not last or pos["recorded_at"] >= str(last["recorded_at"])[:19]
+    stored_id = None
+    if gps_should_store(last, pos):
+        trip = db.execute("SELECT id FROM bookings WHERE vehicle_id=? AND status='em_curso' ORDER BY id DESC LIMIT 1",
+                          (vehicle["id"],)).fetchone()
+        booking_id = trip["id"] if trip else None
+        stored_id = db.execute(
+            "INSERT INTO gps_positions (vehicle_id, device_id, source, lat, lng, speed_kmh, heading, accuracy_m, recorded_at, "
+            "booking_id, reported_by) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+            (vehicle["id"], device_id, source, pos["lat"], pos["lng"], pos["speed_kmh"], pos["heading"], pos["accuracy_m"],
+             pos["recorded_at"], booking_id, user_id)).lastrowid
+        _evaluate_geofences(db, vehicle, stored_id, pos["lat"], pos["lng"], booking_id)
+    if newer:
+        db.execute("UPDATE vehicles SET lat=?, lng=?, last_location_update=? WHERE id=?",
+                   (pos["lat"], pos["lng"], pos["recorded_at"], vehicle["id"]))
+    if device_id:
+        db.execute("UPDATE gps_devices SET last_seen_at=? WHERE id=?", (_gps_now(), device_id))
+    db.commit()
+    return stored_id
+
+
+@app.post("/api/integrations/traccar/positions")
+def traccar_positions():
+    """Recebe as posições que o Traccar reencaminha (forward.url + forward.json=true). Protegido por um
+    segredo partilhado (TRACCAR_WEBHOOK_SECRET); sem segredo configurado a integração está desligada."""
+    if not TRACCAR_WEBHOOK_SECRET:
+        return jsonify({"error": "Integração Traccar desligada."}), 404
+    token = (request.headers.get("X-RideMatch-Token") or request.args.get("token") or
+             (request.headers.get("Authorization") or "").removeprefix("Bearer ").strip())
+    if not token or not hmac.compare_digest(token, TRACCAR_WEBHOOK_SECRET):
+        log.warning("Traccar: pedido com token inválido de %s", request.remote_addr)
+        return jsonify({"error": "Não autorizado."}), 401
+    data = request.get_json(force=True, silent=True)
+    items = data if isinstance(data, list) else [data or {}]
+    db = get_db()
+    stored = ignored = 0
+    for item in items[:500]:
+        unique_id, pos = gps_parse_traccar(item)
+        if not unique_id or not pos:
+            ignored += 1
+            continue
+        dev = db.execute("SELECT * FROM gps_devices WHERE provider='traccar' AND identifier=? AND status='ativo'",
+                         (unique_id,)).fetchone()
+        vehicle = dev and dev["vehicle_id"] and db.execute("SELECT * FROM vehicles WHERE id=?", (dev["vehicle_id"],)).fetchone()
+        if not vehicle:
+            ignored += 1
+            if dev:
+                db.execute("UPDATE gps_devices SET last_seen_at=? WHERE id=?", (_gps_now(), dev["id"]))
+                db.commit()
+            continue
+        if record_position(db, vehicle, pos, "traccar", device_id=dev["id"]):
+            stored += 1
+    return jsonify({"ok": True, "stored": stored, "ignored": ignored})
+
+
+def _fleet_vehicle(db, vid):
+    v = db.execute("SELECT * FROM vehicles WHERE id=?", (vid,)).fetchone()
+    if not v:
+        return None, (jsonify({"error": "Veículo não encontrado."}), 404)
+    if not owns_vehicle(v, g.current_user):
+        return None, (jsonify({"error": "Este veículo não é da sua frota."}), 403)
+    return v, None
+
+
+def _device_out(r):
+    d = row_to_dict(r)
+    d["provider_label"] = GPS_PROVIDERS.get(r["provider"], r["provider"])
+    seen = r["last_seen_at"]
+    d["online"] = bool(seen) and str(seen)[:19] >= (datetime.datetime.utcnow() - datetime.timedelta(
+        minutes=GPS_STALE_MINUTES)).strftime("%Y-%m-%d %H:%M:%S")
+    return d
+
+
+@app.get("/api/gps/devices")
+@require_roles("admin", "operador")
+def list_gps_devices():
+    db = get_db()
+    q = ("SELECT d.*, v.name AS vehicle_name, v.marca, v.plate FROM gps_devices d LEFT JOIN vehicles v ON v.id=d.vehicle_id")
+    rows = db.execute(q + " ORDER BY d.status, d.id DESC").fetchall() if g.current_user["role"] == "admin" else \
+        db.execute(q + " WHERE d.owner_id=? ORDER BY d.status, d.id DESC", (fleet_owner_id(),)).fetchall()
+    return jsonify({"devices": [_device_out(r) for r in rows], "providers": GPS_PROVIDERS,
+                    "traccar_enabled": bool(TRACCAR_WEBHOOK_SECRET)})
+
+
+@app.post("/api/gps/devices")
+@require_roles("admin", "operador")
+def create_gps_device():
+    """Associa um rastreador a um veículo da frota. O identificador é o do Traccar (IMEI / 'Identifier')."""
+    data = request.get_json(force=True, silent=True) or {}
+    provider = data.get("provider")
+    if provider not in GPS_PROVIDERS:
+        raise ValidationError("Escolha o tipo de dispositivo.", "provider")
+    identifier = (data.get("identifier") or "").strip()
+    if not re.fullmatch(r"[A-Za-z0-9_.:-]{4,50}", identifier):
+        raise ValidationError("Identificador inválido: use o IMEI ou o 'Identifier' do Traccar (4 a 50 letras/números).",
+                              "identifier")
+    try:
+        vid = int(data.get("vehicle_id"))
+    except (TypeError, ValueError):
+        raise ValidationError("Escolha o veículo.", "vehicle_id")
+    db = get_db()
+    v, err = _fleet_vehicle(db, vid)
+    if err:
+        return err
+    if db.execute("SELECT 1 FROM gps_devices WHERE provider=? AND identifier=?", (provider, identifier)).fetchone():
+        raise ValidationError("Este dispositivo já está registado na RideMatch.", "identifier")
+    if db.execute("SELECT 1 FROM gps_devices WHERE vehicle_id=? AND provider=? AND status='ativo'", (vid, provider)).fetchone():
+        raise ValidationError("Este veículo já tem um dispositivo deste tipo ativo — desative-o primeiro.", "vehicle_id")
+    cur = db.execute("INSERT INTO gps_devices (owner_id, vehicle_id, provider, identifier, name, created_by) VALUES (?,?,?,?,?,?)",
+                     (v["owner_id"], vid, provider, identifier, clean_text(data.get("name"), 60) or None, g.current_user["id"]))
+    db.commit()
+    log_action(g.current_user["id"], "gps_dispositivo_criado", f"veiculo id={vid} {provider}")
+    return jsonify({"id": cur.lastrowid}), 201
+
+
+@app.put("/api/gps/devices/<int:did>")
+@require_roles("admin", "operador")
+def update_gps_device(did):
+    data = request.get_json(force=True, silent=True) or {}
+    db = get_db()
+    d = db.execute("SELECT * FROM gps_devices WHERE id=?", (did,)).fetchone()
+    if not d or (g.current_user["role"] != "admin" and d["owner_id"] != fleet_owner_id()):
+        return jsonify({"error": "Dispositivo não encontrado."}), 404
+    status = data.get("status", d["status"])
+    if status not in ("ativo", "inativo"):
+        raise ValidationError("Estado inválido.", "status")
+    vid = d["vehicle_id"]
+    if "vehicle_id" in data:
+        try:
+            vid = int(data["vehicle_id"])
+        except (TypeError, ValueError):
+            raise ValidationError("Escolha o veículo.", "vehicle_id")
+        v, err = _fleet_vehicle(db, vid)
+        if err:
+            return err
+        if v["owner_id"] != d["owner_id"]:
+            return jsonify({"error": "O veículo tem de ser da mesma frota."}), 403
+    if status == "ativo" and db.execute("SELECT 1 FROM gps_devices WHERE vehicle_id=? AND provider=? AND status='ativo' AND id!=?",
+                                        (vid, d["provider"], did)).fetchone():
+        raise ValidationError("Este veículo já tem um dispositivo deste tipo ativo.", "vehicle_id")
+    db.execute("UPDATE gps_devices SET status=?, vehicle_id=?, name=? WHERE id=?",
+               (status, vid, clean_text(data.get("name"), 60) if "name" in data else d["name"], did))
+    db.commit()
+    log_action(g.current_user["id"], "gps_dispositivo_atualizado", f"id={did} estado={status} veiculo={vid}")
+    return jsonify({"ok": True})
+
+
+@app.get("/api/gps/fleet")
+@require_roles("admin", "operador")
+def gps_fleet():
+    """Mapa da frota: última posição real de cada veículo autorizado, com fonte e se o sinal está atrasado."""
+    db = get_db()
+    q = """SELECT v.id, v.name, v.marca, v.plate, v.status, v.lat, v.lng, v.last_location_update, v.owner_id,
+                  (SELECT p.source FROM gps_positions p WHERE p.vehicle_id=v.id ORDER BY p.recorded_at DESC, p.id DESC LIMIT 1) AS source,
+                  (SELECT p.speed_kmh FROM gps_positions p WHERE p.vehicle_id=v.id ORDER BY p.recorded_at DESC, p.id DESC LIMIT 1) AS speed_kmh,
+                  (SELECT d.identifier FROM gps_devices d WHERE d.vehicle_id=v.id AND d.status='ativo' ORDER BY d.id DESC LIMIT 1) AS device
+           FROM vehicles v"""
+    if g.current_user["role"] == "admin":
+        rows = db.execute(q + " ORDER BY v.name").fetchall()
+    else:
+        rows = [r for r in db.execute(q + " WHERE v.owner_id=? ORDER BY v.name", (fleet_owner_id(),)).fetchall()
+                if driver_has_vehicle(db, g.current_user, r["id"])]
+    limit = (datetime.datetime.utcnow() - datetime.timedelta(minutes=GPS_STALE_MINUTES)).strftime("%Y-%m-%d %H:%M:%S")
+    out = []
+    for r in rows:
+        d = row_to_dict(r)
+        d.pop("owner_id", None)
+        d["stale"] = not r["last_location_update"] or str(r["last_location_update"])[:19] < limit
+        d["source_label"] = GPS_PROVIDERS.get(r["source"]) if r["source"] else None
+        out.append(d)
+    return jsonify({"vehicles": out, "stale_minutes": GPS_STALE_MINUTES})
+
+
+@app.get("/api/vehicles/<int:vid>/track")
+@require_roles("admin", "operador", "cliente")
+def vehicle_track(vid):
+    """Trajeto real (pontos recebidos) num período. O cliente só vê os pontos da sua própria reserva."""
+    db = get_db()
+    user = g.current_user
+    v = db.execute("SELECT id, owner_id FROM vehicles WHERE id=?", (vid,)).fetchone()
+    if not v:
+        return jsonify({"error": "Veículo não encontrado."}), 404
+    now = datetime.datetime.utcnow()
+    booking_filter, params = "", []
+    if user["role"] == "cliente":
+        bq, bp = "SELECT id FROM bookings WHERE vehicle_id=? AND user_id=? AND status IN ('em_curso','concluida')", [vid, user["id"]]
+        if request.args.get("booking_id", "").isdigit():
+            bq, bp = bq + " AND id=?", bp + [int(request.args["booking_id"])]
+        b = db.execute(bq + " ORDER BY id DESC LIMIT 1", bp).fetchone()
+        if not b:
+            return jsonify({"error": "Só pode ver o trajeto da sua própria viagem."}), 403
+        booking_filter, params = " AND booking_id=?", [b["id"]]
+        start, end = now - datetime.timedelta(days=366), now + datetime.timedelta(minutes=10)   # tolera relógios adiantados
+    else:
+        if user["role"] == "operador" and not (owns_vehicle(v, user) and driver_has_vehicle(db, user, vid)):
+            return jsonify({"error": "Este veículo não é da sua frota."}), 403
+        if user["role"] == "operador" and is_team_driver(user):
+            trip = db.execute("SELECT id FROM bookings WHERE vehicle_id=? AND assigned_driver_id=? AND status IN "
+                              "('confirmada','em_curso') ORDER BY id DESC LIMIT 1", (vid, user["id"])).fetchone()
+            booking_filter, params = " AND booking_id=?", [trip["id"] if trip else -1]
+        try:
+            start = datetime.datetime.fromisoformat(request.args["from"]) if request.args.get("from") else now - datetime.timedelta(hours=24)
+            end = datetime.datetime.fromisoformat(request.args["to"]) if request.args.get("to") else now + datetime.timedelta(minutes=10)
+        except ValueError:
+            raise ValidationError("Datas inválidas.", "from")
+        if len(request.args.get("to") or "") == 10:
+            end += datetime.timedelta(days=1)
+        if end <= start or (end - start).days > 31:
+            raise ValidationError("Escolha um período de até 31 dias.", "from")
+    rows = db.execute(
+        "SELECT lat, lng, speed_kmh, recorded_at, source FROM gps_positions WHERE vehicle_id=? AND recorded_at>=? AND recorded_at<?"
+        + booking_filter + " ORDER BY recorded_at ASC LIMIT 20000",
+        [vid, start.strftime("%Y-%m-%d %H:%M:%S"), end.strftime("%Y-%m-%d %H:%M:%S"), *params]).fetchall()
+    points = [row_to_dict(r) for r in rows]
+    summary = gps_track_summary(points)
+    if len(points) > 3000:                     # reduz para o mapa, mantendo o primeiro e o último ponto
+        step = len(points) / 3000
+        points = [points[int(i * step)] for i in range(3000)] + [points[-1]]
+    return jsonify({"points": [{k: p[k] for k in ("lat", "lng", "speed_kmh", "recorded_at")} for p in points],
+                    "summary": summary, "from": start.strftime("%Y-%m-%d %H:%M"), "to": end.strftime("%Y-%m-%d %H:%M")})
+
+
+@app.get("/api/gps/geofences")
+@require_roles("admin", "operador")
+def list_geofences():
+    db = get_db()
+    q = "SELECT gf.*, v.name AS vehicle_name, v.plate FROM geofences gf LEFT JOIN vehicles v ON v.id=gf.vehicle_id WHERE gf.active=1"
+    rows = db.execute(q + " ORDER BY gf.id DESC").fetchall() if g.current_user["role"] == "admin" else \
+        db.execute(q + " AND gf.owner_id=? ORDER BY gf.id DESC", (fleet_owner_id(),)).fetchall()
+    return jsonify({"geofences": [row_to_dict(r) | {"alert_label": GEOFENCE_ALERTS[r["alert_on"]]} for r in rows],
+                    "alert_options": GEOFENCE_ALERTS})
+
+
+@app.post("/api/gps/geofences")
+@require_roles("admin", "operador")
+def create_geofence():
+    """Zona circular (centro + raio). Alerta a equipa quando um veículo entra/sai, com base em posições reais."""
+    data = request.get_json(force=True, silent=True) or {}
+    name = clean_text(data.get("name"), 60)
+    if not name or len(name) < 3:
+        raise ValidationError("Dê um nome à zona, ex: Cidade de Maputo.", "name")
+    coords = gps_valid_coords(data.get("center_lat"), data.get("center_lng"))
+    if not coords:
+        raise ValidationError("Escolha o centro da zona no mapa.", "center_lat")
+    radius = v_number(data.get("radius_m"), "radius_m", "o raio (metros)", 50, 500000, integer=True)
+    alert_on = data.get("alert_on") or "saida"
+    if alert_on not in GEOFENCE_ALERTS:
+        raise ValidationError("Escolha quando avisar.", "alert_on")
+    db = get_db()
+    owner_id, vid = fleet_owner_id() if g.current_user["role"] != "admin" else None, None
+    if data.get("vehicle_id"):
+        v, err = _fleet_vehicle(db, int(data["vehicle_id"]))
+        if err:
+            return err
+        vid, owner_id = v["id"], v["owner_id"]
+    if owner_id is None:
+        raise ValidationError("Escolha o veículo.", "vehicle_id")
+    cur = db.execute("INSERT INTO geofences (owner_id, vehicle_id, name, center_lat, center_lng, radius_m, alert_on, created_by) "
+                     "VALUES (?,?,?,?,?,?,?,?)", (owner_id, vid, name, coords[0], coords[1], radius, alert_on, g.current_user["id"]))
+    db.commit()
+    log_action(g.current_user["id"], "zona_criada", f"id={cur.lastrowid} raio={radius}")
+    return jsonify({"id": cur.lastrowid}), 201
+
+
+@app.delete("/api/gps/geofences/<int:gid>")
+@require_roles("admin", "operador")
+def delete_geofence(gid):
+    db = get_db()
+    gf = db.execute("SELECT * FROM geofences WHERE id=? AND active=1", (gid,)).fetchone()
+    if not gf or (g.current_user["role"] != "admin" and gf["owner_id"] != fleet_owner_id()):
+        return jsonify({"error": "Zona não encontrada."}), 404
+    db.execute("UPDATE geofences SET active=0 WHERE id=?", (gid,))     # o histórico de alertas mantém-se
+    db.commit()
+    log_action(g.current_user["id"], "zona_removida", f"id={gid}")
+    return jsonify({"ok": True})
+
+
+@app.get("/api/gps/alerts")
+@require_roles("admin", "operador")
+def list_gps_alerts():
+    db = get_db()
+    q = ("SELECT e.id, e.event, e.created_at, e.booking_id, gf.name AS zone, v.name AS vehicle_name, v.plate "
+         "FROM geofence_events e JOIN geofences gf ON gf.id=e.geofence_id JOIN vehicles v ON v.id=e.vehicle_id")
+    rows = db.execute(q + " ORDER BY e.id DESC LIMIT 100").fetchall() if g.current_user["role"] == "admin" else \
+        db.execute(q + " WHERE gf.owner_id=? ORDER BY e.id DESC LIMIT 100", (fleet_owner_id(),)).fetchall()
+    return jsonify([row_to_dict(r) for r in rows])
+
+
+@app.get("/api/admin/gps/setup")
+@require_roles("admin")
+def admin_gps_setup():
+    """Instruções para ligar um servidor Traccar (sem nunca devolver o segredo)."""
+    base = (PUBLIC_BASE_URL or request.host_url).rstrip("/")
+    db = get_db()
+    return jsonify({"traccar_enabled": bool(TRACCAR_WEBHOOK_SECRET),
+                    "forward_url": f"{base}/api/integrations/traccar/positions?token=<TRACCAR_WEBHOOK_SECRET>",
+                    "retention_days": GPS_RETENTION_DAYS, "stale_minutes": GPS_STALE_MINUTES,
+                    "devices": db.execute("SELECT COUNT(*) c FROM gps_devices WHERE status='ativo'").fetchone()["c"],
+                    "positions_24h": db.execute("SELECT COUNT(*) c FROM gps_positions WHERE received_at >= ?",
+                                                ((datetime.datetime.utcnow() - datetime.timedelta(hours=24)).strftime(
+                                                    "%Y-%m-%d %H:%M:%S"),)).fetchone()["c"]})
 
 
 # ---------------------------------------------------------------------------

@@ -47,6 +47,7 @@ from werkzeug.middleware.proxy_fix import ProxyFix
 from services.recommendation import (CriteriaError, parse_criteria, recommend as smartmatch_recommend,
                                      load_weights as smartmatch_weights)
 from services.fleet import vehicle_stats as fleet_vehicle_stats, totals as fleet_totals
+from services.nl_parser import FIELD_LABELS as NL_FIELD_LABELS, interpret as nl_interpret
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 DB_PATH = os.path.join(BASE_DIR, "ridematch.db")  # só usado com ALLOW_SQLITE=1 (testes rápidos)
@@ -2533,14 +2534,62 @@ def smartmatch():
     result = smartmatch_recommend(criteria, [public_vehicle_dict(r) for r in rows], busy,
                                   deposit_days=DEPOSIT_DAYS, weights=SMARTMATCH_WEIGHTS)
     viewer = current_user()
+    source = data.get("source") if data.get("source") in ("form", "texto-ia", "texto-regras") else "form"
     db.execute(
         "INSERT INTO smartmatch_requests (user_id, source, criteria, recommended_ids, possible_ids, recommended_count) "
         "VALUES (?,?,?,?,?,?)",
-        (viewer["id"] if viewer is not None else None, "form", json.dumps(criteria, ensure_ascii=False),
+        (viewer["id"] if viewer is not None else None, source, json.dumps(criteria, ensure_ascii=False),
          ",".join(str(it["vehicle"]["id"]) for it in result["recommended"]),
          ",".join(str(it["vehicle"]["id"]) for it in result["possible"]), len(result["recommended"])))
     db.commit()
     return jsonify({"criteria": criteria, **result})
+
+
+# ---------------------------------------------------------------------------
+# SmartMatch em linguagem natural (Fase 4). A IA só interpreta o texto; os veículos, preços e
+# disponibilidade vêm sempre do motor de regras acima. Sem ANTHROPIC_API_KEY usa-se o interpretador
+# de regras em português — a pesquisa nunca depende da IA.
+# ---------------------------------------------------------------------------
+AI_ENABLED = bool(os.environ.get("ANTHROPIC_API_KEY")) and os.environ.get("AI_DISABLED") != "1"
+AI_REQUESTS_PER_HOUR = int(os.environ.get("AI_REQUESTS_PER_HOUR", "20"))    # por IP (controlo de custos)
+AI_DAILY_LIMIT = int(os.environ.get("AI_DAILY_LIMIT", "500"))               # por processo
+_ai_usage = {"day": None, "count": 0, "ips": {}}
+_ai_lock = threading.Lock()
+
+
+def _ai_quota_ok(ip):
+    now = time.time()
+    with _ai_lock:
+        today = datetime.date.today().isoformat()
+        if _ai_usage["day"] != today:
+            _ai_usage.update(day=today, count=0, ips={})
+        hits = [t for t in _ai_usage["ips"].get(ip, []) if t > now - 3600]
+        if _ai_usage["count"] >= AI_DAILY_LIMIT or len(hits) >= AI_REQUESTS_PER_HOUR:
+            _ai_usage["ips"][ip] = hits
+            return False
+        hits.append(now)
+        _ai_usage["ips"][ip] = hits
+        _ai_usage["count"] += 1
+        return True
+
+
+@app.post("/api/smartmatch/interpret")
+def smartmatch_interpret():
+    """Aberto a visitantes: transforma o pedido escrito em critérios para o cliente confirmar."""
+    data = request.get_json(force=True, silent=True) or {}
+    text = " ".join(str(data.get("text") or "").split())
+    if len(text) < 8:
+        raise ValidationError("Descreva o que precisa numa frase, ex: 8 pessoas de Maputo para Xai-Xai no sábado, 2 dias, com motorista.", "text")
+    if len(text) > 600:
+        raise ValidationError("Escreva no máximo 600 caracteres.", "text")
+    use_ai = AI_ENABLED and _ai_quota_ok(request.remote_addr or "desconhecido")
+    result = nl_interpret(text, provinces=PROVINCIAS, use_ai=use_ai)
+    if result["ai_error"]:
+        log.warning("SmartMatch IA indisponível (%s) — usado o interpretador de regras", result["ai_error"])
+    return jsonify({"fields": result["fields"], "missing": result["missing"],
+                    "missing_labels": [NL_FIELD_LABELS[f] for f in result["missing"]],
+                    "assumptions": result["assumptions"], "understood": result["understood"],
+                    "source": "texto-" + result["source"], "ai_enabled": AI_ENABLED})
 
 
 @app.get("/api/vehicles/<int:vid>/availability")
@@ -4024,7 +4073,8 @@ def public_config():
                     "google_client_id": GOOGLE_CLIENT_ID,
                     "manual_payment_instructions": MANUAL_PAYMENT_INSTRUCTIONS if PAYMENT_MODE == "manual" else None,
                     "delivery_fee": DELIVERY_FEE, "deposit_days": DEPOSIT_DAYS,
-                    "pending_booking_hours": PENDING_BOOKING_HOURS, "owner_response_hours": OWNER_RESPONSE_HOURS})
+                    "pending_booking_hours": PENDING_BOOKING_HOURS, "owner_response_hours": OWNER_RESPONSE_HOURS,
+                    "ai_enabled": AI_ENABLED})
 
 
 @app.get("/healthz")

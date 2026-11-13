@@ -111,3 +111,41 @@ def test_migracao_mantem_categorias_novas(client, minibus_id):
     cat = db.execute("SELECT category FROM vehicles WHERE id=?", (minibus_id,)).fetchone()["category"]
     db.close()
     assert cat == "minibus"
+
+
+def test_pedido_escrito_interpretado_sem_ia_e_pesquisado(client, minibus_id):
+    """Fase 4: sem ANTHROPIC_API_KEY o texto é interpretado pelas regras e a pesquisa usa o mesmo motor."""
+    assert client.get("/api/config").get_json()["ai_enabled"] is False
+    r = client.post("/api/smartmatch/interpret", json={"text": "curto"})
+    assert r.status_code == 400 and r.get_json()["field"] == "text"
+    r = client.post("/api/smartmatch/interpret", json={
+        "text": f"Preciso de transportar oito funcionários de Maputo para Xai-Xai de {d(15)[8:10].lstrip('0')}/"
+                f"{d(15)[5:7]} a {d(17)[8:10].lstrip('0')}/{d(17)[5:7]}, com bagagem e motorista."})
+    body = r.get_json()
+    assert r.status_code == 200 and body["source"] == "texto-regras" and body["missing"] == []
+    f = body["fields"]
+    assert f["passengers"] == 8 and f["driver"] == "com" and f["province"] == "Maputo Cidade"
+    assert (f["start_date"], f["end_date"]) == (d(15), d(17)) and body["understood"] and body["assumptions"]
+    res = client.post("/api/smartmatch", json={**f, "source": body["source"]}).get_json()
+    assert minibus_id in [it["vehicle"]["id"] for it in res["recommended"] + res["possible"]]
+    assert all(it["vehicle"]["seats"] >= 8 for it in res["recommended"] + res["possible"])
+    db = client.app_module._raw_connect()
+    assert db.execute("SELECT COUNT(*) c FROM smartmatch_requests WHERE source='texto-regras'").fetchone()["c"] >= 1
+    db.close()
+    partial = client.post("/api/smartmatch/interpret", json={"text": "quero um carro para passear"}).get_json()
+    assert "passengers" in partial["missing"] and "quantas pessoas vão" in partial["missing_labels"]
+
+
+def test_ia_falha_volta_as_regras_e_respeita_limite(client, monkeypatch):
+    mod = client.app_module
+    monkeypatch.setattr(mod, "AI_ENABLED", True)
+    monkeypatch.setattr(mod, "AI_REQUESTS_PER_HOUR", 1)
+    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)       # sem chave real: o cliente da IA falha logo
+    calls = []
+    real = mod.nl_interpret
+    monkeypatch.setattr(mod, "nl_interpret", lambda *a, **kw: calls.append(kw["use_ai"]) or real(*a, **kw))
+    mod._ai_usage.update(day=None)
+    for _ in range(2):
+        r = client.post("/api/smartmatch/interpret", json={"text": "4 pessoas amanhã por 2 dias em Maputo"})
+        assert r.status_code == 200 and r.get_json()["source"] == "texto-regras"
+    assert calls == [True, False]                                  # 2.º pedido na mesma hora já não usa a IA

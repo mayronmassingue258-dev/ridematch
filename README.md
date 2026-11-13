@@ -30,6 +30,22 @@ motorista, tipo de estrada, carga e orçamento — e recebe veículos **reais** 
 Visitantes podem pesquisar a frota e usar o SmartMatch **sem conta**; o login só é pedido ao reservar e,
 depois de entrar, a reserva continua com as datas e a opção de motorista já preenchidas.
 
+### Pedido escrito (Fase 4)
+
+No topo de *Encontrar veículo* o cliente pode escrever o pedido, ex: *"8 funcionários de Maputo para Xai-Xai no
+sábado, 2 dias, com bagagem e motorista"*. O texto é convertido em critérios (finalidade, pessoas, datas, origem,
+destino, motorista, malas, carga, terreno, orçamento, caixa automática), mostrados ao cliente em "Entendi: …"
+para confirmar, e o formulário fica preenchido. Se faltar algo obrigatório, os campos em falta ficam assinalados;
+se estiver completo, a pesquisa corre logo — sempre com o mesmo validador e o mesmo motor de regras.
+
+- **Sem `ANTHROPIC_API_KEY`:** interpretação por regras em português (`services/nl_parser.py`) — funciona sempre.
+- **Com `ANTHROPIC_API_KEY`:** a API da Anthropic (`AI_MODEL`, por defeito `claude-opus-5-5`, esforço baixo, saída
+  JSON com esquema fixo) interpreta o texto; o que a IA deixar vazio é completado pelas regras. Qualquer falha,
+  recusa ou limite atingido volta às regras sem erro para o cliente. A IA nunca vê o catálogo nem escolhe
+  veículos, preços ou disponibilidade, e o texto do cliente é tratado como dados (não como instruções).
+- **Custos:** `AI_REQUESTS_PER_HOUR` por IP (20) e `AI_DAILY_LIMIT` por processo (500). O texto do pedido não é
+  guardado; em `smartmatch_requests` fica só a origem (`texto-ia` / `texto-regras`) e os critérios.
+
 ## RideMatch Owner — gestão para Donos
 
 - **Painel:** veículos disponíveis hoje, em viagem, pedidos à espera de resposta, levantamentos e

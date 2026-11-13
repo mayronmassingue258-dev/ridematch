@@ -143,6 +143,14 @@
   .contract-check{display:flex; align-items:flex-start; gap:8px; margin-top:14px; font-size:13px;} .contract-check a{color:var(--azure-600); font-weight:600;}
   .acc-grid{display:grid; grid-template-columns:repeat(auto-fit, minmax(170px,1fr)); gap:4px 12px; font-size:13px; margin-top:4px;}
   .acc-grid label{display:flex; align-items:center; gap:6px;}
+  .sm-nl{margin-bottom:16px;} .sm-nl-row{display:flex; gap:10px; align-items:flex-start;} .sm-nl-row textarea{flex:1; resize:vertical; font-family:inherit; font-size:14px;}
+  .sm-nl-row .btn-primary{white-space:nowrap; padding:12px 18px;}
+  @media (max-width:600px){ .sm-nl-row{flex-direction:column;} .sm-nl-row .btn-primary{width:100%;} }
+  .sm-nl-examples{display:flex; flex-wrap:wrap; gap:6px; margin-top:8px;}
+  .chip{display:inline-flex; padding:5px 10px; border-radius:999px; background:var(--surface-2); color:var(--text-soft); font-size:12px; border:1px solid var(--border); cursor:pointer;}
+  .chip.static{cursor:default; background:var(--ok-bg); color:var(--ok); border-color:transparent; font-weight:600; margin:2px 4px 2px 0;}
+  .sm-nl-result{margin-top:12px; padding:12px 14px; border-radius:10px; background:var(--surface-2); font-size:13.5px;}
+  .sm-nl-missing{margin-top:6px; color:var(--warn); font-size:13px;}
   .review-stars{color:var(--warn); font-weight:700; font-size:13px;}
   .compare-table{width:100%; border-collapse:collapse; font-size:13px;}
   .compare-table th, .compare-table td{padding:9px 10px; border-bottom:1px solid var(--border); text-align:left;}
@@ -1720,6 +1728,7 @@ RENDERERS.smartmatch = async (el)=>{
   el.innerHTML = `
   <div class="sectionhead"><div><h2>Encontre o veículo certo</h2>
     <p>Diga-nos o que precisa — recomendamos veículos reais, livres nas suas datas, e explicamos porquê.</p></div></div>
+  ${smNlHtml()}
   <div class="sm-layout">
     <form class="card sm-form" id="smForm" novalidate>
       <label class="field-label" style="margin-top:0;">Para que precisa do veículo?</label>
@@ -1771,8 +1780,10 @@ RENDERERS.smartmatch = async (el)=>{
     const end = form.querySelector('#sm_end');
     if(e.target.value){ const n = new Date(e.target.value); n.setDate(n.getDate()+1); end.min = n.toISOString().slice(0,10); if(end.value && end.value<=e.target.value) end.value = end.min; }
   };
+  bindSmNl(el);
   form.onsubmit = async (ev)=>{
     ev.preventDefault();
+    const source = window.__smart.pendingSource || 'form'; window.__smart.pendingSource = null;
     const errBox = form.querySelector('#sm_error'); errBox.classList.add('hidden');
     const val = id => form.querySelector('#'+id).value.trim();
     const pax = parseInt(val('sm_passengers'));
@@ -1788,7 +1799,7 @@ RENDERERS.smartmatch = async (el)=>{
       destination: val('sm_destination'), driver: segVal.driver, terrain: segVal.terrain,
       cargo_kg: ['carga','obra'].includes(purpose) ? (parseInt(val('sm_cargo'))||0) : 0,
       budget: val('sm_budget') || null, budget_strict: form.querySelector('#sm_budget_strict').checked,
-      automatic_only: segVal.driver!=='com' && form.querySelector('#sm_auto').checked};
+      automatic_only: segVal.driver!=='com' && form.querySelector('#sm_auto').checked, source};
     const btn = form.querySelector('#smSubmit'); btn.disabled = true; btn.textContent = 'A procurar…';
     try{
       const r = await api('/api/smartmatch', {method:'POST', body:JSON.stringify(payload)});
@@ -1802,7 +1813,57 @@ RENDERERS.smartmatch = async (el)=>{
     btn.disabled = false; btn.textContent = 'Encontrar veículos';
   };
   if(window.__smart.result) renderSmartResults(el.querySelector('#smResults'));
+  const nl = window.__smart.nl;
+  if(nl && nl.justApplied){
+    nl.justApplied = false;
+    const ids = {purpose:'smPurposes', passengers:'sm_passengers', start_date:'sm_start', end_date:'sm_end'};
+    if(nl.missing.length){ nl.missing.forEach((f,i)=> markInvalid(form.querySelector('#'+ids[f]), null, i===0)); }
+    else { window.__smart.pendingSource = nl.source; form.requestSubmit(); }
+  }
 };
+
+/* ---------- SmartMatch: pedido escrito em linguagem natural (Fase 4) ---------- */
+const SM_NL_EXAMPLES = [
+  'Preciso de transportar 8 funcionários de Maputo para Xai-Xai no sábado, durante 2 dias, com bagagem e motorista.',
+  'Fim de semana em família no Bilene, somos 5, eu conduzo, caixa automática.',
+  'Mudança de 1 tonelada da Matola para a Beira de 20 a 22 de dezembro, até 30 mil MT.',
+];
+function smNlHtml(){
+  const nl = window.__smart.nl;
+  return `<div class="card sm-nl">
+    <label class="field-label" for="sm_text" style="margin-top:0;">Descreva o que precisa, por palavras suas</label>
+    <div class="sm-nl-row"><textarea class="input" id="sm_text" rows="2" maxlength="600" placeholder="Ex: ${esc(SM_NL_EXAMPLES[0])}">${esc(nl ? nl.text : '')}</textarea>
+      <button class="btn-primary" id="sm_nl_go" type="button">Interpretar</button></div>
+    <div class="sm-nl-examples">${SM_NL_EXAMPLES.map((x,i)=>`<button type="button" class="chip" data-i="${i}">${esc(x.length>58 ? x.slice(0,56)+'…' : x)}</button>`).join('')}</div>
+    <div id="sm_nl_error" class="auth-error hidden"></div>
+    ${nl ? `<div class="sm-nl-result"><div><b>Entendi:</b> ${nl.understood.length ? nl.understood.map(u=>`<span class="chip static">${esc(u)}</span>`).join('') : 'nada de concreto ainda.'}</div>
+      ${nl.assumptions.map(a=>`<div class="sub" style="margin:4px 0 0;">${esc(a)} Pode alterar no formulário.</div>`).join('')}
+      ${nl.missing.length ? `<div class="sm-nl-missing">Falta indicar: <b>${esc(nl.missing_labels.join(', '))}</b> — complete no formulário abaixo.</div>`
+        : `<div class="sub" style="margin:6px 0 0;">Confirme ou ajuste os critérios no formulário; os resultados vêm só do catálogo real.</div>`}
+      <div class="sub" style="margin:6px 0 0;">${nl.source==='texto-ia' ? 'Interpretado com IA.' : 'Interpretado automaticamente.'}</div></div>` : ''}
+  </div>`;
+}
+function bindSmNl(el){
+  const box = el.querySelector('#sm_text');
+  el.querySelectorAll('.sm-nl-examples .chip').forEach(b=> b.onclick = ()=>{ box.value = SM_NL_EXAMPLES[+b.dataset.i]; box.focus(); });
+  box.addEventListener('keydown', e=>{ if(e.key==='Enter' && !e.shiftKey){ e.preventDefault(); el.querySelector('#sm_nl_go').click(); } });
+  el.querySelector('#sm_nl_go').onclick = async ()=>{
+    const errBox = el.querySelector('#sm_nl_error'); errBox.classList.add('hidden');
+    const text = box.value.trim();
+    if(firstError([[text.length>=8 ? null : 'Descreva o que precisa numa frase.', 'sm_text']], errBox, el)) return;
+    const btn = el.querySelector('#sm_nl_go'); btn.disabled = true; btn.textContent = 'A interpretar…';
+    try{
+      const r = await api('/api/smartmatch/interpret', {method:'POST', body:JSON.stringify({text})});
+      const f = r.fields;
+      window.__smart = {criteria: {purpose: f.purpose||'', passengers: f.passengers ?? '', luggage: f.luggage||0,
+          start_date: f.start_date||'', end_date: f.end_date||'', province: f.province||'', city: f.city||'',
+          destination: f.destination||'', driver: f.driver||'indiferente', terrain: f.terrain||'asfalto',
+          cargo_kg: f.cargo_kg||0, budget: f.budget||'', budget_strict: !!f.budget_strict, automatic_only: !!f.automatic_only},
+        result: null, nl: {...r, text, justApplied: true}};
+      await RENDERERS.smartmatch(el);
+    }catch(err){ showFormError(errBox, err, {text:'sm_text'}, el); btn.disabled = false; btn.textContent = 'Interpretar'; }
+  };
+}
 
 function smIntroHtml(){
   return `<div class="card sm-intro">

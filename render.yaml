@@ -28,6 +28,8 @@ services:
         value: /var/data
       - key: GOOGLE_CLIENT_ID
         sync: false          # opcional: botão "Continuar com Google" (ver DEPLOY.md secção 9)
+      - key: ANTHROPIC_API_KEY
+        sync: false          # opcional: liga a interpretação por IA no SmartMatch (sem chave usa as regras em português)
       - key: MANUAL_PAYMENT_INSTRUCTIONS
         sync: false          # ex: "Envie o valor por M-Pesa para 84 000 0000 (RideMatch Lda) e escreva o código da SMS."
       # Emails reais (obrigatório para a recuperação de senha funcionar) — preencha em Environment:

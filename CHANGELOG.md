@@ -1,5 +1,22 @@
 # Changelog
 
+## RideMatch 2.0 — Fase 4: SmartMatch com pedido escrito (Novembro 2026)
+
+**Novo**
+- Caixa "Descreva o que precisa" no SmartMatch: o pedido em português é convertido em critérios, mostrados
+  em "Entendi: …" com os pressupostos assumidos, e a pesquisa corre com o mesmo motor de regras.
+- Interpretador por regras em português (sempre ativo): números por extenso, datas relativas e intervalos,
+  fim de semana, cidades → província, origem/destino, motorista, malas, toneladas/kg, 4x4, orçamento por dia.
+- IA opcional (API da Anthropic) com saída JSON estruturada, fallback automático do modelo em caso de recusa,
+  limites de uso por IP e por dia, e regresso às regras em qualquer falha.
+- `GET /api/config` indica `ai_enabled`; `POST /api/smartmatch/interpret` (aberto a visitantes).
+
+**Dependências:** `anthropic==2.8.0` (só é usada com `ANTHROPIC_API_KEY`).
+
+**Base de dados:** sem alterações (apenas novos valores em `smartmatch_requests.source`).
+
+**Testes:** +12 do interpretador (sem rede, IA simulada) e +2 de integração.
+
 ## RideMatch 2.0 — Fase 3: RideMatch Trust (Novembro 2026)
 
 **Novo**

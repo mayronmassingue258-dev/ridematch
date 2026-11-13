@@ -1,5 +1,24 @@
 # Changelog
 
+## RideMatch 2.0 — Fase 5: GPS (Novembro 2026)
+
+**Novo**
+- Histórico de posições, com filtro de pontos repetidos e retenção configurável.
+- Dispositivos GPS associados a veículos (IMEI / Identifier do Traccar), com estado online/offline.
+- Entrada de posições do Traccar (`POST /api/integrations/traccar/positions`, protegida por segredo partilhado).
+- Zonas circulares com alertas de entrada/saída para a equipa e histórico de alertas.
+- Trajeto por período no mapa, com distância, duração e velocidade máxima a partir dos pontos reais.
+- Ecrã Localização renovado (mapa da frota, sinal atrasado, dispositivos, zonas, alertas; instruções Traccar no Admin).
+- O cliente vê o percurso da sua viagem no mapa da reserva.
+
+**Correções**
+- A posição enviada pelo telemóvel passa a ser validada (antes aceitava qualquer valor).
+
+**Base de dados (migração automática, só aditiva):** tabelas `gps_devices`, `gps_positions`, `geofences`,
+`geofence_states`, `geofence_events`. A última posição continua em `vehicles.lat/lng`.
+
+**Testes:** +7 de lógica GPS e +7 de integração (Traccar, zonas, trajetos, privacidade, retenção).
+
 ## RideMatch 2.0 — Fase 4: SmartMatch com pedido escrito (Novembro 2026)
 
 **Novo**

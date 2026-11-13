@@ -151,6 +151,9 @@
   .chip.static{cursor:default; background:var(--ok-bg); color:var(--ok); border-color:transparent; font-weight:600; margin:2px 4px 2px 0;}
   .sm-nl-result{margin-top:12px; padding:12px 14px; border-radius:10px; background:var(--surface-2); font-size:13.5px;}
   .sm-nl-missing{margin-top:6px; color:var(--warn); font-size:13px;}
+  .gps-grid{display:grid; grid-template-columns:1fr 1fr; gap:16px;} @media (max-width:900px){ .gps-grid{grid-template-columns:1fr;} }
+  .gps-add{margin-top:12px; border-top:1px solid var(--border); padding-top:10px;} .gps-add summary{cursor:pointer; font-weight:600; font-size:13.5px; color:var(--azure-600);}
+  .code-box{white-space:pre-wrap; word-break:break-all; font-size:12px; padding:10px 12px; border-radius:8px; background:var(--surface-2); border:1px solid var(--border);}
   .review-stars{color:var(--warn); font-weight:700; font-size:13px;}
   .compare-table{width:100%; border-collapse:collapse; font-size:13px;}
   .compare-table th, .compare-table td{padding:9px 10px; border-bottom:1px solid var(--border); text-align:left;}
@@ -1489,7 +1492,7 @@ async function setView(view){
   state.view = view;
   setActiveNav(view);
   if(window.__viewRefreshTimer){ clearInterval(window.__viewRefreshTimer); window.__viewRefreshTimer = null; }
-  const titles = {smartmatch:"Encontrar veículo", dashboard:"Painel", profitability:"Rentabilidade", overview:"Visão geral", vehicles:"Frota de veículos", bookings:"Reservas", calendar:"Calendário de ocupação", maintenance:"Manutenção da frota", customers:"Clientes", operators:"Donos", payouts:"Levantamentos", wallet:"A minha carteira", fines:"Multas & infrações", payments:"Pagamentos", coupons:"Cupões & descontos", messages:"Mensagens", emails:"Registo de emails", reviews:"Avaliações", location:"Localização em tempo real", security:"Segurança & auditoria", docrules:"Regras de documentos", team:"Equipa da empresa", verifications:"Verificação de documentos", appeals:"Contestações", contract:"Modelo de contrato", browse:"Veículos disponíveis", mybookings:"Minhas reservas", myfines:"Minhas multas", profile:"Perfil"};
+  const titles = {smartmatch:"Encontrar veículo", dashboard:"Painel", profitability:"Rentabilidade", overview:"Visão geral", vehicles:"Frota de veículos", bookings:"Reservas", calendar:"Calendário de ocupação", maintenance:"Manutenção da frota", customers:"Clientes", operators:"Donos", payouts:"Levantamentos", wallet:"A minha carteira", fines:"Multas & infrações", payments:"Pagamentos", coupons:"Cupões & descontos", messages:"Mensagens", emails:"Registo de emails", reviews:"Avaliações", location:"Localização da frota", security:"Segurança & auditoria", docrules:"Regras de documentos", team:"Equipa da empresa", verifications:"Verificação de documentos", appeals:"Contestações", contract:"Modelo de contrato", browse:"Veículos disponíveis", mybookings:"Minhas reservas", myfines:"Minhas multas", profile:"Perfil"};
   if(isDriver()) titles.bookings = "As minhas viagens";
   if(isTeamMember()) titles.profile = "O meu perfil";
   const pt = document.getElementById('pageTitle'); if(pt) pt.textContent = titles[view]||"";
@@ -2495,7 +2498,7 @@ window.openVehicleLocation = async (vehicleId)=>{
   <div id="miniMap" style="height:280px;border-radius:12px;margin-top:12px;"></div>
   <button class="btn-ghost" style="width:100%;margin-top:16px;" id="miniMapClose">Fechar</button></div>`;
   document.body.appendChild(backdrop);
-  let __map, __marker;
+  let __map, __marker, __route;
   const closeBtn = backdrop.querySelector('#miniMapClose');
   let __refreshTimer;
   closeBtn.onclick = ()=>{ clearInterval(__refreshTimer); backdrop.remove(); };
@@ -2520,6 +2523,14 @@ window.openVehicleLocation = async (vehicleId)=>{
       } else {
         __marker.setLatLng([loc.lat, loc.lng]);
         __map.panTo([loc.lat, loc.lng]);
+      }
+      if(state.user.role === 'cliente'){
+        const tr = await api(`/api/vehicles/${vehicleId}/track`).catch(()=>null);
+        if(tr && tr.points.length > 1){
+          if(__route) __map.removeLayer(__route);
+          __route = L.polyline(tr.points.map(p=>[p.lat, p.lng]), {color:'#1B54F0', weight:4, opacity:.7}).addTo(__map);
+          backdrop.querySelector('#miniMapFreshness').textContent += ` · ${money(tr.summary.distance_km)} km nesta viagem`;
+        }
       }
     }catch(err){ clearInterval(__refreshTimer); const mm = backdrop.querySelector('#miniMap'); if(mm) mm.outerHTML = `<div class="empty">${esc(err.message)}</div>`; }
   };
@@ -3058,7 +3069,8 @@ window.openShareLocation = (vehicleId, vehicleName)=>{
       async (pos)=>{
         try{
           await api(`/api/vehicles/${vehicleId}/location`, {method:'PUT', body:JSON.stringify({
-            lat: pos.coords.latitude, lng: pos.coords.longitude,
+            lat: pos.coords.latitude, lng: pos.coords.longitude, accuracy: pos.coords.accuracy,
+            speed_ms: pos.coords.speed, heading: pos.coords.heading, recorded_at: new Date(pos.timestamp).toISOString(),
           })});
         }catch(err){ /* falha silenciosa numa atualização isolada — tenta novamente na próxima posição */ }
       },
@@ -4259,53 +4271,188 @@ function openAddFine(bookings){
 }
 
 RENDERERS.location = async (el)=>{
-  const isOwner = state.user.role === 'operador';
-  const loadVehicles = ()=> api('/api/vehicles');  // o servidor já devolve só a frota do Dono
-  const rowHtml = (v)=> `<tr><td><b>${escapeHtml(v.name)}</b> <span class="mono" style="color:var(--text-soft);font-size:12px;">${escapeHtml(v.plate)}</span></td><td>${badge(v.status)}</td>
-    <td class="mono">${v.lat!=null? v.lat.toFixed(4):'—'}</td><td class="mono">${v.lng!=null? v.lng.toFixed(4):'—'}</td>
-    <td class="mono" style="font-size:12px; color:var(--text-soft);">${v.last_location_update? esc(fmtDateTime(v.last_location_update)) : '—'}</td>
-    <td><button class="btn-mini" onclick="openShareLocation(${v.id}, '${jsAttrEscape(v.name)}')">${IC.pin}Partilhar GPS</button></td></tr>`;
-  // O mapa e a tabela só são criados uma vez; o "refresh" seguinte só atualiza o
-  // conteúdo (linhas + posição dos marcadores), sem apagar o mapa — assim não pisca
-  // nem perde o zoom/posição que o utilizador tenha escolhido, e mostra o veículo a
-  // "andar" de verdade, como no Yango.
-  el.innerHTML = `<div class="sectionhead"><div><h2>Localização em tempo real</h2><p>Coordenadas GPS de cada veículo, enviadas pelo telemóvel que está no carro ("Partilhar GPS" — gratuito, sem custos de API). Atualiza-se sozinho a cada 8 segundos.</p></div></div>
-  <div id="vehicleMap"></div>
-  <div class="card"><table><thead><tr><th>Veículo</th><th>Estado</th><th>Latitude</th><th>Longitude</th><th>Última atualização</th><th></th></tr></thead><tbody id="locBody"></tbody></table></div>`;
-  const refresh = async ()=>{
-    const vehicles = await loadVehicles();
-    document.getElementById('locBody').innerHTML = vehicles.map(rowHtml).join('') || `<tr><td colspan="6" class="empty">Sem veículos.</td></tr>`;
-    renderVehicleMap(vehicles);
+  const isAdmin = state.user.role === 'admin';
+  const manage = isAdmin || can('vehicles.manage');
+  const ago = (iso)=>{
+    if(!iso) return 'Sem posição';
+    const mins = Math.max(0, Math.floor((Date.now() - parseServerDate(iso).getTime())/60000));
+    return mins < 1 ? 'agora' : mins < 60 ? `há ${mins} min` : mins < 1440 ? `há ${Math.floor(mins/60)} h` : `há ${Math.floor(mins/1440)} dias`;
   };
-  await refresh();
-  window.__viewRefreshTimer = setInterval(()=>{
-    if(state.view !== 'location') return;
-    refresh().catch(()=>{});
-  }, 8000);
+  el.innerHTML = `<div class="sectionhead"><div><h2>Localização da frota</h2>
+      <p>Só posições reais: do telemóvel que está no carro ("Partilhar GPS") ou de um rastreador ligado ao Traccar. Atualiza a cada 8 segundos.</p></div></div>
+    <div id="vehicleMap"></div>
+    <div class="card"><table><thead><tr><th>Veículo</th><th>Estado</th><th>Fonte</th><th>Última posição</th><th>Velocidade</th><th></th></tr></thead><tbody id="locBody"></tbody></table></div>
+    <div class="gps-grid">
+      <div class="card"><h3 class="card-title">Dispositivos GPS</h3><div id="gpsDevices"><div class="empty">A carregar…</div></div>
+        ${manage ? `<details class="gps-add"><summary>+ Associar rastreador a um veículo</summary>
+          <div class="row-2"><div><label class="field-label">Veículo</label><select class="input" id="dv_vehicle"></select></div>
+            <div><label class="field-label">Tipo</label><select class="input" id="dv_provider"><option value="traccar">Rastreador (Traccar)</option><option value="telemovel">Telemóvel no carro</option></select></div></div>
+          <label class="field-label">Identificador <span>(IMEI ou "Identifier" no Traccar)</span></label><input class="input mono" id="dv_identifier" maxlength="50" placeholder="Ex: 868123456789012">
+          <label class="field-label">Nome <span>(opcional)</span></label><input class="input" id="dv_name" maxlength="60" placeholder="Ex: Rastreador da Hiace">
+          <div id="dv_error" class="auth-error hidden" style="margin-top:10px;"></div>
+          <button class="btn-primary" style="width:100%; margin-top:12px;" id="dv_save">Associar</button></details>` : ''}
+      </div>
+      <div class="card"><h3 class="card-title">Zonas e alertas</h3>
+        <p class="sub">A equipa é avisada quando um veículo entra ou sai de uma zona (com base nas posições reais).</p>
+        <div id="gpsZones"><div class="empty">A carregar…</div></div>
+        ${manage ? `<details class="gps-add" id="zoneAdd"><summary>+ Nova zona</summary>
+          <label class="field-label">Nome</label><input class="input" id="gz_name" maxlength="60" placeholder="Ex: Cidade de Maputo">
+          <div class="row-2"><div><label class="field-label">Veículo</label><select class="input" id="gz_vehicle"></select></div>
+            <div><label class="field-label">Avisar</label><select class="input" id="gz_alert"><option value="saida">Ao sair</option><option value="entrada">Ao entrar</option><option value="ambos">Ao entrar e ao sair</option></select></div></div>
+          <div class="row-2"><div><label class="field-label">Raio (km)</label><input class="input" type="number" min="0.05" step="0.05" id="gz_radius" value="10"></div>
+            <div><label class="field-label">Centro</label><input class="input mono" id="gz_center" readonly placeholder="Clique no mapa"></div></div>
+          <p class="sub" style="margin:6px 0 0;">Clique no mapa para escolher o centro, ou <a href="#" id="gz_usecar">use a posição do veículo escolhido</a>.</p>
+          <div id="gz_error" class="auth-error hidden" style="margin-top:10px;"></div>
+          <button class="btn-primary" style="width:100%; margin-top:12px;" id="gz_save">Criar zona</button></details>` : ''}
+        <h3 style="font-size:14px; margin-top:16px;">Alertas recentes</h3><div id="gpsAlerts"></div>
+      </div>
+    </div>
+    ${isAdmin ? `<div class="card" id="gpsSetup"></div>` : ''}`;
+  let fleet = [], zoneCenter = null, zoneCircle = null;
+  const refresh = async ()=>{
+    const r = await api('/api/gps/fleet'); fleet = r.vehicles;
+    document.getElementById('locBody').innerHTML = fleet.map(v=>`<tr><td><b>${esc((v.marca? v.marca+' ' : '')+v.name)}</b> <span class="mono" style="color:var(--text-soft);font-size:12px;">${esc(v.plate)}</span></td>
+      <td>${badge(v.status)}</td><td>${v.source_label ? esc(v.source_label) : '<span class="sub" style="margin:0;">—</span>'}${v.device?`<br><span class="mono" style="font-size:11.5px;color:var(--text-soft);">${esc(v.device)}</span>`:''}</td>
+      <td>${v.lat!=null ? `${esc(ago(v.last_location_update))}${v.stale?' <span class="badge warn">sem sinal recente</span>':''}` : '<span class="badge neutral">Sem posição</span>'}</td>
+      <td>${v.speed_kmh!=null && !v.stale ? `${Math.round(v.speed_kmh)} km/h` : '—'}</td>
+      <td style="white-space:nowrap;"><button class="btn-mini" onclick="openTrack(${v.id}, '${jsAttrEscape(v.name)}')">Trajeto</button>
+        ${can('location.share') ? `<button class="btn-mini" onclick="openShareLocation(${v.id}, '${jsAttrEscape(v.name)}')">${IC.pin}Partilhar GPS</button>` : ''}</td></tr>`).join('')
+      || `<tr><td colspan="6" class="empty">Sem veículos.</td></tr>`;
+    renderVehicleMap(fleet);
+  };
+  const loadSide = async ()=>{
+    const [devs, zones, alerts] = await Promise.all([api('/api/gps/devices'), api('/api/gps/geofences'), api('/api/gps/alerts')]);
+    el.querySelector('#gpsDevices').innerHTML = devs.devices.length ? devs.devices.map(d=>`<div class="maint-row"><div><b>${esc(d.name || d.provider_label)}</b>
+        <span class="mono" style="font-size:12px;"> ${esc(d.identifier)}</span><br><span style="font-size:12.5px;color:var(--text-soft);">${esc(d.vehicle_name||'—')} ${esc(d.plate||'')} · ${esc(d.provider_label)}
+        · ${d.last_seen_at ? 'último sinal '+esc(ago(d.last_seen_at)) : 'ainda sem sinal'}</span></div>
+      <div style="white-space:nowrap;">${d.status==='ativo' ? (d.online?'<span class="badge ok">Online</span>':'<span class="badge neutral">Offline</span>') : '<span class="badge danger">Desativado</span>'}
+        ${manage ? `<button class="btn-mini" onclick="toggleGpsDevice(${d.id}, '${d.status==='ativo'?'inativo':'ativo'}')">${d.status==='ativo'?'Desativar':'Reativar'}</button>` : ''}</div></div>`).join('')
+      : `<p class="sub">Nenhum rastreador associado. ${devs.traccar_enabled ? '' : 'A ligação ao Traccar ainda não foi ativada pela RideMatch — até lá use "Partilhar GPS" no telemóvel do carro.'}</p>`;
+    el.querySelector('#gpsZones').innerHTML = zones.geofences.length ? zones.geofences.map(z=>`<div class="maint-row"><div><b>${esc(z.name)}</b><br>
+        <span style="font-size:12.5px;color:var(--text-soft);">${z.vehicle_name ? esc(z.vehicle_name+' '+z.plate) : 'Toda a frota'} · raio ${money(z.radius_m/1000)} km · avisa ${esc(z.alert_label)}</span></div>
+        ${manage ? `<button class="btn-mini danger" onclick="deleteGeofence(${z.id})">Remover</button>` : ''}</div>`).join('') : '<p class="sub">Ainda não criou zonas.</p>';
+    el.querySelector('#gpsAlerts').innerHTML = alerts.length ? alerts.slice(0, 12).map(a=>`<div class="maint-row"><span><b>${esc(a.vehicle_name)}</b> ${a.event==='saida'?'saiu da':'entrou na'} zona "${esc(a.zone)}"${a.booking_id?` · reserva #${a.booking_id}`:''}</span>
+        <span class="sub" style="margin:0;">${esc(fmtDateTime(a.created_at))}</span></div>`).join('') : '<p class="sub">Sem alertas.</p>';
+    if(manage){
+      const opts = fleet.map(v=>`<option value="${v.id}">${esc((v.marca? v.marca+' ' : '')+v.name+' · '+v.plate)}</option>`).join('');
+      el.querySelector('#dv_vehicle').innerHTML = opts;
+      el.querySelector('#gz_vehicle').innerHTML = (isAdmin ? '' : '<option value="">Toda a frota</option>') + opts;
+    }
+    if(isAdmin){
+      const s = await api('/api/admin/gps/setup');
+      el.querySelector('#gpsSetup').innerHTML = `<h3 class="card-title">Integração Traccar</h3>
+        <p>${s.traccar_enabled ? '<span class="badge ok">Ativa</span>' : '<span class="badge neutral">Desligada</span> — defina <code>TRACCAR_WEBHOOK_SECRET</code> no servidor para a ativar.'}
+          · ${s.devices} rastreadores ativos · ${s.positions_24h} posições nas últimas 24 h · histórico guardado ${s.retention_days} dias.</p>
+        <p class="sub">No ficheiro <code>traccar.xml</code> do servidor Traccar:</p>
+        <pre class="code-box">&lt;entry key='forward.enable'&gt;true&lt;/entry&gt;
+&lt;entry key='forward.json'&gt;true&lt;/entry&gt;
+&lt;entry key='forward.url'&gt;${esc(s.forward_url)}&lt;/entry&gt;</pre>
+        <p class="sub">Substitua &lt;TRACCAR_WEBHOOK_SECRET&gt; pelo segredo configurado (nunca é mostrado aqui). Depois, cada Dono associa o rastreador ao veículo pelo IMEI/Identifier.</p>`;
+    }
+  };
+  await refresh(); await loadSide();
+  if(manage){
+    el.querySelector('#dv_save').onclick = async ()=>{
+      const errBox = el.querySelector('#dv_error'); errBox.classList.add('hidden');
+      const identifier = el.querySelector('#dv_identifier').value.trim();
+      if(firstError([[/^[A-Za-z0-9_.:-]{4,50}$/.test(identifier) ? null : 'Indique o IMEI ou o Identifier do Traccar (4 a 50 letras/números).', 'dv_identifier']], errBox, el)) return;
+      try{ await api('/api/gps/devices', {method:'POST', body:JSON.stringify({vehicle_id:+el.querySelector('#dv_vehicle').value, provider:el.querySelector('#dv_provider').value,
+          identifier, name:el.querySelector('#dv_name').value})});
+        toast('Rastreador associado.'); el.querySelector('#dv_identifier').value=''; el.querySelector('#dv_name').value=''; loadSide(); refresh(); }
+      catch(err){ showFormError(errBox, err, {identifier:'dv_identifier', vehicle_id:'dv_vehicle', provider:'dv_provider'}, el); }
+    };
+    const setCenter = (lat, lng)=>{
+      zoneCenter = [lat, lng]; el.querySelector('#gz_center').value = `${lat.toFixed(5)}, ${lng.toFixed(5)}`;
+      el.querySelector('#gz_center').classList.remove('invalid');
+      if(typeof L !== 'undefined' && __map){
+        const r = (parseFloat(el.querySelector('#gz_radius').value)||1)*1000;
+        if(zoneCircle) __map.removeLayer(zoneCircle);
+        zoneCircle = L.circle(zoneCenter, {radius:r, color:'#1B54F0', weight:2, fillOpacity:0.08}).addTo(__map);
+      }
+    };
+    if(typeof L !== 'undefined' && __map) __map.on('click', e=>{ if(el.querySelector('#zoneAdd').open) setCenter(e.latlng.lat, e.latlng.lng); });
+    el.querySelector('#gz_radius').oninput = ()=>{ if(zoneCenter) setCenter(...zoneCenter); };
+    el.querySelector('#gz_usecar').onclick = (e)=>{ e.preventDefault();
+      const v = fleet.find(x=> String(x.id) === el.querySelector('#gz_vehicle').value) || fleet.find(x=> x.lat!=null);
+      if(v && v.lat!=null) setCenter(v.lat, v.lng); else toast('Esse veículo ainda não tem posição GPS.', true); };
+    el.querySelector('#gz_save').onclick = async ()=>{
+      const errBox = el.querySelector('#gz_error'); errBox.classList.add('hidden');
+      const name = el.querySelector('#gz_name').value.trim(), radius = parseFloat(el.querySelector('#gz_radius').value);
+      if(firstError([[name.length>=3 ? null : 'Dê um nome à zona.', 'gz_name'], [radius>=0.05 ? null : 'O raio mínimo é 0,05 km (50 m).', 'gz_radius'],
+                     [zoneCenter ? null : 'Escolha o centro da zona no mapa.', 'gz_center']], errBox, el)) return;
+      try{ await api('/api/gps/geofences', {method:'POST', body:JSON.stringify({name, vehicle_id: el.querySelector('#gz_vehicle').value || null,
+          center_lat: zoneCenter[0], center_lng: zoneCenter[1], radius_m: Math.round(radius*1000), alert_on: el.querySelector('#gz_alert').value})});
+        toast('Zona criada.'); el.querySelector('#gz_name').value=''; zoneCenter = null; el.querySelector('#gz_center').value='';
+        if(zoneCircle && __map){ __map.removeLayer(zoneCircle); zoneCircle = null; } loadSide(); }
+      catch(err){ showFormError(errBox, err, {name:'gz_name', radius_m:'gz_radius', center_lat:'gz_center', vehicle_id:'gz_vehicle'}, el); }
+    };
+  }
+  window.__viewRefreshTimer = setInterval(()=>{ if(state.view === 'location') refresh().catch(()=>{}); }, 8000);
+};
+window.toggleGpsDevice = async (id, status)=>{
+  try{ await api(`/api/gps/devices/${id}`, {method:'PUT', body:JSON.stringify({status})}); toast(status==='ativo'?'Dispositivo reativado.':'Dispositivo desativado.'); setView('location'); }
+  catch(err){ toast(err.message, true); }
+};
+window.deleteGeofence = async (id)=>{
+  if(!confirm('Remover esta zona? Os alertas já registados ficam no histórico.')) return;
+  try{ await api(`/api/gps/geofences/${id}`, {method:'DELETE'}); toast('Zona removida.'); setView('location'); }
+  catch(err){ toast(err.message, true); }
+};
+window.openTrack = (vid, vname)=>{
+  const now = new Date(), from = new Date(now.getTime() - 24*3600*1000);
+  const iso = d=> `${localIso(d)}T${String(d.getHours()).padStart(2,'0')}:${String(d.getMinutes()).padStart(2,'0')}`;
+  const b = modalShell(`<h3>Trajeto — ${esc(vname)}</h3><div class="sub">Pontos reais recebidos do GPS. Entre dois pontos o percurso é aproximado por uma linha reta.</div>
+    <div class="row-2"><div><label class="field-label">De</label><input class="input" type="datetime-local" id="tk_from" value="${iso(from)}"></div>
+      <div><label class="field-label">Até</label><input class="input" type="datetime-local" id="tk_to" value="${iso(now)}"></div></div>
+    <button class="btn-ghost" style="width:100%; margin-top:10px;" id="tk_go">Mostrar trajeto</button>
+    <div id="tk_summary" class="rep-box" style="margin-top:12px;"></div>
+    <div id="tk_map" style="height:320px; border-radius:12px; margin-top:12px;"></div>
+    <button class="btn-primary" style="width:100%; margin-top:12px;" data-close>Fechar</button>`, true);
+  let map = null, layer = null;
+  const load = async ()=>{
+    const toUtc = v=> new Date(v).toISOString().slice(0,16);
+    try{
+      const r = await api(`/api/vehicles/${vid}/track?from=${encodeURIComponent(toUtc(b.querySelector('#tk_from').value))}&to=${encodeURIComponent(toUtc(b.querySelector('#tk_to').value))}`);
+      const s = r.summary;
+      b.querySelector('#tk_summary').innerHTML = s.points ? repFacts([[s.points, 'posições'], [`${money(s.distance_km)} km`, 'percorridos (aprox.)'],
+          [`${Math.floor(s.duration_min/60)} h ${s.duration_min%60} min`, 'entre o 1.º e o último ponto'], [s.max_speed_kmh!=null ? `${Math.round(s.max_speed_kmh)} km/h` : '—', 'velocidade máxima']])
+        : '<p class="sub" style="margin:0;">Sem posições GPS neste período.</p>';
+      if(typeof L === 'undefined' || !r.points.length) return;
+      if(!map){ map = L.map(b.querySelector('#tk_map')); L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {attribution:'© OpenStreetMap', maxZoom:18}).addTo(map); }
+      if(layer) map.removeLayer(layer);
+      const ll = r.points.map(p=>[p.lat, p.lng]);
+      layer = L.layerGroup([L.polyline(ll, {color:'#1B54F0', weight:4}), L.circleMarker(ll[0], {radius:6, color:'#1E9E6B', fillOpacity:1}).bindTooltip('Início'),
+                            L.circleMarker(ll[ll.length-1], {radius:7, color:'#D34B4B', fillOpacity:1}).bindTooltip('Fim')]).addTo(map);
+      map.fitBounds(L.latLngBounds(ll).pad(0.2));
+    }catch(err){ b.querySelector('#tk_summary').innerHTML = `<p class="sub" style="margin:0;">${esc(err.message)}</p>`; }
+  };
+  b.querySelector('#tk_go').onclick = load;
+  setTimeout(load, 50);
 };
 
 let __map = null;
 let __mapMarkers = {};
 function renderVehicleMap(vehicles){
   const withLoc = vehicles.filter(v=> v.lat!=null && v.lng!=null);
-  if(!withLoc.length || typeof L === 'undefined') return;
+  if(typeof L === 'undefined') return;
   const dotIcon = (color)=> L.divIcon({className:'', html:`<div style="width:16px;height:16px;border-radius:50%;background:${color};border:3px solid #fff;box-shadow:0 0 0 2px ${color};"></div>`, iconSize:[16,16]});
   const colors = {disponivel:'#1E9E6B', alugado:'#1B54F0', manutencao:'#D34B4B'};
   const mapEl = document.getElementById('vehicleMap');
   if(!mapEl) return;
   const isNewMap = !__map || !document.body.contains(__map.getContainer());
   if(isNewMap){
-    __map = L.map('vehicleMap', {scrollWheelZoom:false}).setView([withLoc[0].lat, withLoc[0].lng], 6);
+    __map = L.map('vehicleMap', {scrollWheelZoom:false}).setView(withLoc.length ? [withLoc[0].lat, withLoc[0].lng] : [-18.67, 35.53], withLoc.length ? 6 : 5);
     L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {attribution:'© OpenStreetMap', maxZoom:18}).addTo(__map);
     __mapMarkers = {};
   }
   const bounds = [];
   withLoc.forEach(v=>{
-    const popupHtml = `<div class="map-popup"><b>${escapeHtml(v.name)}</b><span>${escapeHtml(v.plate)} · ${STATUS_LABEL[v.status]}</span><br><span>${escapeHtml(v.location)}</span></div>`;
+    const popupHtml = `<div class="map-popup"><b>${escapeHtml(v.name)}</b><span>${escapeHtml(v.plate)} · ${STATUS_LABEL[v.status]}</span><br><span>${v.source_label ? escapeHtml(v.source_label)+' · ' : ''}${v.last_location_update ? escapeHtml(fmtDateTime(v.last_location_update)) : ''}</span></div>`;
+    const color = v.stale ? '#8A94A6' : (colors[v.status]||'#1B54F0');
     if(__mapMarkers[v.id]){
-      __mapMarkers[v.id].setLatLng([v.lat, v.lng]).setPopupContent(popupHtml);
+      __mapMarkers[v.id].setLatLng([v.lat, v.lng]).setPopupContent(popupHtml).setIcon(dotIcon(color));
     } else {
-      __mapMarkers[v.id] = L.marker([v.lat, v.lng], {icon:dotIcon(colors[v.status]||'#1B54F0')}).addTo(__map).bindPopup(popupHtml);
+      __mapMarkers[v.id] = L.marker([v.lat, v.lng], {icon:dotIcon(color)}).addTo(__map).bindPopup(popupHtml);
     }
     bounds.push([v.lat, v.lng]);
   });

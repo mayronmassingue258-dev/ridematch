@@ -105,6 +105,25 @@ função permite. O servidor verifica cada pedido — esconder botões é só co
   resumo da operação (km percorridos, combustível, acessórios em falta). A validade jurídica está sujeita à
   legislação moçambicana aplicável — recomenda-se revisão do modelo por um jurista.
 
+## RideMatch GPS — localização, trajetos e zonas
+
+- **Fontes reais apenas:** o telemóvel que está no carro ("Partilhar GPS", gratuito) ou rastreadores ligados a um
+  servidor **Traccar**. Nunca se inventam posições; um ponto (0,0) ou fora dos limites é rejeitado.
+- **Histórico** em `gps_positions` (pontos repetidos são filtrados; apagado ao fim de `GPS_RETENTION_DAYS`, 180).
+- **Ecrã Localização:** mapa da frota (cinzento = sem sinal há mais de `GPS_STALE_MINUTES`, 15), fonte, velocidade,
+  **trajeto** de um período (distância, duração, velocidade máxima), **dispositivos** (associar IMEI/Identifier a um
+  veículo, desativar) e **zonas** circulares com alerta à equipa ao entrar/sair.
+- **Privacidade:** coordenadas nunca são públicas. A frota vê os seus veículos (o motorista só o da viagem atribuída);
+  o cliente vê a posição e o percurso só durante a sua própria viagem.
+- **Traccar:** defina `TRACCAR_WEBHOOK_SECRET` no servidor e, no `traccar.xml`:
+  ```xml
+  <entry key='forward.enable'>true</entry>
+  <entry key='forward.json'>true</entry>
+  <entry key='forward.url'>https://o-seu-site/api/integrations/traccar/positions?token=SEGREDO</entry>
+  ```
+  O Admin vê estas instruções em *Localização* (sem o segredo). Sem segredo, a integração está desligada.
+- **Fora de âmbito:** corte remoto de motor/imobilização — não existe nenhum comando para os dispositivos.
+
 ## Testes
 
 ```bash

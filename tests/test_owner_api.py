@@ -182,6 +182,8 @@ def test_lista_do_que_falta_para_publicar(ctx):
     assert not st["visible"] and st["can_upload_id"] and {x["key"]: x["ok"] for x in st["steps"]} == \
         {"photos": False, "id_document": False, "account": True}
     assert c.get(f"/api/vehicles/{v['id']}/publish-status", headers=ctx["owner"]).status_code == 403
+    notes = c.get("/api/notifications", headers=h).get_json()["items"]
+    assert any(n["title"] == "Anúncio ainda não publicado" and "BI" in n["message"] for n in notes)
     files = {"photos": [(io.BytesIO(png(i)), f"f{i}.png") for i in range(3)]}
     assert c.post(f"/api/vehicles/{v['id']}/photos", headers=h, data=files, content_type="multipart/form-data").status_code == 201
     assert c.post("/api/owner/documents", headers=h, content_type="multipart/form-data",

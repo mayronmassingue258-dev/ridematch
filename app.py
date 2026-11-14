@@ -2878,6 +2878,10 @@ def auto_review_vehicle(db, vehicle_id, notify_owner=True):
     if manual and not blockers and (v["approval_reason"] or "") != reason:
         notify_role("admin", "Veículo para rever",
                     f"'{v['marca'] or ''} {v['name']}' ({v['plate']}) precisa de revisão manual: {'; '.join(manual)}.", "alerta")
+        if owner and notify_owner:
+            notify(owner["id"], "Anúncio em revisão",
+                   f"'{v['name']}' ({v['plate']}) está completo, mas a equipa RideMatch vai confirmar antes de publicar: "
+                   f"{'; '.join(manual)}. Se algum dado estiver errado, corrija-o em Veículos → Editar.", "info")
     if was_listed and notify_owner and owner:
         notify(owner["id"], "Anúncio em revisão", f"O veículo '{v['name']}' saiu da pesquisa. {reason}.", "alerta")
     return "pending", blockers + manual
@@ -2957,6 +2961,11 @@ def create_vehicle():
         raise ValidationError("Já existe um veículo registado com esta matrícula.", "plate")
     log_action(user["id"], "veiculo_criado", plate)
     status, issues = auto_review_vehicle(db, cur.lastrowid, notify_owner=False)
+    if status != "approved" and issues:
+        notify_team(fleet_owner_id(user) if user["role"] == "operador" else user["id"], "Anúncio ainda não publicado",
+                    f"'{data.get('marca') or ''} {data.get('name')}' ({plate}) ainda não aparece aos clientes. Falta: "
+                    f"{'; '.join(issues)}. Em Veículos, carregue em 'O que falta' para resolver.", "alerta",
+                    roles=("admin_empresa", "gestor_frota"))
     row = row_to_dict(db.execute("SELECT * FROM vehicles WHERE id=?", (cur.lastrowid,)).fetchone())
     row["review_issues"] = issues
     return jsonify(row), 201

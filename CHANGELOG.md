@@ -1,5 +1,14 @@
 # Changelog
 
+## Correção — veículos registados que não apareciam (Novembro 2026)
+
+- Painel "O que falta" em Veículos e no ecrã de fotos: passos para o anúncio aparecer (3 fotos reais, foto do BI /
+  registo da empresa, cadastro), com envio do documento ali mesmo; aviso no topo de Veículos.
+- Notificação ao Dono com o motivo quando regista um veículo que ainda não pode ser publicado, e quando o anúncio
+  fica em revisão pela equipa.
+- O Admin deixa de poder "aprovar" um veículo sem fotos (ficava aprovado mas invisível, sem aviso).
+- `GET /api/vehicles/<id>/publish-status`.
+
 ## RideMatch 2.0 — Fase 5: GPS (Novembro 2026)
 
 **Novo**

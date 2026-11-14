@@ -157,3 +157,47 @@ def test_calendario_mostra_bloqueios(ctx):
     cal = c.get(f"/api/calendar?month={month}", headers=ctx["owner"]).get_json()
     v = next(x for x in cal["vehicles"] if x["id"] == vid)
     assert v["blocks"] and v["blocks"][0]["reason"] == "manutencao"
+
+
+def test_lista_do_que_falta_para_publicar(ctx):
+    """Dono novo: o carro só aparece com 3 fotos reais e a foto do BI; a lista diz exatamente o que falta."""
+    import io
+    import random
+    import struct
+    import zlib
+
+    def png(seed):
+        random.seed(seed)
+        raw = b"".join(b"\x00" + bytes(random.randrange(256) for _ in range(180 * 3)) for _ in range(180))
+        ch = lambda t, dd: struct.pack(">I", len(dd)) + t + dd + struct.pack(">I", zlib.crc32(t + dd) & 0xffffffff)
+        return (b"\x89PNG\r\n\x1a\n" + ch(b"IHDR", struct.pack(">IIBBBBB", 180, 180, 8, 2, 0, 0, 0)) +
+                ch(b"IDAT", zlib.compress(raw)) + ch(b"IEND", b""))
+    c, h = ctx["c"], ctx["other"]
+    v = c.post("/api/vehicles", headers=h, json={
+        "name": "Corolla", "marca": "Toyota", "category": "sedan", "plate": "NPL-123-MC", "price_per_day": 3500, "year": 2018,
+        "location": "Beira", "provincia": "Sofala", "cilindrada": "1.6", "color": "Branco", "transmission": "manual",
+        "fuel_type": "gasolina", "seats": 5, "traction": "2wd", "with_driver": 0,
+        "description": "Toyota Corolla bem conservado, ideal para a cidade."}).get_json()
+    st = c.get(f"/api/vehicles/{v['id']}/publish-status", headers=h).get_json()
+    assert not st["visible"] and st["can_upload_id"] and {x["key"]: x["ok"] for x in st["steps"]} == \
+        {"photos": False, "id_document": False, "account": True}
+    assert c.get(f"/api/vehicles/{v['id']}/publish-status", headers=ctx["owner"]).status_code == 403
+    files = {"photos": [(io.BytesIO(png(i)), f"f{i}.png") for i in range(3)]}
+    assert c.post(f"/api/vehicles/{v['id']}/photos", headers=h, data=files, content_type="multipart/form-data").status_code == 201
+    assert c.post("/api/owner/documents", headers=h, content_type="multipart/form-data",
+                  data={"document_type": "bi", "file": (io.BytesIO(png(9)), "bi.png")}).status_code == 201
+    st = c.get(f"/api/vehicles/{v['id']}/publish-status", headers=h).get_json()
+    assert st["visible"] and all(x["ok"] for x in st["steps"])
+    assert v["id"] in [x["id"] for x in c.get("/api/vehicles?public_only=1").get_json()]
+
+
+def test_admin_nao_aprova_veiculo_sem_fotos(ctx):
+    c = ctx["c"]
+    admin = login(c, "admin@ridematch.co.mz", "admin123", "admin")
+    vid = c.post("/api/vehicles", headers=ctx["other"], json={
+        "name": "Hilux", "marca": "Toyota", "category": "pickup", "plate": "NPL-124-MC", "price_per_day": 5000, "year": 2019,
+        "location": "Beira", "provincia": "Sofala", "cilindrada": "2.4", "color": "Branco", "transmission": "manual",
+        "fuel_type": "diesel", "seats": 5, "traction": "4x4", "with_driver": 0,
+        "description": "Toyota Hilux 4x4 para estrada de terra e trabalho."}).get_json()["id"]
+    r = c.put(f"/api/admin/vehicles/{vid}/approval", headers=admin, json={"status": "approved"})
+    assert r.status_code == 409 and "fotos" in r.get_json()["error"]

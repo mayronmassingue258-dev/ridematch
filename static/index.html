@@ -151,6 +151,11 @@
   .chip.static{cursor:default; background:var(--ok-bg); color:var(--ok); border-color:transparent; font-weight:600; margin:2px 4px 2px 0;}
   .sm-nl-result{margin-top:12px; padding:12px 14px; border-radius:10px; background:var(--surface-2); font-size:13.5px;}
   .sm-nl-missing{margin-top:6px; color:var(--warn); font-size:13px;}
+  .publish-head{padding:10px 12px; border-radius:10px; font-size:13.5px; background:var(--surface-2);}
+  .publish-head.warn{background:var(--warn-bg);} .publish-head.bad{background:var(--danger-bg);} .publish-head.ok{background:var(--ok-bg);}
+  .publish-steps{list-style:none; margin:10px 0 0; padding:0;} .publish-steps li{display:flex; gap:10px; padding:8px 0; border-bottom:1px solid var(--border); font-size:13.5px;}
+  .publish-steps li.done{color:var(--text-soft);} .publish-steps .ps-ic{font-weight:700; width:18px; color:var(--warn);} .publish-steps li.done .ps-ic{color:var(--ok);}
+  .ps-upload{display:flex; gap:8px; margin-top:6px; align-items:center;} .ps-upload .input{padding:6px;}
   .gps-grid{display:grid; grid-template-columns:1fr 1fr; gap:16px;} @media (max-width:900px){ .gps-grid{grid-template-columns:1fr;} }
   .gps-add{margin-top:12px; border-top:1px solid var(--border); padding-top:10px;} .gps-add summary{cursor:pointer; font-weight:600; font-size:13.5px; color:var(--azure-600);}
   .code-box{white-space:pre-wrap; word-break:break-all; font-size:12px; padding:10px 12px; border-radius:8px; background:var(--surface-2); border:1px solid var(--border);}
@@ -2923,6 +2928,9 @@ RENDERERS.vehicles = async (el)=>{
     <div><h2>Frota de veículos</h2><p>${vehicles.length} veículos registados.</p></div>
     ${can('vehicles.manage') ? `<button class="btn-primary" id="addVehicleBtn">+ Adicionar veículo</button>` : ''}
   </div>
+  ${!isAdmin && vehicles.some(v=>v.approval_status!=='approved' || !v.cover_photo) ? `<div class="card notice">${IC.alert}
+    <b>${vehicles.filter(v=>v.approval_status!=='approved' || !v.cover_photo).length} veículo(s) ainda não aparecem aos clientes.</b>
+    Carregue em <b>O que falta</b> ao lado de cada um — normalmente são as 3 fotos e a foto do BI.</div>` : ''}
   <div class="card">
     <table><thead><tr><th>Veículo</th><th>Matrícula</th><th>Categoria</th><th>Specs</th><th>Local</th><th>Preço/dia</th><th>Estado</th><th>Aprovação</th><th></th></tr></thead>
     <tbody>${vehicles.map(v=>`<tr>
@@ -2931,7 +2939,7 @@ RENDERERS.vehicles = async (el)=>{
       <td style="font-size:12px; color:var(--text-soft);">${v.cilindrada? esc(v.cilindrada)+' · ' : ''}${v.seats||'—'} lug · ${SPEC_LABELS.transmission[v.transmission]||'—'}${v.cover_photo?'':'<br><span class="badge warn">Sem foto</span>'}</td>
       <td>${esc(v.provincia || v.location)}</td>
       <td class="mono">MT ${money(v.price_per_day)}</td><td>${badge(v.status)}</td>
-      <td>${approvalBadge(v)}</td>
+      <td>${approvalBadge(v)}${!isAdmin && (v.approval_status!=='approved' || !v.cover_photo) ? `<br><button class="btn-mini solid-primary" style="margin-top:4px;" onclick="openPublishChecklist(${v.id}, '${jsAttrEscape(v.name)}')">O que falta</button>` : ''}</td>
       <td style="display:flex; gap:6px; align-items:center; flex-wrap:wrap;">
         ${can('vehicles.manage') ? `<select class="input" style="padding:5px 8px; font-size:12.5px;" onchange="changeVehicleStatus(${v.id}, this.value)">
           ${['disponivel','alugado','manutencao'].map(s=>`<option value="${s}" ${s===v.status?'selected':''}>${STATUS_LABEL[s]}</option>`).join('')}
@@ -3221,12 +3229,53 @@ function openAddVehicle(existing){
   };
 }
 
+/* ---------- O que falta para o anúncio aparecer aos clientes ---------- */
+async function renderPublishSteps(box, vid, onChange){
+  let st;
+  try{ st = await api(`/api/vehicles/${vid}/publish-status`); }catch(err){ box.innerHTML = `<div class="empty">${esc(err.message)}</div>`; return; }
+  const head = st.visible ? '<div class="publish-head ok"><span class="badge ok">Publicado</span> O anúncio está visível para os clientes.</div>'
+    : st.approval_status==='rejected' ? `<div class="publish-head bad"><span class="badge danger">Rejeitado pela RideMatch</span> ${esc(st.approval_reason||'')}</div>`
+    : st.in_maintenance ? '<div class="publish-head warn"><span class="badge warn">Em manutenção</span> Mude o estado para "Disponível" para voltar a aparecer.</div>'
+    : '<div class="publish-head warn"><span class="badge warn">Ainda não aparece aos clientes</span> Complete os passos abaixo — fica publicado automaticamente.</div>';
+  const manual = !st.visible && st.steps.every(x=>x.ok) && st.approval_status==='pending' && st.approval_reason
+    ? `<p class="sub" style="margin:6px 0 0;">${esc(st.approval_reason)} — a equipa RideMatch vai rever em breve.</p>` : '';
+  box.innerHTML = head + (st.visible ? '' : `<ul class="publish-steps">${st.steps.map(x=>`<li class="${x.ok?'done':''}">
+      <span class="ps-ic">${x.ok ? '✓' : '○'}</span><div><b>${esc(x.label)}</b>
+      ${!x.ok && x.key==='photos' ? '<div class="sub" style="margin:2px 0 0;">Adicione-as em <b>Fotos</b> do veículo: frente, lateral e interior, nítidas e diferentes.</div>' : ''}
+      ${!x.ok && x.key==='id_document' ? (st.can_upload_id
+          ? `<div class="ps-upload"><input class="input" type="file" id="ps_doc_${vid}" accept="application/pdf,image/png,image/jpeg,image/webp">
+             <button class="btn-mini solid-primary" id="ps_send_${vid}">Enviar</button></div>
+             <div class="sub" style="margin:2px 0 0;">Fica privado: só a equipa RideMatch o vê, para confirmar a identidade.</div>`
+          : '<div class="sub" style="margin:2px 0 0;">Peça ao Dono da conta para o enviar em Perfil / Cadastro.</div>') : ''}
+      ${!x.ok && x.key==='account' ? '<div class="sub" style="margin:2px 0 0;">Complete os dados em Perfil / Cadastro.</div>' : ''}
+      </div></li>`).join('')}</ul>${manual}`);
+  const send = box.querySelector(`#ps_send_${vid}`);
+  if(send) send.onclick = async ()=>{
+    const file = box.querySelector(`#ps_doc_${vid}`).files[0];
+    if(!file){ markInvalid(box.querySelector(`#ps_doc_${vid}`), 'Escolha a foto do documento.'); toast('Escolha a foto ou o PDF do documento.', true); return; }
+    const step = st.steps.find(x=>x.key==='id_document');
+    const fd = new FormData(); fd.append('file', file); fd.append('document_type', step.doc_type);
+    send.disabled = true;
+    try{ await postForm('/api/owner/documents', fd); toast('Documento enviado.'); if(onChange) onChange(); else renderPublishSteps(box, vid, onChange); }
+    catch(err){ toast(err.message, true); send.disabled = false; }
+  };
+}
+window.openPublishChecklist = (vid, vname)=>{
+  const b = modalShell(`<h3>Publicar — ${esc(vname)}</h3><div id="pc_steps"><div class="empty">A carregar…</div></div>
+    <div style="display:flex; gap:10px; margin-top:16px;"><button class="btn-ghost" style="flex:1" data-close>Fechar</button>
+      <button class="btn-primary" style="flex:1" id="pc_photos">Gerir fotos</button></div>`);
+  renderPublishSteps(b.querySelector('#pc_steps'), vid);
+  b.querySelector('#pc_photos').onclick = ()=>{ b.remove(); openManagePhotos(vid, vname); };
+  b.addEventListener('click', e=>{ if(e.target.dataset.close!==undefined) setView('vehicles'); });
+};
+
 function openManagePhotos(vid, vname){
   const backdrop = document.createElement('div'); backdrop.className='modal-backdrop';
   backdrop.innerHTML = `<div class="modal wide">
     <h3>Fotos — ${esc(vname)}</h3>
     <div class="sub">Mínimo 3 fotos reais e nítidas (frente, lateral, interior). JPG, PNG ou WEBP. Fotos repetidas ou muito pequenas são recusadas.</div>
     <div id="photoStatus" style="margin-top:10px; font-size:13px;"></div>
+    <div id="publishSteps"></div>
     <div id="photoList" style="display:flex; flex-wrap:wrap; margin-top:12px;"><span class="empty">A carregar…</span></div>
     <label class="field-label">Adicionar fotos</label>
     <input class="input" type="file" id="ph_files" accept="image/png,image/jpeg,image/webp" multiple>
@@ -3242,9 +3291,8 @@ function openManagePhotos(vid, vname){
     const v = await api(`/api/vehicles/${vid}`);
     const list = backdrop.querySelector('#photoList');
     const st = backdrop.querySelector('#photoStatus');
-    st.innerHTML = v.approval_status==='approved' ? '<span class="badge ok">Publicado</span> O anúncio está visível para os clientes.'
-      : v.approval_status==='rejected' ? `<span class="badge danger">Rejeitado</span> ${esc(v.approval_reason||'')}`
-      : `<span class="badge warn">Ainda não publicado</span> ${esc(v.approval_reason||'')}`;
+    st.innerHTML = '';
+    renderPublishSteps(backdrop.querySelector('#publishSteps'), vid, loadPhotos);
     list.innerHTML = v.photos.length ? v.photos.map(p=>`
       <div style="position:relative; margin:0 8px 8px 0;">
         <img src="${esc(p.url)}" class="photo-thumb" style="width:90px;height:90px;">

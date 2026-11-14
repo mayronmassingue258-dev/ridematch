@@ -1731,7 +1731,7 @@ ENDPOINT_PERMISSIONS = {
     "get_vehicle_document_file": "vehicles.manage", "reply_review": "reviews",
     "create_customer_review": "bookings.manage", "get_customer_reputation": "bookings.view",
     "create_appeal": None, "list_appeals": None,   # o próprio endpoint verifica quem pode contestar o quê
-    "booking_contract": "bookings.view",
+    "booking_contract": "bookings.view", "vehicle_publish_status": "vehicles.view",
     # Fase 5 (GPS)
     "list_gps_devices": "location.view", "create_gps_device": "vehicles.manage", "update_gps_device": "vehicles.manage",
     "gps_fleet": "location.view", "vehicle_track": "location.view", "list_geofences": "location.view",
@@ -2883,6 +2883,43 @@ def auto_review_vehicle(db, vehicle_id, notify_owner=True):
     return "pending", blockers + manual
 
 
+def vehicle_publish_steps(db, v):
+    """Lista do que falta para um anúncio aparecer aos clientes, em passos que o Dono consegue resolver."""
+    owner = db.execute("SELECT * FROM users WHERE id=?", (v["owner_id"],)).fetchone()
+    photos = db.execute("SELECT COUNT(*) c FROM vehicle_photos WHERE vehicle_id=? AND url NOT LIKE 'data:%'",
+                        (v["id"],)).fetchone()["c"]
+    steps = [{"key": "photos", "ok": photos >= MIN_VEHICLE_PHOTOS, "have": photos, "need": MIN_VEHICLE_PHOTOS,
+              "label": f"Pelo menos {MIN_VEHICLE_PHOTOS} fotos reais do veículo ({photos} enviada{'s' if photos != 1 else ''})"}]
+    if owner and owner["role"] == "operador":
+        wanted = OWNER_ID_DOCUMENTS.get(owner["owner_type"] or "individual", ("bi",))
+        has_doc = db.execute(
+            f"SELECT 1 FROM documents WHERE owner_id=? AND vehicle_id IS NULL AND status!='rejected' "
+            f"AND document_type IN ({','.join('?' * len(wanted))})", (owner["id"], *wanted)).fetchone()
+        steps.append({"key": "id_document", "ok": bool(has_doc), "doc_type": wanted[0],
+                      "label": "Foto do BI do Dono" if wanted == ("bi",) else "Registo da empresa ou comprovativo de NUIT"})
+        steps.append({"key": "account", "ok": owner["status"] == "ativo" and owner_is_verified(db, owner["id"]),
+                      "label": "Cadastro do Dono completo e verificado"})
+    return steps
+
+
+@app.get("/api/vehicles/<int:vid>/publish-status")
+@require_roles("admin", "operador")
+def vehicle_publish_status(vid):
+    db = get_db()
+    v = db.execute("SELECT * FROM vehicles WHERE id=?", (vid,)).fetchone()
+    if not v:
+        return jsonify({"error": "Veículo não encontrado."}), 404
+    if not owns_vehicle(v, g.current_user):
+        return jsonify({"error": "Este veículo não é da sua frota."}), 403
+    if v["approval_status"] != "approved":
+        auto_review_vehicle(db, vid, notify_owner=False)
+        v = db.execute("SELECT * FROM vehicles WHERE id=?", (vid,)).fetchone()
+    visible = bool(db.execute("SELECT 1 FROM vehicles v WHERE v.id=?" + PUBLIC_VEHICLE_SQL, (vid,)).fetchone())
+    return jsonify({"approval_status": v["approval_status"], "approval_reason": v["approval_reason"], "visible": visible,
+                    "in_maintenance": v["status"] == "manutencao", "steps": vehicle_publish_steps(db, v),
+                    "can_upload_id": g.current_user["role"] == "operador" and has_perm("company_profile")})
+
+
 def review_owner_vehicles(db, owner_id):
     """Volta a avaliar os anúncios pendentes de um Dono (ex: depois de enviar o BI)."""
     for row in db.execute("SELECT id FROM vehicles WHERE owner_id=? AND approval_status='pending'", (owner_id,)).fetchall():
@@ -2979,6 +3016,10 @@ def review_vehicle(vid):
     vehicle = db.execute("SELECT * FROM vehicles WHERE id=?", (vid,)).fetchone()
     if not vehicle:
         return jsonify({"error": "Veículo não encontrado."}), 404
+    if status == "approved" and not db.execute("SELECT 1 FROM vehicle_photos WHERE vehicle_id=?", (vid,)).fetchone():
+        # aprovar sem fotos deixava o anúncio "aprovado" mas invisível, sem ninguém perceber porquê
+        return jsonify({"error": "Este veículo ainda não tem fotos e não aparece aos clientes sem pelo menos uma. "
+                                 "Peça ao Dono para as enviar em Veículos → Fotos."}), 409
     now_str = datetime.datetime.utcnow().strftime("%Y-%m-%d %H:%M:%S")
     db.execute("UPDATE vehicles SET approval_status=?, approval_reason=?, approved_by=?, approved_at=? WHERE id=?",
                (status, reason if status == "rejected" else None, g.current_user["id"], now_str, vid))

@@ -136,3 +136,22 @@ def test_admin_ve_instrucoes_sem_o_segredo(ctx, monkeypatch):
     r = c.get("/api/admin/gps/setup", headers=ctx["admin"]).get_json()
     assert r["traccar_enabled"] and SECRET not in str(r) and "/api/integrations/traccar/positions" in r["forward_url"]
     assert c.get("/api/admin/gps/setup", headers=ctx["owner"]).status_code == 403
+
+
+def test_telemovel_no_carro_com_app_traccar_client(ctx):
+    c, vid = ctx["c"], ctx["vid"]
+    r = c.post("/api/gps/devices", headers=ctx["owner"], json={"vehicle_id": vid, "provider": "telemovel", "identifier": "ignorado"})
+    assert r.status_code == 201
+    ident = r.get_json()["identifier"]
+    assert ident.startswith("rm-") and len(ident) == 19 and r.get_json()["server_url"].endswith("/api/gps/osmand")
+    assert c.get("/api/gps/osmand?lat=1&lon=1").status_code == 400
+    assert c.get("/api/gps/osmand?id=rm-desconhecido&lat=-25.9&lon=32.5").get_json() == {"ok": True, "stored": False}
+    q = f"/api/gps/osmand?id={ident}&lat=-25.9500&lon=32.5900&timestamp={int(datetime.datetime.utcnow().timestamp()) + 290}&speed=12&accuracy=5"
+    assert c.post(q).get_json()["stored"] is True
+    assert c.post("/api/gps/osmand", json={"device_id": ident, "location": {"timestamp": ts(5), "coords": {
+        "latitude": -25.9400, "longitude": 32.5900, "speed": 8, "heading": 10, "accuracy": 7}}}).get_json()["stored"] is True
+    fleet = next(v for v in c.get("/api/gps/fleet", headers=ctx["owner"]).get_json()["vehicles"] if v["id"] == vid)
+    assert fleet["lat"] == -25.94 and fleet["source"] == "telemovel"
+    dev_id = next(d["id"] for d in c.get("/api/gps/devices", headers=ctx["owner"]).get_json()["devices"] if d["identifier"] == ident)
+    assert c.put(f"/api/gps/devices/{dev_id}", headers=ctx["owner"], json={"status": "inativo"}).status_code == 200
+    assert c.get(f"/api/gps/osmand?id={ident}&lat=-25.93&lon=32.59").get_json()["stored"] is False

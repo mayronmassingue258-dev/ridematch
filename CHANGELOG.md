@@ -1,5 +1,13 @@
 # Changelog
 
+## GPS — telemóvel no carro como rastreador (Novembro 2026)
+
+- Suporte à app gratuita **Traccar Client** (Android/iOS) sem servidor Traccar: `GET/POST /api/gps/osmand`
+  (protocolo OsmAnd, com parâmetros ou JSON). Envia a posição em segundo plano, com o ecrã desligado.
+- Em Localização → Dispositivos GPS, "Telemóvel no carro" gera um identificador aleatório (funciona como chave) e
+  mostra os passos para configurar a app; dispositivos desativados deixam de ser aceites.
+- "Partilhar GPS" no browser mantém o ecrã ligado enquanto partilha (Wake Lock).
+
 ## Correção — mapa vazio (Novembro 2026)
 
 - O mapa (OpenStreetMap) ficava vazio/cinzento: o site não enviava a origem nos pedidos de mapa

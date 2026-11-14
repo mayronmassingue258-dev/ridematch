@@ -11,6 +11,7 @@ de segurança próprias — não existe nenhum comando para o dispositivo neste 
 """
 import datetime
 import math
+import re
 
 KNOT_TO_KMH = 1.852
 EARTH_RADIUS_M = 6371000.0
@@ -139,3 +140,42 @@ def track_summary(points):
     speeds = [float(p["speed_kmh"]) for p in points if p.get("speed_kmh") is not None]
     return {"points": len(points), "distance_km": round(dist / 1000, 2),
             "duration_min": int((t1 - t0).total_seconds() // 60), "max_speed_kmh": max(speeds) if speeds else None}
+
+
+def _epoch_or_iso(value):
+    """Hora no formato OsmAnd: segundos ou milissegundos desde 1970, ou ISO 8601."""
+    if value in (None, ""):
+        return None
+    s = str(value).strip()
+    if re.fullmatch(r"\d{9,13}", s):
+        secs = int(s) / (1000 if len(s) == 13 else 1)
+        return datetime.datetime.fromtimestamp(secs, datetime.timezone.utc).isoformat()
+    return s
+
+
+def parse_osmand(args, body=None, now=None):
+    """Protocolo OsmAnd, usado pela app gratuita "Traccar Client" (Android/iOS), que transforma o telemóvel do
+    carro num rastreador que funciona em segundo plano. Aceita os dois formatos que a app envia:
+      * parâmetros: ?id=ID&lat=..&lon=..&timestamp=..&speed=(nós)&bearing=..&accuracy=..
+      * JSON (versões recentes): {"device_id": ID, "location": {"timestamp", "coords": {latitude, longitude,
+        speed (m/s), heading, accuracy}}}
+    Devolve (device_id, posição|None)."""
+    body = body if isinstance(body, dict) else {}
+    loc = body.get("location")
+    if isinstance(loc, list):
+        loc = loc[-1] if loc else None
+    if isinstance(loc, dict):
+        coords = loc.get("coords") or {}
+        dev = body.get("device_id") or body.get("id") or args.get("id") or args.get("deviceid")
+        return (str(dev).strip() or None) if dev else None, clean_position({
+            "lat": coords.get("latitude"), "lng": coords.get("longitude"), "speed_ms": coords.get("speed"),
+            "heading": coords.get("heading"), "accuracy": coords.get("accuracy"),
+            "recorded_at": _epoch_or_iso(loc.get("timestamp"))}, now)
+    src = {**args, **{k: v for k, v in body.items() if not isinstance(v, (dict, list))}}
+    dev = src.get("id") or src.get("deviceid")
+    knots = _opt_float(src.get("speed"), 0, 250)
+    return (str(dev).strip() or None) if dev else None, clean_position({
+        "lat": src.get("lat"), "lng": src.get("lon") or src.get("lng"),
+        "speed_kmh": round(knots * KNOT_TO_KMH, 2) if knots is not None else None,
+        "heading": src.get("bearing") or src.get("heading"), "accuracy": src.get("accuracy"),
+        "recorded_at": _epoch_or_iso(src.get("timestamp"))}, now)

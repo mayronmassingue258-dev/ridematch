@@ -49,6 +49,7 @@ from services.recommendation import (CriteriaError, parse_criteria, recommend as
 from services.fleet import vehicle_stats as fleet_vehicle_stats, totals as fleet_totals
 from services.nl_parser import FIELD_LABELS as NL_FIELD_LABELS, interpret as nl_interpret
 from services.gps import (clean_position as gps_clean_position, geofence_transitions as gps_geofence_transitions,
+                          parse_osmand as gps_parse_osmand,
                           parse_traccar_payload as gps_parse_traccar, should_store as gps_should_store,
                           track_summary as gps_track_summary, valid_coords as gps_valid_coords)
 
@@ -5929,7 +5930,16 @@ def respond_inspection(iid):
 TRACCAR_WEBHOOK_SECRET = os.environ.get("TRACCAR_WEBHOOK_SECRET", "").strip()
 GPS_RETENTION_DAYS = int(os.environ.get("GPS_RETENTION_DAYS", "180"))
 GPS_STALE_MINUTES = int(os.environ.get("GPS_STALE_MINUTES", "15"))
-GPS_PROVIDERS = {"traccar": "Rastreador (Traccar)", "telemovel": "Telemóvel no carro"}
+GPS_PROVIDERS = {"traccar": "Rastreador (Traccar)", "telemovel": "Telemóvel no carro (app Traccar Client)"}
+OSMAND_PATH = "/api/gps/osmand"
+
+
+def site_base_url():
+    """Endereço público do site: PUBLIC_BASE_URL, ou o do próprio pedido se essa variável não estiver bem definida."""
+    if PUBLIC_BASE_URL and "localhost" not in PUBLIC_BASE_URL or request.host.split(":")[0] in ("localhost", "127.0.0.1"):
+        return PUBLIC_BASE_URL or request.host_url.rstrip("/")
+    proto = request.headers.get("X-Forwarded-Proto", request.scheme)
+    return f"{proto}://{request.host}"
 GEOFENCE_ALERTS = {"saida": "ao sair", "entrada": "ao entrar", "ambos": "ao entrar e ao sair"}
 _last_gps_purge = 0.0
 
@@ -6032,6 +6042,30 @@ def traccar_positions():
     return jsonify({"ok": True, "stored": stored, "ignored": ignored})
 
 
+@app.route(OSMAND_PATH, methods=["GET", "POST"])
+def gps_osmand():
+    """Posições enviadas pela app gratuita "Traccar Client" instalada no telemóvel que fica no carro (protocolo
+    OsmAnd). O identificador do dispositivo é gerado pela RideMatch (aleatório e longo) e funciona como chave:
+    sem um identificador registado e ativo, a posição é ignorada. Funciona sem servidor Traccar."""
+    body = request.get_json(silent=True) if request.is_json else None
+    dev_id, pos = gps_parse_osmand(request.values.to_dict(), body)
+    if not dev_id:
+        return jsonify({"error": "Falta o identificador do dispositivo."}), 400
+    db = get_db()
+    dev = db.execute("SELECT * FROM gps_devices WHERE provider='telemovel' AND identifier=? AND status='ativo'",
+                     (dev_id,)).fetchone()
+    if not dev:
+        log.info("OsmAnd: identificador desconhecido ou inativo")
+        return jsonify({"ok": True, "stored": False}), 200          # 200: a app não fica a repetir para sempre
+    vehicle = dev["vehicle_id"] and db.execute("SELECT * FROM vehicles WHERE id=?", (dev["vehicle_id"],)).fetchone()
+    if not pos or not vehicle:
+        db.execute("UPDATE gps_devices SET last_seen_at=? WHERE id=?", (_gps_now(), dev["id"]))
+        db.commit()
+        return jsonify({"ok": True, "stored": False}), 200
+    stored = record_position(db, vehicle, pos, "telemovel", device_id=dev["id"])
+    return jsonify({"ok": True, "stored": bool(stored)}), 200
+
+
 def _fleet_vehicle(db, vid):
     v = db.execute("SELECT * FROM vehicles WHERE id=?", (vid,)).fetchone()
     if not v:
@@ -6058,7 +6092,7 @@ def list_gps_devices():
     rows = db.execute(q + " ORDER BY d.status, d.id DESC").fetchall() if g.current_user["role"] == "admin" else \
         db.execute(q + " WHERE d.owner_id=? ORDER BY d.status, d.id DESC", (fleet_owner_id(),)).fetchall()
     return jsonify({"devices": [_device_out(r) for r in rows], "providers": GPS_PROVIDERS,
-                    "traccar_enabled": bool(TRACCAR_WEBHOOK_SECRET)})
+                    "traccar_enabled": bool(TRACCAR_WEBHOOK_SECRET), "osmand_url": site_base_url() + OSMAND_PATH})
 
 
 @app.post("/api/gps/devices")
@@ -6070,7 +6104,9 @@ def create_gps_device():
     if provider not in GPS_PROVIDERS:
         raise ValidationError("Escolha o tipo de dispositivo.", "provider")
     identifier = (data.get("identifier") or "").strip()
-    if not re.fullmatch(r"[A-Za-z0-9_.:-]{4,50}", identifier):
+    if provider == "telemovel":
+        identifier = "rm-" + secrets.token_hex(8)           # funciona como chave: aleatório e impossível de adivinhar
+    elif not re.fullmatch(r"[A-Za-z0-9_.:-]{4,50}", identifier):
         raise ValidationError("Identificador inválido: use o IMEI ou o 'Identifier' do Traccar (4 a 50 letras/números).",
                               "identifier")
     try:
@@ -6089,7 +6125,7 @@ def create_gps_device():
                      (v["owner_id"], vid, provider, identifier, clean_text(data.get("name"), 60) or None, g.current_user["id"]))
     db.commit()
     log_action(g.current_user["id"], "gps_dispositivo_criado", f"veiculo id={vid} {provider}")
-    return jsonify({"id": cur.lastrowid}), 201
+    return jsonify({"id": cur.lastrowid, "identifier": identifier, "server_url": site_base_url() + OSMAND_PATH}), 201
 
 
 @app.put("/api/gps/devices/<int:did>")
@@ -6270,7 +6306,7 @@ def list_gps_alerts():
 @require_roles("admin")
 def admin_gps_setup():
     """Instruções para ligar um servidor Traccar (sem nunca devolver o segredo)."""
-    base = (PUBLIC_BASE_URL or request.host_url).rstrip("/")
+    base = site_base_url()
     db = get_db()
     return jsonify({"traccar_enabled": bool(TRACCAR_WEBHOOK_SECRET),
                     "forward_url": f"{base}/api/integrations/traccar/positions?token=<TRACCAR_WEBHOOK_SECRET>",

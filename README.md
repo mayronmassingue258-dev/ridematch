@@ -115,6 +115,9 @@ função permite. O servidor verifica cada pedido — esconder botões é só co
   veículo, desativar) e **zonas** circulares com alerta à equipa ao entrar/sair.
 - **Privacidade:** coordenadas nunca são públicas. A frota vê os seus veículos (o motorista só o da viagem atribuída);
   o cliente vê a posição e o percurso só durante a sua própria viagem.
+- **Telemóvel no carro (recomendado para começar):** em *Localização → Dispositivos GPS* escolha "Telemóvel no carro";
+  a RideMatch gera um identificador e mostra como configurar a app gratuita **Traccar Client** (URL do servidor
+  `https://o-seu-site/api/gps/osmand`). Funciona em segundo plano e sem servidor Traccar.
 - **Traccar:** defina `TRACCAR_WEBHOOK_SECRET` no servidor e, no `traccar.xml`:
   ```xml
   <entry key='forward.enable'>true</entry>

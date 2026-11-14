@@ -158,6 +158,9 @@
   .ps-upload{display:flex; gap:8px; margin-top:6px; align-items:center;} .ps-upload .input{padding:6px;}
   .gps-grid{display:grid; grid-template-columns:1fr 1fr; gap:16px;} @media (max-width:900px){ .gps-grid{grid-template-columns:1fr;} }
   .gps-add{margin-top:12px; border-top:1px solid var(--border); padding-top:10px;} .gps-add summary{cursor:pointer; font-weight:600; font-size:13.5px; color:var(--azure-600);}
+  .setup-steps{margin:12px 0 0 18px; font-size:13.5px; line-height:1.55;} .setup-steps li{margin-bottom:10px;}
+  .setup-row{display:flex; align-items:center; gap:8px; margin-top:6px; padding:6px 10px; border-radius:8px; background:var(--surface-2); font-size:12.5px; flex-wrap:wrap;}
+  .setup-row span{color:var(--text-soft); min-width:150px;} .setup-row b{flex:1; word-break:break-all;}
   .code-box{white-space:pre-wrap; word-break:break-all; font-size:12px; padding:10px 12px; border-radius:8px; background:var(--surface-2); border:1px solid var(--border);}
   .review-stars{color:var(--warn); font-weight:700; font-size:13px;}
   .compare-table{width:100%; border-collapse:collapse; font-size:13px;}
@@ -3056,6 +3059,7 @@ window.openShareLocation = (vehicleId, vehicleName)=>{
   backdrop.querySelector('#gps_stop')?.addEventListener('click', ()=>{
     navigator.geolocation.clearWatch(window.__gpsWatchers[vehicleId]);
     delete window.__gpsWatchers[vehicleId];
+    if(!Object.keys(window.__gpsWatchers).length && window.__gpsWakeLock){ window.__gpsWakeLock.release().catch(()=>{}); window.__gpsWakeLock = null; }
     toast('Deixou de partilhar a localização deste veículo.');
     backdrop.remove();
   });
@@ -3094,7 +3098,10 @@ window.openShareLocation = (vehicleId, vehicleName)=>{
       {enableHighAccuracy:true, maximumAge:10000, timeout:20000}
     );
     window.__gpsWatchers[vehicleId] = watchId;
-    toast('A partilhar localização ao vivo a partir deste dispositivo.');
+    if(navigator.wakeLock && !window.__gpsWakeLock){
+      navigator.wakeLock.request('screen').then(l=>{ window.__gpsWakeLock = l; l.addEventListener('release', ()=>{ window.__gpsWakeLock = null; }); }).catch(()=>{});
+    }
+    toast('A partilhar localização. Mantenha esta página aberta (o ecrã fica ligado). Para partilhar com o ecrã desligado, use a app Traccar Client em Localização → Dispositivos GPS.');
     backdrop.remove();
   });
 };
@@ -4340,8 +4347,9 @@ RENDERERS.location = async (el)=>{
       <div class="card"><h3 class="card-title">Dispositivos GPS</h3><div id="gpsDevices"><div class="empty">A carregar…</div></div>
         ${manage ? `<details class="gps-add"><summary>+ Associar rastreador a um veículo</summary>
           <div class="row-2"><div><label class="field-label">Veículo</label><select class="input" id="dv_vehicle"></select></div>
-            <div><label class="field-label">Tipo</label><select class="input" id="dv_provider"><option value="traccar">Rastreador (Traccar)</option><option value="telemovel">Telemóvel no carro</option></select></div></div>
-          <label class="field-label">Identificador <span>(IMEI ou "Identifier" no Traccar)</span></label><input class="input mono" id="dv_identifier" maxlength="50" placeholder="Ex: 868123456789012">
+            <div><label class="field-label">Tipo</label><select class="input" id="dv_provider"><option value="telemovel">Telemóvel no carro (app gratuita)</option><option value="traccar">Rastreador (Traccar)</option></select></div></div>
+          <div id="dv_ident_wrap" class="hidden"><label class="field-label">Identificador <span>(IMEI ou "Identifier" no Traccar)</span></label><input class="input mono" id="dv_identifier" maxlength="50" placeholder="Ex: 868123456789012"></div>
+          <p class="sub" id="dv_phone_hint" style="margin:8px 0 0;">A RideMatch gera um código para pôr na app <b>Traccar Client</b> do telemóvel que fica no carro. Envia a posição mesmo com o ecrã desligado.</p>
           <label class="field-label">Nome <span>(opcional)</span></label><input class="input" id="dv_name" maxlength="60" placeholder="Ex: Rastreador da Hiace">
           <div id="dv_error" class="auth-error hidden" style="margin-top:10px;"></div>
           <button class="btn-primary" style="width:100%; margin-top:12px;" id="dv_save">Associar</button></details>` : ''}
@@ -4380,6 +4388,7 @@ RENDERERS.location = async (el)=>{
         <span class="mono" style="font-size:12px;"> ${esc(d.identifier)}</span><br><span style="font-size:12.5px;color:var(--text-soft);">${esc(d.vehicle_name||'—')} ${esc(d.plate||'')} · ${esc(d.provider_label)}
         · ${d.last_seen_at ? 'último sinal '+esc(ago(d.last_seen_at)) : 'ainda sem sinal'}</span></div>
       <div style="white-space:nowrap;">${d.status==='ativo' ? (d.online?'<span class="badge ok">Online</span>':'<span class="badge neutral">Offline</span>') : '<span class="badge danger">Desativado</span>'}
+        ${manage && d.provider==='telemovel' && d.status==='ativo' ? `<button class="btn-mini" onclick="openPhoneTrackerSetup('${jsAttrEscape(d.identifier)}', '${jsAttrEscape(devs.osmand_url)}')">Configurar</button>` : ''}
         ${manage ? `<button class="btn-mini" onclick="toggleGpsDevice(${d.id}, '${d.status==='ativo'?'inativo':'ativo'}')">${d.status==='ativo'?'Desativar':'Reativar'}</button>` : ''}</div></div>`).join('')
       : `<p class="sub">Nenhum rastreador associado. ${devs.traccar_enabled ? '' : 'A ligação ao Traccar ainda não foi ativada pela RideMatch — até lá use "Partilhar GPS" no telemóvel do carro.'}</p>`;
     el.querySelector('#gpsZones').innerHTML = zones.geofences.length ? zones.geofences.map(z=>`<div class="maint-row"><div><b>${esc(z.name)}</b><br>
@@ -4406,13 +4415,17 @@ RENDERERS.location = async (el)=>{
   };
   await refresh(); await loadSide();
   if(manage){
+    const provSel = el.querySelector('#dv_provider');
+    provSel.onchange = ()=>{ el.querySelector('#dv_ident_wrap').classList.toggle('hidden', provSel.value==='telemovel');
+      el.querySelector('#dv_phone_hint').classList.toggle('hidden', provSel.value!=='telemovel'); };
     el.querySelector('#dv_save').onclick = async ()=>{
       const errBox = el.querySelector('#dv_error'); errBox.classList.add('hidden');
-      const identifier = el.querySelector('#dv_identifier').value.trim();
-      if(firstError([[/^[A-Za-z0-9_.:-]{4,50}$/.test(identifier) ? null : 'Indique o IMEI ou o Identifier do Traccar (4 a 50 letras/números).', 'dv_identifier']], errBox, el)) return;
-      try{ await api('/api/gps/devices', {method:'POST', body:JSON.stringify({vehicle_id:+el.querySelector('#dv_vehicle').value, provider:el.querySelector('#dv_provider').value,
+      const provider = provSel.value, identifier = el.querySelector('#dv_identifier').value.trim();
+      if(provider==='traccar' && firstError([[/^[A-Za-z0-9_.:-]{4,50}$/.test(identifier) ? null : 'Indique o IMEI ou o Identifier do Traccar (4 a 50 letras/números).', 'dv_identifier']], errBox, el)) return;
+      try{ const r = await api('/api/gps/devices', {method:'POST', body:JSON.stringify({vehicle_id:+el.querySelector('#dv_vehicle').value, provider,
           identifier, name:el.querySelector('#dv_name').value})});
-        toast('Rastreador associado.'); el.querySelector('#dv_identifier').value=''; el.querySelector('#dv_name').value=''; loadSide(); refresh(); }
+        el.querySelector('#dv_identifier').value=''; el.querySelector('#dv_name').value=''; loadSide(); refresh();
+        if(provider==='telemovel') openPhoneTrackerSetup(r.identifier, r.server_url); else toast('Rastreador associado.'); }
       catch(err){ showFormError(errBox, err, {identifier:'dv_identifier', vehicle_id:'dv_vehicle', provider:'dv_provider'}, el); }
     };
     const setCenter = (lat, lng)=>{
@@ -4442,6 +4455,22 @@ RENDERERS.location = async (el)=>{
     };
   }
   window.__viewRefreshTimer = setInterval(()=>{ if(state.view === 'location') refresh().catch(()=>{}); }, 8000);
+};
+window.openPhoneTrackerSetup = (identifier, url)=>{
+  const row = (label, value)=> `<div class="setup-row"><span>${label}</span><b class="mono">${esc(value)}</b>
+    <button class="btn-mini" onclick="navigator.clipboard && navigator.clipboard.writeText('${jsAttrEscape(value)}').then(()=>toast('Copiado.'))">Copiar</button></div>`;
+  modalShell(`<h3>Telemóvel no carro como rastreador</h3>
+    <div class="sub">Use um telemóvel que fica sempre dentro do carro, ligado ao carregador.</div>
+    <ol class="setup-steps">
+      <li>Instale a app gratuita <b>Traccar Client</b> (Play Store ou App Store).</li>
+      <li>Na app, preencha:${row('Identificador do dispositivo', identifier)}${row('URL do servidor', url)}
+        <div class="setup-row"><span>Precisão da localização</span><b>Alta (High)</b></div>
+        <div class="setup-row"><span>Frequência</span><b>30 segundos</b></div></li>
+      <li>Dê à app a permissão de localização <b>"Permitir sempre"</b> e desative a poupança de bateria para ela.</li>
+      <li>Ligue o interruptor <b>Serviço / Tracking</b> na app. Em menos de um minuto o carro aparece no mapa da RideMatch.</li>
+    </ol>
+    <p class="sub">O identificador funciona como uma chave: não o partilhe. Se o telemóvel se perder, desative o dispositivo aqui.</p>
+    <button class="btn-primary" style="width:100%; margin-top:10px;" data-close>Entendi</button>`);
 };
 window.toggleGpsDevice = async (id, status)=>{
   try{ await api(`/api/gps/devices/${id}`, {method:'PUT', body:JSON.stringify({status})}); toast(status==='ativo'?'Dispositivo reativado.':'Dispositivo desativado.'); setView('location'); }

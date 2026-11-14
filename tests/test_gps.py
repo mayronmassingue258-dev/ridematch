@@ -63,3 +63,14 @@ def test_resumo_do_trajeto_usa_so_pontos_reais():
     s = track_summary(pts)
     assert 11 < s["distance_km"] < 12.5 and s["duration_min"] == 20 and s["max_speed_kmh"] == 62.5
     assert track_summary(pts[:1])["distance_km"] == 0.0
+
+
+def test_app_traccar_client_formato_osmand():
+    from services.gps import parse_osmand
+    dev, p = parse_osmand({"id": "rm-abc123", "lat": "-25.9692", "lon": "32.5732", "timestamp": str(int(datetime.datetime(2026, 11, 13, 10, tzinfo=datetime.timezone.utc).timestamp())),
+                           "speed": "10", "bearing": "45", "accuracy": "6"}, now=NOW)
+    assert dev == "rm-abc123" and p["speed_kmh"] == 18.52 and p["recorded_at"] == "2026-11-13 10:00:00"
+    dev, p = parse_osmand({}, {"device_id": "rm-abc123", "location": {"timestamp": "2026-11-13T09:59:00.000Z",
+                          "coords": {"latitude": MAPUTO[0], "longitude": MAPUTO[1], "speed": 5, "heading": 90, "accuracy": 8}}}, NOW)
+    assert dev == "rm-abc123" and p["speed_kmh"] == 18.0 and p["recorded_at"] == "2026-11-13 09:59:00"
+    assert parse_osmand({"id": "rm-abc123", "lat": "0", "lon": "0"}, now=NOW)[1] is None

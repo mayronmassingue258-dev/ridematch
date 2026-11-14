@@ -370,6 +370,7 @@
   html.dark .notif-item.unread{background:var(--surface-2);}
 
   /* map */
+  .map-empty{display:flex; align-items:center; justify-content:center; height:100%; padding:20px; text-align:center; color:var(--text-soft); font-size:13.5px;}
   #vehicleMap{ height:340px; border-radius:var(--radius); border:1px solid var(--border); margin-bottom:20px; z-index:1; }
   .leaflet-popup-content-wrapper{ background:var(--surface); color:var(--text); border-radius:10px; }
   .leaflet-popup-tip{ background:var(--surface); }
@@ -2523,7 +2524,7 @@ window.openVehicleLocation = async (vehicleId)=>{
       if(loc.lat==null || typeof L==='undefined') return;
       if(!__map){
         __map = L.map('miniMap').setView([loc.lat, loc.lng], 14);
-        L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {attribution:'© OpenStreetMap'}).addTo(__map);
+        osmLayer().addTo(__map); setTimeout(()=> __map.invalidateSize(), 250);
         __marker = L.marker([loc.lat, loc.lng]).addTo(__map).bindPopup(`<b>${escapeHtml(loc.name)}</b><br>${escapeHtml(loc.plate)}`).openPopup();
       } else {
         __marker.setLatLng([loc.lat, loc.lng]);
@@ -3076,6 +3077,8 @@ window.openShareLocation = (vehicleId, vehicleName)=>{
     const watchId = navigator.geolocation.watchPosition(
       async (pos)=>{
         try{
+          if(pos.coords.accuracy > 500 && !window.__gpsAccWarned){ window.__gpsAccWarned = true;
+            toast(`Localização pouco precisa (±${Math.round(pos.coords.accuracy)} m). Partilhe a partir do telemóvel que está no carro, com o GPS ligado.`, true); }
           await api(`/api/vehicles/${vehicleId}/location`, {method:'PUT', body:JSON.stringify({
             lat: pos.coords.latitude, lng: pos.coords.longitude, accuracy: pos.coords.accuracy,
             speed_ms: pos.coords.speed, heading: pos.coords.heading, recorded_at: new Date(pos.timestamp).toISOString(),
@@ -4328,6 +4331,9 @@ RENDERERS.location = async (el)=>{
   };
   el.innerHTML = `<div class="sectionhead"><div><h2>Localização da frota</h2>
       <p>Só posições reais: do telemóvel que está no carro ("Partilhar GPS") ou de um rastreador ligado ao Traccar. Atualiza a cada 8 segundos.</p></div></div>
+    <div class="card notice hidden" id="mapHint">${IC.pin} Ainda nenhum veículo enviou a posição. No telemóvel que fica <b>dentro do carro</b>,
+      entre na RideMatch, abra <b>Localização</b> e carregue em <b>Partilhar GPS</b> nesse veículo (aceite o pedido de localização).
+      O mapa mostra o carro assim que chegar a primeira posição.</div>
     <div id="vehicleMap"></div>
     <div class="card"><table><thead><tr><th>Veículo</th><th>Estado</th><th>Fonte</th><th>Última posição</th><th>Velocidade</th><th></th></tr></thead><tbody id="locBody"></tbody></table></div>
     <div class="gps-grid">
@@ -4361,7 +4367,7 @@ RENDERERS.location = async (el)=>{
     const r = await api('/api/gps/fleet'); fleet = r.vehicles;
     document.getElementById('locBody').innerHTML = fleet.map(v=>`<tr><td><b>${esc((v.marca? v.marca+' ' : '')+v.name)}</b> <span class="mono" style="color:var(--text-soft);font-size:12px;">${esc(v.plate)}</span></td>
       <td>${badge(v.status)}</td><td>${v.source_label ? esc(v.source_label) : '<span class="sub" style="margin:0;">—</span>'}${v.device?`<br><span class="mono" style="font-size:11.5px;color:var(--text-soft);">${esc(v.device)}</span>`:''}</td>
-      <td>${v.lat!=null ? `${esc(ago(v.last_location_update))}${v.stale?' <span class="badge warn">sem sinal recente</span>':''}` : '<span class="badge neutral">Sem posição</span>'}</td>
+      <td>${v.lat!=null ? `${esc(ago(v.last_location_update))}${v.stale?' <span class="badge warn">sem sinal recente</span>':''}${v.accuracy_m>500 ? `<br><span class="badge warn" title="Normalmente acontece quando se partilha a partir de um computador ou com o GPS do telemóvel desligado">Posição aproximada (±${v.accuracy_m>=1000 ? Math.round(v.accuracy_m/1000)+' km' : Math.round(v.accuracy_m)+' m'})</span>`:''}` : '<span class="badge neutral">Sem posição</span>'}</td>
       <td>${v.speed_kmh!=null && !v.stale ? `${Math.round(v.speed_kmh)} km/h` : '—'}</td>
       <td style="white-space:nowrap;"><button class="btn-mini" onclick="openTrack(${v.id}, '${jsAttrEscape(v.name)}')">Trajeto</button>
         ${can('location.share') ? `<button class="btn-mini" onclick="openShareLocation(${v.id}, '${jsAttrEscape(v.name)}')">${IC.pin}Partilhar GPS</button>` : ''}</td></tr>`).join('')
@@ -4466,7 +4472,7 @@ window.openTrack = (vid, vname)=>{
           [`${Math.floor(s.duration_min/60)} h ${s.duration_min%60} min`, 'entre o 1.º e o último ponto'], [s.max_speed_kmh!=null ? `${Math.round(s.max_speed_kmh)} km/h` : '—', 'velocidade máxima']])
         : '<p class="sub" style="margin:0;">Sem posições GPS neste período.</p>';
       if(typeof L === 'undefined' || !r.points.length) return;
-      if(!map){ map = L.map(b.querySelector('#tk_map')); L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {attribution:'© OpenStreetMap', maxZoom:18}).addTo(map); }
+      if(!map){ map = L.map(b.querySelector('#tk_map')); osmLayer().addTo(map); setTimeout(()=> map.invalidateSize(), 250); }
       if(layer) map.removeLayer(layer);
       const ll = r.points.map(p=>[p.lat, p.lng]);
       layer = L.layerGroup([L.polyline(ll, {color:'#1B54F0', weight:4}), L.circleMarker(ll[0], {radius:6, color:'#1E9E6B', fillOpacity:1}).bindTooltip('Início'),
@@ -4480,9 +4486,21 @@ window.openTrack = (vid, vname)=>{
 
 let __map = null;
 let __mapMarkers = {};
+// Mapa base do OpenStreetMap (gratuito). As regras de uso exigem a origem do site no pedido (Referer).
+function osmLayer(){
+  return L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {maxZoom:19, referrerPolicy:'strict-origin-when-cross-origin',
+    attribution:'&copy; <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a>'});
+}
+window.addEventListener('resize', ()=>{ if(__map && document.body.contains(__map.getContainer())) __map.invalidateSize(); });
 function renderVehicleMap(vehicles){
   const withLoc = vehicles.filter(v=> v.lat!=null && v.lng!=null);
-  if(typeof L === 'undefined') return;
+  const mapBox = document.getElementById('vehicleMap');
+  if(typeof L === 'undefined'){
+    if(mapBox) mapBox.innerHTML = '<div class="map-empty">Não foi possível carregar o mapa (sem ligação ao servidor de mapas). Atualize a página.</div>';
+    return;
+  }
+  const hint = document.getElementById('mapHint');
+  if(hint) hint.classList.toggle('hidden', withLoc.length > 0);
   const dotIcon = (color)=> L.divIcon({className:'', html:`<div style="width:16px;height:16px;border-radius:50%;background:${color};border:3px solid #fff;box-shadow:0 0 0 2px ${color};"></div>`, iconSize:[16,16]});
   const colors = {disponivel:'#1E9E6B', alugado:'#1B54F0', manutencao:'#D34B4B'};
   const mapEl = document.getElementById('vehicleMap');
@@ -4490,7 +4508,7 @@ function renderVehicleMap(vehicles){
   const isNewMap = !__map || !document.body.contains(__map.getContainer());
   if(isNewMap){
     __map = L.map('vehicleMap', {scrollWheelZoom:false}).setView(withLoc.length ? [withLoc[0].lat, withLoc[0].lng] : [-18.67, 35.53], withLoc.length ? 6 : 5);
-    L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {attribution:'© OpenStreetMap', maxZoom:18}).addTo(__map);
+    osmLayer().addTo(__map); setTimeout(()=> __map && __map.invalidateSize(), 250);
     __mapMarkers = {};
   }
   const bounds = [];

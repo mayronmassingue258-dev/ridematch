@@ -1,5 +1,13 @@
 # Changelog
 
+## Correção — mapa vazio (Novembro 2026)
+
+- O mapa (OpenStreetMap) ficava vazio/cinzento: o site não enviava a origem nos pedidos de mapa
+  (`Referrer-Policy: same-origin`) e as regras do OpenStreetMap bloqueiam pedidos sem ela. Passa a
+  `strict-origin-when-cross-origin` (só o endereço do site, nunca a página) e usa `tile.openstreetmap.org`.
+- O mapa ajusta-se ao tamanho do ecrã; mensagem clara quando o mapa não carrega ou ainda não há posições.
+- Aviso de "posição aproximada" quando a precisão é fraca (partilha a partir de um computador ou com o GPS desligado).
+
 ## Correção — veículos registados que não apareciam (Novembro 2026)
 
 - Painel "O que falta" em Veículos e no ecrã de fotos: passos para o anúncio aparecer (3 fotos reais, foto do BI /

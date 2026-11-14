@@ -6132,6 +6132,7 @@ def gps_fleet():
     q = """SELECT v.id, v.name, v.marca, v.plate, v.status, v.lat, v.lng, v.last_location_update, v.owner_id,
                   (SELECT p.source FROM gps_positions p WHERE p.vehicle_id=v.id ORDER BY p.recorded_at DESC, p.id DESC LIMIT 1) AS source,
                   (SELECT p.speed_kmh FROM gps_positions p WHERE p.vehicle_id=v.id ORDER BY p.recorded_at DESC, p.id DESC LIMIT 1) AS speed_kmh,
+                  (SELECT p.accuracy_m FROM gps_positions p WHERE p.vehicle_id=v.id ORDER BY p.recorded_at DESC, p.id DESC LIMIT 1) AS accuracy_m,
                   (SELECT d.identifier FROM gps_devices d WHERE d.vehicle_id=v.id AND d.status='ativo' ORDER BY d.id DESC LIMIT 1) AS device
            FROM vehicles v"""
     if g.current_user["role"] == "admin":
@@ -6939,7 +6940,7 @@ app.add_url_rule("/" + ADMIN_PATH, "admin_entry", lambda: _serve_index(True), st
 def _security_headers(resp):
     resp.headers.setdefault("X-Content-Type-Options", "nosniff")
     resp.headers.setdefault("X-Frame-Options", "DENY")                       # impede embutir o site noutro (clickjacking)
-    resp.headers.setdefault("Referrer-Policy", "same-origin")
+    resp.headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")   # o OpenStreetMap exige a origem
     resp.headers.setdefault("Permissions-Policy", "geolocation=(self), camera=(), microphone=()")
     if IS_PRODUCTION and request.headers.get("X-Forwarded-Proto", request.scheme) == "https":
         resp.headers.setdefault("Strict-Transport-Security", "max-age=31536000")

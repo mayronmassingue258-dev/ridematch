@@ -4383,7 +4383,7 @@ RENDERERS.location = async (el)=>{
       || `<tr><td colspan="6" class="empty">Sem veículos.</td></tr>`;
     renderVehicleMap(fleet);
   };
-  const loadSide = async ()=>{
+  const loadSide = async (light=false)=>{   // light: só atualiza listas (não mexe nos formulários abertos)
     const [devs, zones, alerts] = await Promise.all([api('/api/gps/devices'), api('/api/gps/geofences'), api('/api/gps/alerts')]);
     el.querySelector('#gpsDevices').innerHTML = devs.devices.length ? devs.devices.map(d=>`<div class="maint-row"><div><b>${esc(d.name || d.provider_label)}</b>
         <span class="mono" style="font-size:12px;"> ${esc(d.identifier)}</span><br><span style="font-size:12.5px;color:var(--text-soft);">${esc(d.vehicle_name||'—')} ${esc(d.plate||'')} · ${esc(d.provider_label)}
@@ -4397,12 +4397,12 @@ RENDERERS.location = async (el)=>{
         ${manage ? `<button class="btn-mini danger" onclick="deleteGeofence(${z.id})">Remover</button>` : ''}</div>`).join('') : '<p class="sub">Ainda não criou zonas.</p>';
     el.querySelector('#gpsAlerts').innerHTML = alerts.length ? alerts.slice(0, 12).map(a=>`<div class="maint-row"><span><b>${esc(a.vehicle_name)}</b> ${a.event==='saida'?'saiu da':'entrou na'} zona "${esc(a.zone)}"${a.booking_id?` · reserva #${a.booking_id}`:''}</span>
         <span class="sub" style="margin:0;">${esc(fmtDateTime(a.created_at))}</span></div>`).join('') : '<p class="sub">Sem alertas.</p>';
-    if(manage){
+    if(manage && !light){
       const opts = fleet.map(v=>`<option value="${v.id}">${esc((v.marca? v.marca+' ' : '')+v.name+' · '+v.plate)}</option>`).join('');
       el.querySelector('#dv_vehicle').innerHTML = opts;
       el.querySelector('#gz_vehicle').innerHTML = (isAdmin ? '' : '<option value="">Toda a frota</option>') + opts;
     }
-    if(isAdmin){
+    if(isAdmin && !light){
       const s = await api('/api/admin/gps/setup');
       el.querySelector('#gpsSetup').innerHTML = `<h3 class="card-title">Integração Traccar</h3>
         <p>${s.traccar_enabled ? '<span class="badge ok">Ativa</span>' : '<span class="badge neutral">Desligada</span> — defina <code>TRACCAR_WEBHOOK_SECRET</code> no servidor para a ativar.'}
@@ -4455,7 +4455,7 @@ RENDERERS.location = async (el)=>{
       catch(err){ showFormError(errBox, err, {name:'gz_name', radius_m:'gz_radius', center_lat:'gz_center', vehicle_id:'gz_vehicle'}, el); }
     };
   }
-  window.__viewRefreshTimer = setInterval(()=>{ if(state.view === 'location') refresh().catch(()=>{}); }, 8000);
+  window.__viewRefreshTimer = setInterval(()=>{ if(state.view === 'location'){ refresh().catch(()=>{}); loadSide(true).catch(()=>{}); } }, 8000);
 };
 window.openPhoneTrackerSetup = (deviceId, identifier, url)=>{
   const testUrl = `${url}?id=${encodeURIComponent(identifier)}&teste=1`;

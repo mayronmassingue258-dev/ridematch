@@ -35,6 +35,7 @@ import base64
 import secrets
 import decimal
 import threading
+import collections
 import logging
 
 from flask import Flask, request, jsonify, g, send_from_directory
@@ -939,6 +940,8 @@ CREATE TABLE IF NOT EXISTS gps_devices (
     name TEXT,
     status TEXT NOT NULL DEFAULT 'ativo' CHECK(status IN ('ativo','inativo')),
     last_seen_at TEXT,
+    last_contact_at TEXT,
+    last_contact_note TEXT,
     created_by INTEGER REFERENCES users(id),
     created_at TEXT NOT NULL DEFAULT (datetime('now')),
     UNIQUE(provider, identifier)
@@ -1361,6 +1364,8 @@ def migrate_db_postgres():
         "ALTER TABLE documents ADD COLUMN IF NOT EXISTS rejection_reason TEXT",   # tabela criada acima (EXTRA)
         "ALTER TABLE documents ADD COLUMN IF NOT EXISTS expiry_notified TEXT",
         "CREATE INDEX IF NOT EXISTS idx_documents_vehicle ON documents(vehicle_id)",
+        "ALTER TABLE gps_devices ADD COLUMN IF NOT EXISTS last_contact_at TEXT",   # tabela criada acima (EXTRA)
+        "ALTER TABLE gps_devices ADD COLUMN IF NOT EXISTS last_contact_note TEXT",
         "CREATE INDEX IF NOT EXISTS idx_gps_positions_vehicle ON gps_positions(vehicle_id, recorded_at)",
         "CREATE INDEX IF NOT EXISTS idx_gps_positions_booking ON gps_positions(booking_id)",
         "CREATE INDEX IF NOT EXISTS idx_gps_devices_vehicle ON gps_devices(vehicle_id)",
@@ -1734,7 +1739,7 @@ ENDPOINT_PERMISSIONS = {
     "create_appeal": None, "list_appeals": None,   # o próprio endpoint verifica quem pode contestar o quê
     "booking_contract": "bookings.view", "vehicle_publish_status": "vehicles.view",
     # Fase 5 (GPS)
-    "list_gps_devices": "location.view", "create_gps_device": "vehicles.manage", "update_gps_device": "vehicles.manage",
+    "list_gps_devices": "location.view", "gps_device_diagnostics": "location.view", "create_gps_device": "vehicles.manage", "update_gps_device": "vehicles.manage",
     "gps_fleet": "location.view", "vehicle_track": "location.view", "list_geofences": "location.view",
     "create_geofence": "vehicles.manage", "delete_geofence": "vehicles.manage", "list_gps_alerts": "location.view",
 }
@@ -6042,28 +6047,83 @@ def traccar_positions():
     return jsonify({"ok": True, "stored": stored, "ignored": ignored})
 
 
+# Últimos contactos da app (em memória, por processo) — só para diagnóstico: nunca guarda coordenadas.
+_osmand_recent = collections.deque(maxlen=200)
+
+
+def _osmand_note(dev_id, known, has_position, stored, test=False, problem=None):
+    body_keys = sorted((request.get_json(silent=True) or {}).keys()) if request.is_json else []
+    _osmand_recent.append({
+        "at": _gps_now(), "identifier": dev_id, "known": known, "has_position": has_position, "stored": stored,
+        "test": test, "problem": problem, "method": request.method,
+        "content_type": (request.content_type or "")[:40], "user_agent": (request.user_agent.string or "")[:80],
+        "fields": sorted(set(request.values.keys()) | set(body_keys))[:15]})
+    if known:
+        note = ("teste de ligação" if test else problem or ("posição guardada" if stored else "posição repetida (não guardada)"))
+        get_db().execute("UPDATE gps_devices SET last_contact_at=?, last_contact_note=? WHERE provider='telemovel' AND identifier=?",
+                         (_gps_now(), note, dev_id))
+        get_db().commit()
+    masked = (dev_id[:7] + "…") if dev_id else "(sem id)"
+    log.warning("OsmAnd: id=%s conhecido=%s posição=%s guardada=%s teste=%s problema=%s", masked, known, has_position,
+                stored, test, problem)
+
+
 @app.route(OSMAND_PATH, methods=["GET", "POST"])
 def gps_osmand():
     """Posições enviadas pela app gratuita "Traccar Client" instalada no telemóvel que fica no carro (protocolo
     OsmAnd). O identificador do dispositivo é gerado pela RideMatch (aleatório e longo) e funciona como chave:
-    sem um identificador registado e ativo, a posição é ignorada. Funciona sem servidor Traccar."""
+    sem um identificador registado e ativo, a posição é ignorada. Funciona sem servidor Traccar.
+    Com ?teste=1 só confirma a ligação e o identificador — não grava nenhuma posição."""
     body = request.get_json(silent=True) if request.is_json else None
+    test = request.args.get("teste") == "1" or request.args.get("test") == "1"
     dev_id, pos = gps_parse_osmand(request.values.to_dict(), body)
     if not dev_id:
-        return jsonify({"error": "Falta o identificador do dispositivo."}), 400
+        _osmand_note(None, False, bool(pos), False, test, "sem identificador")
+        return jsonify({"ok": False, "erro": "Falta o identificador do dispositivo (id)."}), 400
     db = get_db()
     dev = db.execute("SELECT * FROM gps_devices WHERE provider='telemovel' AND identifier=? AND status='ativo'",
                      (dev_id,)).fetchone()
     if not dev:
-        log.info("OsmAnd: identificador desconhecido ou inativo")
-        return jsonify({"ok": True, "stored": False}), 200          # 200: a app não fica a repetir para sempre
+        _osmand_note(dev_id, False, bool(pos), False, test, "identificador desconhecido ou desativado")
+        return jsonify({"ok": True, "stored": False,
+                        "motivo": "Identificador desconhecido ou desativado — copie o código rm-… da RideMatch."}), 200
     vehicle = dev["vehicle_id"] and db.execute("SELECT * FROM vehicles WHERE id=?", (dev["vehicle_id"],)).fetchone()
+    if test:
+        _osmand_note(dev_id, True, bool(pos), False, True)
+        return jsonify({"ok": True, "teste": True, "ligacao": "OK — a RideMatch reconhece este telemóvel.",
+                        "veiculo": f"{vehicle['marca'] or ''} {vehicle['name']} ({vehicle['plate']})".strip() if vehicle else None,
+                        "nota": "Teste sem posição: nada foi gravado. Agora ligue o serviço na app Traccar Client."}), 200
     if not pos or not vehicle:
         db.execute("UPDATE gps_devices SET last_seen_at=? WHERE id=?", (_gps_now(), dev["id"]))
         db.commit()
+        _osmand_note(dev_id, True, False, False, problem="pedido sem posição GPS válida" if vehicle else "sem veículo")
         return jsonify({"ok": True, "stored": False}), 200
     stored = record_position(db, vehicle, pos, "telemovel", device_id=dev["id"])
+    _osmand_note(dev_id, True, True, bool(stored))
     return jsonify({"ok": True, "stored": bool(stored)}), 200
+
+
+@app.get("/api/gps/devices/<int:did>/diagnostics")
+@require_roles("admin", "operador")
+def gps_device_diagnostics(did):
+    """O que a RideMatch recebeu deste telemóvel nos últimos minutos (para perceber porque está offline)."""
+    db = get_db()
+    d = db.execute("SELECT * FROM gps_devices WHERE id=?", (did,)).fetchone()
+    if not d or (g.current_user["role"] != "admin" and d["owner_id"] != fleet_owner_id()):
+        return jsonify({"error": "Dispositivo não encontrado."}), 404
+    last = db.execute("SELECT recorded_at, received_at, accuracy_m FROM gps_positions WHERE device_id=? "
+                      "ORDER BY id DESC LIMIT 1", (did,)).fetchone()
+    contacts = [{k: c[k] for k in ("at", "has_position", "stored", "test", "problem", "method", "content_type", "user_agent", "fields")}
+                for c in list(_osmand_recent) if c["identifier"] == d["identifier"]][-10:]
+    out = _device_out(d)
+    out.update({"contacts": contacts[::-1], "last_position": row_to_dict(last),
+                "test_url": f"{site_base_url()}{OSMAND_PATH}?id={d['identifier']}&teste=1",
+                "server_url": site_base_url() + OSMAND_PATH})
+    if g.current_user["role"] == "admin":
+        out["unknown_recent"] = [{"at": c["at"], "identifier": (c["identifier"] or "")[:7] + "…", "problem": c["problem"],
+                                  "user_agent": c["user_agent"], "fields": c["fields"]}
+                                 for c in list(_osmand_recent) if not c["known"]][-10:][::-1]
+    return jsonify(out)
 
 
 def _fleet_vehicle(db, vid):

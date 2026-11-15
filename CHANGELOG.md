@@ -1,5 +1,14 @@
 # Changelog
 
+## GPS — teste de ligação e diagnóstico do telemóvel (Novembro 2026)
+
+- A janela de configuração do telemóvel gera o endereço de teste (`/api/gps/osmand?id=…&teste=1`, não grava posições),
+  tem o botão "Testar agora" e mostra o estado ao vivo: à espera da app, contacto sem posição GPS, ou ligado.
+- `GET /api/gps/devices/<id>/diagnostics`: últimos contactos recebidos (sem coordenadas); o Admin vê também tentativas
+  com identificadores desconhecidos. Cada contacto fica registado nos logs do servidor (identificador mascarado).
+- Aviso quando o endereço configurado (`PUBLIC_BASE_URL`) não corresponde ao site aberto.
+- Base de dados: colunas `gps_devices.last_contact_at` e `last_contact_note` (migração aditiva).
+
 ## GPS — telemóvel no carro como rastreador (Novembro 2026)
 
 - Suporte à app gratuita **Traccar Client** (Android/iOS) sem servidor Traccar: `GET/POST /api/gps/osmand`

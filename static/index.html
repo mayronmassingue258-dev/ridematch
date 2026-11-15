@@ -158,6 +158,7 @@
   .ps-upload{display:flex; gap:8px; margin-top:6px; align-items:center;} .ps-upload .input{padding:6px;}
   .gps-grid{display:grid; grid-template-columns:1fr 1fr; gap:16px;} @media (max-width:900px){ .gps-grid{grid-template-columns:1fr;} }
   .gps-add{margin-top:12px; border-top:1px solid var(--border); padding-top:10px;} .gps-add summary{cursor:pointer; font-weight:600; font-size:13.5px; color:var(--azure-600);}
+  .diag-box{margin-top:12px; padding:10px 12px; border-radius:10px; background:var(--surface-2); font-size:13.5px; line-height:1.5;}
   .setup-steps{margin:12px 0 0 18px; font-size:13.5px; line-height:1.55;} .setup-steps li{margin-bottom:10px;}
   .setup-row{display:flex; align-items:center; gap:8px; margin-top:6px; padding:6px 10px; border-radius:8px; background:var(--surface-2); font-size:12.5px; flex-wrap:wrap;}
   .setup-row span{color:var(--text-soft); min-width:150px;} .setup-row b{flex:1; word-break:break-all;}
@@ -4388,7 +4389,7 @@ RENDERERS.location = async (el)=>{
         <span class="mono" style="font-size:12px;"> ${esc(d.identifier)}</span><br><span style="font-size:12.5px;color:var(--text-soft);">${esc(d.vehicle_name||'—')} ${esc(d.plate||'')} · ${esc(d.provider_label)}
         · ${d.last_seen_at ? 'último sinal '+esc(ago(d.last_seen_at)) : 'ainda sem sinal'}</span></div>
       <div style="white-space:nowrap;">${d.status==='ativo' ? (d.online?'<span class="badge ok">Online</span>':'<span class="badge neutral">Offline</span>') : '<span class="badge danger">Desativado</span>'}
-        ${manage && d.provider==='telemovel' && d.status==='ativo' ? `<button class="btn-mini" onclick="openPhoneTrackerSetup('${jsAttrEscape(d.identifier)}', '${jsAttrEscape(devs.osmand_url)}')">Configurar</button>` : ''}
+        ${manage && d.provider==='telemovel' && d.status==='ativo' ? `<button class="btn-mini" onclick="openPhoneTrackerSetup(${d.id}, '${jsAttrEscape(d.identifier)}', '${jsAttrEscape(devs.osmand_url)}')">Configurar</button>` : ''}
         ${manage ? `<button class="btn-mini" onclick="toggleGpsDevice(${d.id}, '${d.status==='ativo'?'inativo':'ativo'}')">${d.status==='ativo'?'Desativar':'Reativar'}</button>` : ''}</div></div>`).join('')
       : `<p class="sub">Nenhum rastreador associado. ${devs.traccar_enabled ? '' : 'A ligação ao Traccar ainda não foi ativada pela RideMatch — até lá use "Partilhar GPS" no telemóvel do carro.'}</p>`;
     el.querySelector('#gpsZones').innerHTML = zones.geofences.length ? zones.geofences.map(z=>`<div class="maint-row"><div><b>${esc(z.name)}</b><br>
@@ -4425,7 +4426,7 @@ RENDERERS.location = async (el)=>{
       try{ const r = await api('/api/gps/devices', {method:'POST', body:JSON.stringify({vehicle_id:+el.querySelector('#dv_vehicle').value, provider,
           identifier, name:el.querySelector('#dv_name').value})});
         el.querySelector('#dv_identifier').value=''; el.querySelector('#dv_name').value=''; loadSide(); refresh();
-        if(provider==='telemovel') openPhoneTrackerSetup(r.identifier, r.server_url); else toast('Rastreador associado.'); }
+        if(provider==='telemovel') openPhoneTrackerSetup(r.id, r.identifier, r.server_url); else toast('Rastreador associado.'); }
       catch(err){ showFormError(errBox, err, {identifier:'dv_identifier', vehicle_id:'dv_vehicle', provider:'dv_provider'}, el); }
     };
     const setCenter = (lat, lng)=>{
@@ -4456,21 +4457,53 @@ RENDERERS.location = async (el)=>{
   }
   window.__viewRefreshTimer = setInterval(()=>{ if(state.view === 'location') refresh().catch(()=>{}); }, 8000);
 };
-window.openPhoneTrackerSetup = (identifier, url)=>{
-  const row = (label, value)=> `<div class="setup-row"><span>${label}</span><b class="mono">${esc(value)}</b>
-    <button class="btn-mini" onclick="navigator.clipboard && navigator.clipboard.writeText('${jsAttrEscape(value)}').then(()=>toast('Copiado.'))">Copiar</button></div>`;
-  modalShell(`<h3>Telemóvel no carro como rastreador</h3>
+window.openPhoneTrackerSetup = (deviceId, identifier, url)=>{
+  const testUrl = `${url}?id=${encodeURIComponent(identifier)}&teste=1`;
+  const row = (label, value, extra='')=> `<div class="setup-row"><span>${label}</span><b class="mono">${esc(value)}</b>
+    <button class="btn-mini" onclick="navigator.clipboard && navigator.clipboard.writeText('${jsAttrEscape(value)}').then(()=>toast('Copiado.'))">Copiar</button>${extra}</div>`;
+  const b = modalShell(`<h3>Telemóvel no carro como rastreador</h3>
     <div class="sub">Use um telemóvel que fica sempre dentro do carro, ligado ao carregador.</div>
+    <div class="diag-box" id="pt_diag"><b>Estado:</b> a verificar…</div>
+    ${(()=>{ try{ return new URL(url).origin !== location.origin ? `<div class="card notice" style="margin-top:10px;">${IC.alert} O endereço configurado no servidor (<b>${esc(new URL(url).origin)}</b>) é diferente deste site (<b>${esc(location.origin)}</b>). Na app use <b class="mono">${esc(location.origin)}/api/gps/osmand</b> e corrija <code>PUBLIC_BASE_URL</code> no Render.</div>` : ''; }catch(e){ return ''; } })()}
     <ol class="setup-steps">
       <li>Instale a app gratuita <b>Traccar Client</b> (Play Store ou App Store).</li>
-      <li>Na app, preencha:${row('Identificador do dispositivo', identifier)}${row('URL do servidor', url)}
-        <div class="setup-row"><span>Precisão da localização</span><b>Alta (High)</b></div>
-        <div class="setup-row"><span>Frequência</span><b>30 segundos</b></div></li>
-      <li>Dê à app a permissão de localização <b>"Permitir sempre"</b> e desative a poupança de bateria para ela.</li>
-      <li>Ligue o interruptor <b>Serviço / Tracking</b> na app. Em menos de um minuto o carro aparece no mapa da RideMatch.</li>
+      <li>Na app, <b>apague o identificador que ela traz</b> e preencha:${row('Identificador do dispositivo', identifier)}${row('URL do servidor', url)}
+        <div class="setup-row"><span>Password</span><b>deixar vazio</b></div>
+        <div class="setup-row"><span>Precisão</span><b>Alta</b></div>
+        <div class="setup-row"><span>Intervalo / Frequência</span><b>30</b></div>
+        <div class="setup-row"><span>Distância</span><b>0</b></div></li>
+      <li>Nas definições do telemóvel: localização <b>"Permitir sempre"</b> para a app e bateria <b>"Sem restrições"</b>.</li>
+      <li>Ligue o interruptor do <b>serviço</b> na app e vá para a rua. O estado acima muda para <b>Ligado</b> quando chegar a 1.ª posição.</li>
     </ol>
-    <p class="sub">O identificador funciona como uma chave: não o partilhe. Se o telemóvel se perder, desative o dispositivo aqui.</p>
-    <button class="btn-primary" style="width:100%; margin-top:10px;" data-close>Entendi</button>`);
+    <div class="card" style="margin-top:6px;"><b>Testar a ligação</b>
+      <p class="sub" style="margin:4px 0 6px;">Abra este endereço no browser do telemóvel do carro. Confirma que o site e o código estão certos (não grava nenhuma posição).</p>
+      ${row('Endereço de teste', testUrl, `<a class="btn-mini" href="${esc(testUrl)}" target="_blank" rel="noopener">Abrir</a>`)}
+      <button class="btn-ghost" style="width:100%; margin-top:8px;" id="pt_test">Testar agora a partir deste aparelho</button>
+      <div id="pt_test_result" class="sub" style="margin:6px 0 0;"></div></div>
+    <p class="sub">O identificador funciona como uma chave: não o partilhe. Se o telemóvel se perder, desative o dispositivo.</p>
+    <button class="btn-primary" style="width:100%; margin-top:10px;" data-close>Fechar</button>`, true);
+  b.querySelector('#pt_test').onclick = async ()=>{
+    const out = b.querySelector('#pt_test_result');
+    try{ const r = await fetch(`/api/gps/osmand?id=${encodeURIComponent(identifier)}&teste=1`).then(x=>x.json());
+      out.innerHTML = r.teste ? `<span class="badge ok">Ligação OK</span> ${esc(r.veiculo||'')} — ${esc(r.nota)}` : `<span class="badge danger">Falhou</span> ${esc(r.motivo || r.erro || '')}`;
+    }catch(err){ out.innerHTML = '<span class="badge danger">Sem ligação ao site</span>'; }
+  };
+  const ago = iso=>{ const s = Math.max(0, Math.floor((Date.now() - parseServerDate(iso).getTime())/1000)); return s<60 ? `há ${s}s` : s<3600 ? `há ${Math.floor(s/60)} min` : `há ${Math.floor(s/3600)} h`; };
+  const poll = async ()=>{
+    if(!document.body.contains(b)){ clearInterval(timer); return; }
+    try{
+      const d = await api(`/api/gps/devices/${deviceId}/diagnostics`);
+      const real = (d.contacts||[]).filter(c=>!c.test);
+      let html;
+      if(d.last_position && d.online) html = `<span class="badge ok">Ligado</span> Última posição ${esc(ago(d.last_position.received_at))}. Já pode fechar esta janela.`;
+      else if(real.length && real[0].problem) html = `<span class="badge warn">A app contacta o site, mas sem posição</span> ${esc(real[0].problem)} (${esc(ago(real[0].at))}). Ligue a localização do telemóvel, dê "Permitir sempre" à app e vá para a rua.`;
+      else if(d.last_contact_at && !d.last_position) html = `<span class="badge warn">Contacto recebido</span> ${esc(d.last_contact_note||'')} ${esc(ago(d.last_contact_at))}. ${d.last_contact_note==='teste de ligação' ? 'O teste funcionou: agora ligue o serviço na app Traccar Client.' : 'À espera de uma posição GPS válida.'}`;
+      else if(d.last_position) html = `<span class="badge neutral">Sem sinal recente</span> Última posição ${esc(ago(d.last_position.received_at))}. Confirme que o serviço da app continua ligado.`;
+      else html = `<span class="badge neutral">À espera da app</span> Ainda não recebemos nada deste telemóvel. Confirme: identificador colado inteiro, URL exatamente igual, serviço ligado, dados móveis ativos.`;
+      b.querySelector('#pt_diag').innerHTML = `<b>Estado:</b> ${html}`;
+    }catch(err){ /* tenta de novo no próximo ciclo */ }
+  };
+  const timer = setInterval(poll, 5000); poll();
 };
 window.toggleGpsDevice = async (id, status)=>{
   try{ await api(`/api/gps/devices/${id}`, {method:'PUT', body:JSON.stringify({status})}); toast(status==='ativo'?'Dispositivo reativado.':'Dispositivo desativado.'); setView('location'); }

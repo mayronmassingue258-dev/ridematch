@@ -145,7 +145,7 @@ def test_telemovel_no_carro_com_app_traccar_client(ctx):
     ident = r.get_json()["identifier"]
     assert ident.startswith("rm-") and len(ident) == 19 and r.get_json()["server_url"].endswith("/api/gps/osmand")
     assert c.get("/api/gps/osmand?lat=1&lon=1").status_code == 400
-    assert c.get("/api/gps/osmand?id=rm-desconhecido&lat=-25.9&lon=32.5").get_json() == {"ok": True, "stored": False}
+    assert c.get("/api/gps/osmand?id=rm-desconhecido&lat=-25.9&lon=32.5").get_json()["stored"] is False
     q = f"/api/gps/osmand?id={ident}&lat=-25.9500&lon=32.5900&timestamp={int(datetime.datetime.utcnow().timestamp()) + 290}&speed=12&accuracy=5"
     assert c.post(q).get_json()["stored"] is True
     assert c.post("/api/gps/osmand", json={"device_id": ident, "location": {"timestamp": ts(5), "coords": {
@@ -155,3 +155,27 @@ def test_telemovel_no_carro_com_app_traccar_client(ctx):
     dev_id = next(d["id"] for d in c.get("/api/gps/devices", headers=ctx["owner"]).get_json()["devices"] if d["identifier"] == ident)
     assert c.put(f"/api/gps/devices/{dev_id}", headers=ctx["owner"], json={"status": "inativo"}).status_code == 200
     assert c.get(f"/api/gps/osmand?id={ident}&lat=-25.93&lon=32.59").get_json()["stored"] is False
+
+
+def test_teste_de_ligacao_e_diagnostico_do_telemovel(ctx):
+    c, vid = ctx["c"], ctx["vid"]
+    db = c.app_module._raw_connect()
+    db.execute("UPDATE gps_devices SET status='inativo' WHERE vehicle_id=? AND provider='telemovel'", (vid,))
+    db.commit()
+    db.close()
+    r = c.post("/api/gps/devices", headers=ctx["owner"], json={"vehicle_id": vid, "provider": "telemovel"}).get_json()
+    ident, did = r["identifier"], r["id"]
+    before = c.get(f"/api/vehicles/{vid}/track", headers=ctx["owner"]).get_json()["summary"]["points"]
+    t = c.get(f"/api/gps/osmand?id={ident}&teste=1").get_json()
+    assert t["teste"] and "AAB-303-MP" in t["veiculo"]
+    assert c.get(f"/api/vehicles/{vid}/track", headers=ctx["owner"]).get_json()["summary"]["points"] == before   # nada gravado
+    assert "motivo" in c.get("/api/gps/osmand?id=rm-errado&teste=1").get_json()
+    diag = c.get(f"/api/gps/devices/{did}/diagnostics", headers=ctx["owner"]).get_json()
+    assert diag["last_contact_note"] == "teste de ligação" and diag["test_url"].endswith(f"?id={ident}&teste=1")
+    assert not diag["online"] and diag["last_position"] is None
+    c.post(f"/api/gps/osmand?id={ident}")                                  # app sem posição GPS
+    diag = c.get(f"/api/gps/devices/{did}/diagnostics", headers=ctx["owner"]).get_json()
+    assert diag["last_contact_note"] == "pedido sem posição GPS válida"
+    assert c.get(f"/api/gps/devices/{did}/diagnostics", headers=ctx["other"]).status_code == 404
+    admin = c.get(f"/api/gps/devices/{did}/diagnostics", headers=ctx["admin"]).get_json()
+    assert any(u["identifier"] == "rm-erra…" for u in admin["unknown_recent"])

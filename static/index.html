@@ -4,6 +4,15 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>RideMatch — Aluguer de carros em Moçambique</title>
+<meta name="description" content="Encontre e reserve o veículo certo, ou gira a sua frota, em Moçambique.">
+<meta name="theme-color" content="#1B54F0">
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="icon" type="image/png" sizes="32x32" href="/icons/favicon-32.png">
+<link rel="apple-touch-icon" href="/icons/apple-touch-icon.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="RideMatch">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@600;700;800&family=Inter:wght@400;500;600;700&family=IBM+Plex+Mono:wght@500&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
@@ -156,6 +165,11 @@
   .publish-steps{list-style:none; margin:10px 0 0; padding:0;} .publish-steps li{display:flex; gap:10px; padding:8px 0; border-bottom:1px solid var(--border); font-size:13.5px;}
   .publish-steps li.done{color:var(--text-soft);} .publish-steps .ps-ic{font-weight:700; width:18px; color:var(--warn);} .publish-steps li.done .ps-ic{color:var(--ok);}
   .ps-upload{display:flex; gap:8px; margin-top:6px; align-items:center;} .ps-upload .input{padding:6px;}
+  .install-chip{position:fixed; left:16px; bottom:16px; z-index:900; display:flex; align-items:center; gap:10px; padding:8px 12px 8px 8px;
+    background:var(--surface); color:var(--text); border:1px solid var(--border); border-radius:14px; box-shadow:0 8px 24px rgba(15,23,42,.18);
+    font-size:13.5px; font-weight:600; cursor:pointer; max-width:calc(100vw - 32px);}
+  .install-chip img{width:32px; height:32px; border-radius:8px;}
+  .install-x{margin-left:4px; font-size:18px; color:var(--text-soft); padding:0 4px; line-height:1;}
   .gps-grid{display:grid; grid-template-columns:1fr 1fr; gap:16px;} @media (max-width:900px){ .gps-grid{grid-template-columns:1fr;} }
   .gps-add{margin-top:12px; border-top:1px solid var(--border); padding-top:10px;} .gps-add summary{cursor:pointer; font-weight:600; font-size:13.5px; color:var(--azure-600);}
   .diag-box{margin-top:12px; padding:10px 12px; border-radius:10px; background:var(--surface-2); font-size:13.5px; line-height:1.5;}
@@ -611,6 +625,7 @@
     </div>
     <div class="land-nav-actions">
       <button class="darktoggle" id="darkToggleLand"></button>
+      <button class="btn-ghost hidden" id="landInstallBtn" onclick="installApp()">Instalar app</button>
       <button class="btn-ghost" id="landLoginBtn">Entrar</button>
       <button class="btn-primary" id="landSignupBtn">Criar conta</button>
     </div>
@@ -4835,6 +4850,42 @@ if(ADMIN_ENTRY){
         localStorage.removeItem(TOKEN_KEY); state.token=null;
       }
     }
+  }
+})();
+</script>
+<button class="install-chip hidden" id="installChip" type="button" onclick="installApp()">
+  <img src="/icons/icon-192.png" alt=""> <span>Instalar a app RideMatch</span>
+  <span class="install-x" onclick="event.stopPropagation(); dismissInstall()" aria-label="Fechar">×</span></button>
+<script>
+/* ---------- PWA: instalar no telemóvel ---------- */
+(function(){
+  const standalone = window.matchMedia('(display-mode: standalone)').matches || window.navigator.standalone === true;
+  const isIOS = /iphone|ipad|ipod/i.test(navigator.userAgent) && !window.MSStream;
+  let deferred = null;
+  const dismissed = ()=>{ try{ return localStorage.getItem('rm_install_dismissed') === '1'; }catch(e){ return false; } };
+  const show = ()=>{
+    if(standalone) return;
+    document.getElementById('landInstallBtn')?.classList.remove('hidden');
+    if(!dismissed()) document.getElementById('installChip')?.classList.remove('hidden');
+  };
+  window.dismissInstall = ()=>{ document.getElementById('installChip')?.classList.add('hidden'); try{ localStorage.setItem('rm_install_dismissed','1'); }catch(e){} };
+  window.addEventListener('beforeinstallprompt', (e)=>{ e.preventDefault(); deferred = e; show(); });
+  window.addEventListener('appinstalled', ()=>{ deferred = null; document.getElementById('installChip')?.classList.add('hidden');
+    document.getElementById('landInstallBtn')?.classList.add('hidden'); if(window.toast) toast('RideMatch instalada no ecrã inicial.'); });
+  window.installApp = async ()=>{
+    if(deferred){ deferred.prompt(); const r = await deferred.userChoice.catch(()=>null); if(r && r.outcome === 'accepted') window.dismissInstall(); deferred = null; return; }
+    const ios = `<ol class="setup-steps"><li>Abra este site no <b>Safari</b>.</li><li>Toque no botão <b>Partilhar</b> (o quadrado com a seta para cima).</li>
+      <li>Escolha <b>Adicionar ao ecrã principal</b> e toque em <b>Adicionar</b>.</li></ol>`;
+    const android = `<ol class="setup-steps"><li>Abra este site no <b>Chrome</b>.</li><li>Toque no menu <b>⋮</b> (canto superior direito).</li>
+      <li>Escolha <b>Instalar aplicação</b> ou <b>Adicionar ao ecrã principal</b>.</li></ol>`;
+    const b = document.createElement('div'); b.className = 'modal-backdrop';
+    b.innerHTML = `<div class="modal"><h3>Instalar a RideMatch</h3><div class="sub">Fica com o ícone no ecrã inicial e abre em ecrã inteiro, como uma app.</div>
+      ${isIOS ? ios : android}<button class="btn-primary" style="width:100%; margin-top:10px;" id="inst_ok">Entendi</button></div>`;
+    document.body.appendChild(b); b.querySelector('#inst_ok').onclick = ()=> b.remove();
+  };
+  if(isIOS && !standalone) show();
+  if('serviceWorker' in navigator){
+    window.addEventListener('load', ()=> navigator.serviceWorker.register('/sw.js', {scope:'/'}).catch(()=>{}));
   }
 })();
 </script>

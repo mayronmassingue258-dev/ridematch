@@ -7029,6 +7029,24 @@ def index():
     return _serve_index()
 
 
+# ---------------------------------------------------------------------------
+# PWA: instalar a RideMatch no ecrã inicial do telemóvel
+# ---------------------------------------------------------------------------
+@app.get("/manifest.webmanifest")
+def pwa_manifest():
+    resp = send_from_directory(app.static_folder, "manifest.webmanifest", mimetype="application/manifest+json")
+    resp.headers["Cache-Control"] = "public, max-age=3600"
+    return resp
+
+
+@app.get("/sw.js")
+def pwa_service_worker():
+    resp = send_from_directory(app.static_folder, "sw.js", mimetype="application/javascript")
+    resp.headers["Cache-Control"] = "no-cache"                 # o browser verifica sempre se há versão nova
+    resp.headers["Service-Worker-Allowed"] = "/"
+    return resp
+
+
 app.add_url_rule("/" + ADMIN_PATH, "admin_entry", lambda: _serve_index(True), strict_slashes=False)
 
 

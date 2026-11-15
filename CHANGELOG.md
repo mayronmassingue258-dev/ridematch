@@ -1,5 +1,14 @@
 # Changelog
 
+## PWA — instalar a RideMatch no telemóvel (Novembro 2026)
+
+- A RideMatch pode ser instalada no ecrã inicial (Android: "Instalar aplicação"; iPhone: Safari → Partilhar →
+  "Adicionar ao ecrã principal"); abre em ecrã inteiro com o ícone da RideMatch.
+- Botão "Instalar app" no topo e aviso discreto no canto (pode ser fechado); instruções próprias para iPhone.
+- Service worker seguro: a interface vem sempre da rede (sem versões antigas presas), nunca guarda dados da API;
+  sem internet mostra uma página "Sem ligação".
+- Ficheiros: `static/manifest.webmanifest`, `static/sw.js`, `static/offline.html`, `static/icons/`.
+
 ## GPS — teste de ligação e diagnóstico do telemóvel (Novembro 2026)
 
 - A janela de configuração do telemóvel gera o endereço de teste (`/api/gps/osmand?id=…&teste=1`, não grava posições),

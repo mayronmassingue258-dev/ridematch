@@ -127,6 +127,12 @@ função permite. O servidor verifica cada pedido — esconder botões é só co
   O Admin vê estas instruções em *Localização* (sem o segredo). Sem segredo, a integração está desligada.
 - **Fora de âmbito:** corte remoto de motor/imobilização — não existe nenhum comando para os dispositivos.
 
+## Instalar no telemóvel (PWA)
+
+A RideMatch é uma PWA: no Android (Chrome) aparece "Instalar app"; no iPhone, Safari → Partilhar → "Adicionar ao
+ecrã principal". Limitação dos browsers: uma PWA só envia GPS com a app aberta e o ecrã ligado ("Partilhar GPS"
+mantém o ecrã ligado). Para seguir o carro com o ecrã desligado use a app Traccar Client (ver RideMatch GPS).
+
 ## Testes
 
 ```bash

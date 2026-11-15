@@ -1,5 +1,11 @@
 # Changelog
 
+## Logótipo novo (Novembro 2026)
+
+- Logótipo RideMatch no cabeçalho, ecrã de entrada, menu, topo do cliente e rodapé, com versão própria para o
+  modo escuro e só o ícone em ecrãs estreitos (`static/brand/`).
+- Ícones da app instalada (PWA), favicon e ícone do iPhone gerados a partir do novo ícone.
+
 ## PWA — instalar a RideMatch no telemóvel (Novembro 2026)
 
 - A RideMatch pode ser instalada no ecrã inicial (Android: "Instalar aplicação"; iPhone: Safari → Partilhar →

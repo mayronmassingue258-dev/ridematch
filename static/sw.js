@@ -1,7 +1,7 @@
 /* RideMatch — service worker (PWA).
    Regras: nunca guarda respostas da API nem dados pessoais; a interface vem sempre da rede (para não ficar
    presa numa versão antiga). Só guarda os ícones e a página "sem ligação", mostrada quando não há internet. */
-const CACHE = 'ridematch-v1';
+const CACHE = 'ridematch-v2';   // v2: logótipo novo
 const SHELL = ['/offline.html', '/icons/icon-192.png', '/icons/icon-512.png', '/manifest.webmanifest'];
 
 self.addEventListener('install', (event) => {

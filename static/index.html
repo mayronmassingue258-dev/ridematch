@@ -53,6 +53,10 @@
   /* ---- shared bits ---- */
   .brand{display:flex; align-items:center; gap:10px; font-size:19px; font-weight:700;}
   .brand svg{width:28px;height:28px;}
+  .brand .logo-full{height:34px; width:auto; display:block;}
+  .brand .logo-mark{display:none; height:34px; width:34px; border-radius:8px;}
+  .brand .logo-on-dark{display:none;}
+  html.dark .brand .logo-on-light{display:none;} html.dark .brand .logo-on-dark{display:block;}
   .btn-primary{ background:var(--azure-600); color:#fff; padding:11px 22px; border-radius:10px; font-weight:700; font-size:14px; transition:background .2s;}
   .btn-primary:hover{ background:var(--azure-700); }
   .btn-primary:disabled{ opacity:.55; cursor:not-allowed; }
@@ -231,7 +235,7 @@
     html.dark .darktoggle::after{ transform:translateX(16px); }
   }
   @media(max-width:480px){
-    .land-nav .brand{ display:none; }
+    .land-nav .brand .logo-full{ display:none !important; } .land-nav .brand .logo-mark{ display:block; }
     .land-section{ padding:64px 18px; }
     .stats-band, .cta-band{ margin:0 8px; padding:32px 16px; }
     .land-hero{ padding:96px 18px 56px; }
@@ -613,10 +617,7 @@
 <!-- ===================== LANDING ===================== -->
 <div id="screen-landing">
   <nav class="land-nav" id="landNav">
-    <div class="brand">
-      <svg viewBox="0 0 32 32" fill="none" style="width:26px;height:26px;vertical-align:-6px;margin-right:6px;"><path d="M16 2C9 2 4 8 4 15c0 8 12 15 12 15s12-7 12-15c0-7-5-13-12-13z" fill="url(#gL)"/><circle cx="16" cy="15" r="6" fill="white" fill-opacity=".9"/><defs><linearGradient id="gL" x1="4" y1="2" x2="28" y2="30"><stop stop-color="#1B54F0"/><stop offset="1" stop-color="#5C89FF"/></linearGradient></defs></svg>
-      RideMatch
-    </div>
+    <div class="brand"><img class="logo-full logo-on-light" src="/brand/ridematch-logo.png" alt="RideMatch" width="854" height="240"><img class="logo-full logo-on-dark" src="/brand/ridematch-logo-dark.png" alt="RideMatch" width="854" height="240" aria-hidden="true"><img class="logo-mark" src="/brand/ridematch-mark.png" alt="RideMatch" width="256" height="256"></div>
     <div class="land-nav-links">
       <a href="#land-how">Como funciona</a>
       <a href="#land-features">Funcionalidades</a>
@@ -714,7 +715,7 @@
   </section>
 
   <footer class="land-footer">
-    <div><div class="brand" style="font-size:16px;">RideMatch</div><div style="margin-top:4px;">© 2026 RideMatch · Aluguer de carros em Moçambique</div></div>
+    <div><div class="brand"><img class="logo-full logo-on-light" src="/brand/ridematch-logo.png" alt="RideMatch" style="height:26px;"><img class="logo-full logo-on-dark" src="/brand/ridematch-logo-dark.png" alt="RideMatch" style="height:26px;" aria-hidden="true"></div><div style="margin-top:4px;">© 2026 RideMatch · Aluguer de carros em Moçambique</div></div>
     <nav><a href="#land-how">Como funciona</a><a href="#land-fleet">Veículos</a><a href="#" onclick="goToAuth('login'); return false;">Entrar</a></nav>
   </footer>
 </div>
@@ -724,10 +725,7 @@
   <div class="auth-card">
     <button type="button" id="authBack" class="auth-back hidden" onclick="authGoBack()">← Voltar</button>
     <div class="auth-top">
-      <div class="brand">
-        <svg viewBox="0 0 32 32" fill="none"><path d="M16 2C9 2 4 8 4 15c0 8 12 15 12 15s12-7 12-15c0-7-5-13-12-13z" fill="url(#g)"/><circle cx="16" cy="15" r="6" fill="white" fill-opacity=".9"/><defs><linearGradient id="g" x1="4" y1="2" x2="28" y2="30"><stop stop-color="#1B54F0"/><stop offset="1" stop-color="#5C89FF"/></linearGradient></defs></svg>
-        RideMatch
-      </div>
+      <div class="brand"><img class="logo-full logo-on-light" src="/brand/ridematch-logo.png" alt="RideMatch" width="854" height="240"><img class="logo-full logo-on-dark" src="/brand/ridematch-logo-dark.png" alt="RideMatch" width="854" height="240" aria-hidden="true"><img class="logo-mark" src="/brand/ridematch-mark.png" alt="RideMatch" width="256" height="256"></div>
       <button class="darktoggle" id="darkToggle" aria-label="Modo escuro"></button>
     </div>
 
@@ -824,10 +822,7 @@
 <div id="screen-app" class="hidden">
   <!-- SIDEBAR (admin/operador) -->
   <aside class="sidebar hidden" id="sidebar">
-    <div class="brand">
-      <svg viewBox="0 0 32 32" fill="none"><path d="M16 2C9 2 4 8 4 15c0 8 12 15 12 15s12-7 12-15c0-7-5-13-12-13z" fill="url(#g2)"/><circle cx="16" cy="15" r="6" fill="white" fill-opacity=".9"/><defs><linearGradient id="g2" x1="4" y1="2" x2="28" y2="30"><stop stop-color="#1B54F0"/><stop offset="1" stop-color="#5C89FF"/></linearGradient></defs></svg>
-      RideMatch
-    </div>
+    <div class="brand"><img class="logo-full logo-on-light" src="/brand/ridematch-logo.png" alt="RideMatch" width="854" height="240"><img class="logo-full logo-on-dark" src="/brand/ridematch-logo-dark.png" alt="RideMatch" width="854" height="240" aria-hidden="true"><img class="logo-mark" src="/brand/ridematch-mark.png" alt="RideMatch" width="256" height="256"></div>
     <nav id="sidebarNav"></nav>
     <div class="sidebar-foot">
       <button class="navitem" id="logoutBtnSidebar">
@@ -856,10 +851,7 @@
 
     <!-- TOP NAV (cliente) -->
     <div class="client-topnav hidden" id="topbarClient">
-      <div class="brand">
-        <svg viewBox="0 0 32 32" fill="none"><path d="M16 2C9 2 4 8 4 15c0 8 12 15 12 15s12-7 12-15c0-7-5-13-12-13z" fill="url(#g3)"/><circle cx="16" cy="15" r="6" fill="white" fill-opacity=".9"/><defs><linearGradient id="g3" x1="4" y1="2" x2="28" y2="30"><stop stop-color="#1B54F0"/><stop offset="1" stop-color="#5C89FF"/></linearGradient></defs></svg>
-        RideMatch
-      </div>
+      <div class="brand"><img class="logo-full logo-on-light" src="/brand/ridematch-logo.png" alt="RideMatch" width="854" height="240"><img class="logo-full logo-on-dark" src="/brand/ridematch-logo-dark.png" alt="RideMatch" width="854" height="240" aria-hidden="true"><img class="logo-mark" src="/brand/ridematch-mark.png" alt="RideMatch" width="256" height="256"></div>
       <div class="client-links" id="clientNav"></div>
       <div class="who">
         <div class="notif-wrap">

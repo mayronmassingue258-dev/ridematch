@@ -4852,7 +4852,10 @@ if(ADMIN_ENTRY){
 /* ---------- PWA: instalar no telemóvel ---------- */
 (function(){
   const standalone = window.matchMedia('(display-mode: standalone)').matches || window.navigator.standalone === true;
-  const isIOS = /iphone|ipad|ipod/i.test(navigator.userAgent) && !window.MSStream;
+  const ua = navigator.userAgent;
+  const isIOS = (/iphone|ipad|ipod/i.test(ua) || (/Macintosh/.test(ua) && navigator.maxTouchPoints > 1)) && !window.MSStream;
+  const isMobile = isIOS || /android/i.test(ua) || window.matchMedia('(pointer: coarse)').matches;
+  const inApp = /FBAN|FBAV|Instagram|WhatsApp|Line\/|; wv\)/i.test(ua);      // browsers dentro de outras apps não instalam
   let deferred = null;
   const dismissed = ()=>{ try{ return localStorage.getItem('rm_install_dismissed') === '1'; }catch(e){ return false; } };
   const show = ()=>{
@@ -4866,16 +4869,18 @@ if(ADMIN_ENTRY){
     document.getElementById('landInstallBtn')?.classList.add('hidden'); if(window.toast) toast('RideMatch instalada no ecrã inicial.'); });
   window.installApp = async ()=>{
     if(deferred){ deferred.prompt(); const r = await deferred.userChoice.catch(()=>null); if(r && r.outcome === 'accepted') window.dismissInstall(); deferred = null; return; }
+    const inAppMsg = `<div class="card notice" style="margin-top:12px;">Está a abrir a RideMatch dentro de outra app (WhatsApp, Facebook…), que não permite instalar.
+      Toque no menu dessa app e escolha <b>Abrir no ${isIOS ? 'Safari' : 'Chrome'}</b>, ou copie o endereço <b>${location.host}</b> para o ${isIOS ? 'Safari' : 'Chrome'}.</div>`;
     const ios = `<ol class="setup-steps"><li>Abra este site no <b>Safari</b>.</li><li>Toque no botão <b>Partilhar</b> (o quadrado com a seta para cima).</li>
       <li>Escolha <b>Adicionar ao ecrã principal</b> e toque em <b>Adicionar</b>.</li></ol>`;
     const android = `<ol class="setup-steps"><li>Abra este site no <b>Chrome</b>.</li><li>Toque no menu <b>⋮</b> (canto superior direito).</li>
       <li>Escolha <b>Instalar aplicação</b> ou <b>Adicionar ao ecrã principal</b>.</li></ol>`;
     const b = document.createElement('div'); b.className = 'modal-backdrop';
     b.innerHTML = `<div class="modal"><h3>Instalar a RideMatch</h3><div class="sub">Fica com o ícone no ecrã inicial e abre em ecrã inteiro, como uma app.</div>
-      ${isIOS ? ios : android}<button class="btn-primary" style="width:100%; margin-top:10px;" id="inst_ok">Entendi</button></div>`;
+      ${inApp ? inAppMsg : ''}${isIOS ? ios : android}<button class="btn-primary" style="width:100%; margin-top:10px;" id="inst_ok">Entendi</button></div>`;
     document.body.appendChild(b); b.querySelector('#inst_ok').onclick = ()=> b.remove();
   };
-  if(isIOS && !standalone) show();
+  if(isMobile && !standalone) show();          // no telemóvel o botão aparece sempre (com instruções se o browser não oferecer)
   if('serviceWorker' in navigator){
     window.addEventListener('load', ()=> navigator.serviceWorker.register('/sw.js', {scope:'/'}).catch(()=>{}));
   }

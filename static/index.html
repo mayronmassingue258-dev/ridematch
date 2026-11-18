@@ -928,7 +928,9 @@ function fmtPeriod(a, b){
   return `<span class="nowrap">${txt}</span>${days>0?`<br><span style="font-size:11.5px;color:var(--text-soft);">${days} dia${days===1?'':'s'}</span>`:''}`;
 }
 function fmtDateTime(s){ const d = parseServerDate(s); return d && !isNaN(d) ? d.toLocaleString('pt-PT', {dateStyle:'short', timeStyle:'short'}) : (s||''); }
-let APP_CONFIG = {payment_mode:'simulado'};
+let APP_CONFIG = {payment_mode:'simulado', billing_active:false};
+// Fase de validação: sem pagamentos/comissões pela RideMatch enquanto a faturação estiver desligada
+const billingOn = ()=> !!(APP_CONFIG && APP_CONFIG.billing_active);
 fetch('/api/config').then(r=>r.json()).then(c=>{ APP_CONFIG = c; if(typeof syncAuthUI==='function') syncAuthUI(); }).catch(()=>{});
 
 // -------------------------------------------------------------------------
@@ -1399,6 +1401,7 @@ const NAV = {
     ["payouts","Levantamentos", `<rect x="2" y="5" width="20" height="14" rx="2"/><path d="M2 10h20M7 15h4"/>`],
     ["fines","Multas", `<path d="M12 9v4M12 17h.01M10.3 3.9L2.7 17a1.6 1.6 0 0 0 1.4 2.4h15.8a1.6 1.6 0 0 0 1.4-2.4L13.7 3.9a1.6 1.6 0 0 0-2.8 0z"/>`],
     ["payments","Pagamentos", `<rect x="2" y="5" width="20" height="14" rx="2"/><path d="M2 10h20"/>`],
+    ["billing","Faturação e planos", `<path d="M4 4h16v16H4z"/><path d="M8 9h8M8 13h5"/>`],
     ["coupons","Cupões", `<path d="M12 9v4M12 17h.01M10.3 3.9L2.7 17a1.6 1.6 0 0 0 1.4 2.4h15.8a1.6 1.6 0 0 0 1.4-2.4L13.7 3.9a1.6 1.6 0 0 0-2.8 0z"/>`],
     ["messages","Mensagens", `<path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/>`],
     ["emails","Emails", `<rect x="2" y="4" width="20" height="16" rx="2"/><path d="m22 6-10 7L2 6"/>`],
@@ -1443,7 +1446,8 @@ function navItemsFor(role){
   if(role !== 'operador') return NAV[role];
   const t = teamInfo();
   if(t && !t.active) return NAV.operador.filter(([id])=> id==='profile').map(it=> ['profile','O meu perfil',it[2]]);
-  return NAV.operador.filter(([id])=> id==='profile' ? true : id==='team' ? !!(t && t.is_company) && can('members') : can(NAV_PERM[id]))
+  return NAV.operador.filter(([id])=> !billingOn() && (id==='wallet' || id==='payments') ? false
+      : id==='profile' ? true : id==='team' ? !!(t && t.is_company) && can('members') : can(NAV_PERM[id]))
     .map(it=> it[0]==='profile' && isTeamMember() ? ['profile','O meu perfil',it[2]]
             : it[0]==='bookings' && isDriver() ? ['bookings','As minhas viagens',it[2]] : it);
 }
@@ -1512,7 +1516,7 @@ async function setView(view){
   state.view = view;
   setActiveNav(view);
   if(window.__viewRefreshTimer){ clearInterval(window.__viewRefreshTimer); window.__viewRefreshTimer = null; }
-  const titles = {smartmatch:"Encontrar veículo", dashboard:"Painel", profitability:"Rentabilidade", overview:"Visão geral", vehicles:"Frota de veículos", bookings:"Reservas", calendar:"Calendário de ocupação", maintenance:"Manutenção da frota", customers:"Clientes", operators:"Donos", payouts:"Levantamentos", wallet:"A minha carteira", fines:"Multas & infrações", payments:"Pagamentos", coupons:"Cupões & descontos", messages:"Mensagens", emails:"Registo de emails", reviews:"Avaliações", location:"Localização da frota", security:"Segurança & auditoria", docrules:"Regras de documentos", team:"Equipa da empresa", verifications:"Verificação de documentos", appeals:"Contestações", contract:"Modelo de contrato", browse:"Veículos disponíveis", mybookings:"Minhas reservas", myfines:"Minhas multas", profile:"Perfil"};
+  const titles = {smartmatch:"Encontrar veículo", dashboard:"Painel", profitability:"Rentabilidade", overview:"Visão geral", vehicles:"Frota de veículos", bookings:"Reservas", calendar:"Calendário de ocupação", maintenance:"Manutenção da frota", customers:"Clientes", operators:"Donos", payouts:"Levantamentos", wallet:"A minha carteira", fines:"Multas & infrações", payments:"Pagamentos", coupons:"Cupões & descontos", messages:"Mensagens", emails:"Registo de emails", reviews:"Avaliações", location:"Localização da frota", security:"Segurança & auditoria", docrules:"Regras de documentos", team:"Equipa da empresa", billing:"Faturação e planos", verifications:"Verificação de documentos", appeals:"Contestações", contract:"Modelo de contrato", browse:"Veículos disponíveis", mybookings:"Minhas reservas", myfines:"Minhas multas", profile:"Perfil"};
   if(isDriver()) titles.bookings = "As minhas viagens";
   if(isTeamMember()) titles.profile = "O meu perfil";
   const pt = document.getElementById('pageTitle'); if(pt) pt.textContent = titles[view]||"";
@@ -1533,7 +1537,8 @@ function vehicleCard(v, opts={}){
   const compareBox = opts.compareEnabled ? `<label class="compare-check" onclick="event.stopPropagation()">
       <input type="checkbox" ${window.__compareList && window.__compareList.includes(v.id) ? 'checked' : ''} onchange="toggleCompare(${v.id}, this.checked)"> Comparar
     </label>` : '';
-  const supplierTag = v.owner_type==='company' ? 'Rent-a-car verificada' : (v.owner_type==='individual' ? 'Particular verificado' : '');
+  const supplierTag = v.owner_type==='company' ? (v.owner_identity_verified ? 'Rent-a-car verificada' : 'Rent-a-car')
+    : (v.owner_type==='individual' ? (v.owner_identity_verified ? 'Particular verificado' : 'Particular') : '');
   const traçãoTag = v.traction==='4x4' ? `<span class="badge neutral">4x4</span>` : '';
   return `<div class="car-card clickable" onclick="openVehicleDetail(${v.id})">
     <div class="car-media"${mediaStyle}><span class="car-cat">${CAT_LABEL[v.category]||v.category}</span>${v.cover_photo? '' : (ICONS[v.category]||ICONS.hatchback)}${compareBox}</div>
@@ -1584,7 +1589,7 @@ window.openVehicleDetail = async (vid)=>{
   const backdrop = document.createElement('div'); backdrop.className='modal-backdrop';
   backdrop.innerHTML = `<div class="modal wide">
     <h3>${v.marca? esc(v.marca)+' ' : ''}${escapeHtml(v.name)}${v.year? ` <span class="muted-year">${v.year}</span>`:''}</h3>
-    <div class="sub">${CAT_LABEL[v.category]||''} · ${esc(v.location && v.location!==v.provincia ? v.location+', '+(v.provincia||'') : (v.provincia||v.location||''))}${v.owner_type? ' · '+(v.owner_type==='company'?'Rent-a-car verificada':'Particular verificado') : ''}</div>
+    <div class="sub">${CAT_LABEL[v.category]||''} · ${esc(v.location && v.location!==v.provincia ? v.location+', '+(v.provincia||'') : (v.provincia||v.location||''))}${v.owner_type? ' · '+(v.owner_type==='company'?'Rent-a-car':'Particular')+(v.trust && v.trust.owner_verified ? (v.owner_type==='company'?' verificada':' verificado') : '') : ''}</div>
     ${mainImg
       ? `<img class="gallery-main" id="galleryMain" src="${esc(mainImg)}" alt="${esc(v.name)}">
          <div class="gallery-thumbs">${photos.map((p,i)=>`<img src="${esc(p)}" class="${i===0?'active':''}" onclick="document.getElementById('galleryMain').src=this.src; this.parentElement.querySelectorAll('img').forEach(x=>x.classList.remove('active')); this.classList.add('active');">`).join('')}</div>`
@@ -2132,7 +2137,7 @@ window.openBooking = (vid, pre={})=>{
     <div id="bk_error" class="auth-error hidden" style="margin-top:10px;"></div>
     <div style="display:flex; gap:10px; margin-top:20px;">
       <button class="btn-ghost" style="flex:1" id="bk_cancel">Cancelar</button>
-      <button class="btn-primary" style="flex:1" id="bk_confirm">Continuar para pagamento</button>
+      <button class="btn-primary" style="flex:1" id="bk_confirm">${billingOn() ? 'Continuar para pagamento' : 'Enviar pedido ao Dono'}</button>
     </div>
   </div>`;
   document.body.appendChild(backdrop);
@@ -2212,7 +2217,8 @@ window.openBooking = (vid, pre={})=>{
       if(r.requires_owner_approval){
         infoModal('Pedido enviado ao Dono',
           `O Dono de ${esc(v.name)} confirma a disponibilidade e responde em até ${Math.round(APP_CONFIG.owner_response_hours||24)} horas. `+
-          `Recebe uma notificação e só paga depois de o pedido ser aceite (total previsto: MT ${money(r.grand_total)}).`,
+          (r.billing_active ? `Recebe uma notificação e só paga depois de o pedido ser aceite (total previsto: MT ${money(r.grand_total)}).`
+            : `Recebe uma notificação quando ele confirmar. O pagamento (total previsto MT ${money(r.grand_total)}, incluindo a caução) é combinado diretamente com o Dono — a RideMatch não cobra nada nesta fase.`),
           ()=> setView('mybookings'));
       } else {
         openPaymentModal({booking_id:r.id, amount:r.grand_total, label, onDone:()=> setView('mybookings')});
@@ -2335,9 +2341,9 @@ RENDERERS.mybookings = async (el)=>{
     <td>${b.with_driver? `Com motorista${b.driver_fee_amount>0?`<br><span style="color:var(--text-soft);font-size:12px;">+MT ${money(b.driver_fee_amount)}</span>`:''}` : 'Sem motorista'}</td>
     <td class="mono">MT ${money(b.total_price - (b.discount_amount||0) + (b.driver_fee_amount||0) + (b.delivery_fee||0))}</td>
     <td class="mono">MT ${money(b.deposit_amount)}<br>${b.status==='pendente'||b.status==='cancelada'?'':depositBadge(b)}</td>
-    <td>${badge(b.status)}${b.payment_in_review?'<br><span class="badge warn" style="margin-top:4px;">Pagamento em verificação</span>':''}${b.status==='pendente' && b.owner_decision==='aguarda'?'<br><span class="badge warn" style="margin-top:4px;">Aguarda resposta do Dono</span>':''}${b.status==='pendente' && b.owner_decision==='aceite'?'<br><span class="badge ok" style="margin-top:4px;">Aceite — pode pagar</span>':''}${b.status==='cancelada' && b.cancel_reason?`<div style="font-size:11px;color:var(--text-soft);margin-top:3px;max-width:180px;">${esc(b.cancel_reason)}</div>`:''}</td>
+    <td>${badge(b.status)}${b.payment_in_review?'<br><span class="badge warn" style="margin-top:4px;">Pagamento em verificação</span>':''}${b.status==='pendente' && (b.owner_decision==='aguarda' || !billingOn())?'<br><span class="badge warn" style="margin-top:4px;">Aguarda confirmação do Dono</span>':''}${billingOn() && b.status==='pendente' && b.owner_decision==='aceite'?'<br><span class="badge ok" style="margin-top:4px;">Aceite — pode pagar</span>':''}${!billingOn() && ['confirmada','em_curso'].includes(b.status)?'<div style="font-size:11px;color:var(--text-soft);margin-top:3px;max-width:180px;">Pagamento combinado diretamente com o Dono</div>':''}${b.status==='cancelada' && b.cancel_reason?`<div style="font-size:11px;color:var(--text-soft);margin-top:3px;max-width:180px;">${esc(b.cancel_reason)}</div>`:''}</td>
     <td style="white-space:nowrap;">
-    ${b.status==='pendente' && !b.payment_in_review && b.owner_decision!=='aguarda' ? `<button class="btn-mini solid-primary" onclick='openPaymentModal({booking_id:${b.id}, amount:${due}, label:"Reserva de ${jsAttrEscape(b.vehicle_name)} (aluguer+caução)", onDone:()=>setView("mybookings")})'>Pagar</button>` : ''}
+    ${billingOn() && b.status==='pendente' && !b.payment_in_review && b.owner_decision!=='aguarda' ? `<button class="btn-mini solid-primary" onclick='openPaymentModal({booking_id:${b.id}, amount:${due}, label:"Reserva de ${jsAttrEscape(b.vehicle_name)} (aluguer+caução)", onDone:()=>setView("mybookings")})'>Pagar</button>` : ''}
     ${b.status==='pendente' && !b.payment_in_review && !b.owner_decision ? `<button class="btn-mini" onclick="openEditDates(${b.id}, '${esc(b.start_date)}', '${esc(b.end_date)}')">Alterar datas</button>` : ''}
     ${['confirmada','em_curso','concluida'].includes(b.status) ? `<button class="btn-mini ${b.inspections_to_confirm?'solid-primary':''}" onclick="openInspections(${b.id}, false)">Inspeções${b.inspections_to_confirm?` (${b.inspections_to_confirm} por confirmar)`:''}</button>` : ''}
     ${b.status!=='cancelada' ? `<button class="btn-mini" onclick="openContract(${b.id})">Contrato</button>` : ''}
@@ -2610,7 +2616,8 @@ RENDERERS.profile = async (el)=>{
   const p = data.user, c = data.company || {};
   const ot = p.owner_type || 'individual';
   el.innerHTML = `<div class="sectionhead"><div><h2>Perfil / Cadastro de Dono</h2>
-    <p>Estado de verificação: ${verifBadge(data.verification.status)}</p></div></div>
+    <p>Cadastro: ${verifBadge(data.verification.status)} · Selo de identidade: ${p.identity_verified_at ? '<span class="badge ok">Verificado pela RideMatch</span>' : '<span class="badge neutral">Por verificar</span>'}</p>
+    ${!p.identity_verified_at && data.verification.status==='verified' ? '<p class="sub" style="margin:4px 0 0;">Já pode publicar. O selo "verificado" aparece nos seus anúncios depois de a equipa RideMatch confirmar o seu documento de identidade (envie-o abaixo).</p>' : ''}</div></div>
   ${['rejected','suspended'].includes(data.verification.status) ? `<div class="card notice" style="max-width:560px;">
     ${data.verification.status==='rejected'?'O seu cadastro foi rejeitado':'A sua conta está suspensa'}${data.verification.reason?`: <b>${esc(data.verification.reason)}</b>`:''}.
     Corrija os dados abaixo ou ${data.verification.appeal && data.verification.appeal.status==='aberta' ? 'aguarde a resposta à sua contestação.' : `<a href="#" onclick="openAppeal('verificacao', ${p.id}, 'Decisão sobre a sua conta: ${jsAttrEscape(data.verification.reason||'')}', ()=>setView('profile')); return false;">conteste a decisão</a>.`}</div>` : ''}
@@ -2788,14 +2795,14 @@ RENDERERS.dashboard = async (el)=>{
     <div class="kpi"><b>${v.available_today}</b><span>Disponíveis hoje · de ${v.total} veículos</span></div>
     <div class="kpi"><b>${v.on_trip}</b><span>Em viagem agora</span></div>
     <div class="kpi"><b>${dsh.requests.length}</b><span>Pedidos à espera da sua resposta</span></div>
-    ${dsh.can_see_income ? `<div class="kpi blue"><b>MT ${money(dsh.income_month)}</b><span>Recebido este mês (líquido)</span></div>` : ''}
+    ${dsh.can_see_income ? `<div class="kpi blue"><b>MT ${money(dsh.income_month)}</b><span>${dsh.billing_active ? 'Recebido este mês (líquido)' : 'Receita registada este mês (paga diretamente a si)'}</span></div>` : ''}
   </div>
   ${v.pending_approval ? `<div class="card notice">${IC.alert} ${v.pending_approval} veículo${v.pending_approval===1?'':'s'} ainda não publicado${v.pending_approval===1?'':'s'} — veja o que falta em <a href="#" onclick="setView('vehicles'); return false;">Veículos</a>.</div>` : ''}
   <div class="dash-grid">
     <div class="card"><h3 class="card-title">Pedidos à espera de resposta</h3>
       ${dsh.requests.length ? dsh.requests.map(b=> `<div class="maint-row"><div><b>${esc(b.vehicle_name)}</b> · ${esc(b.customer_name)}<br>
         <span class="sub" style="margin:0;">${fmtPeriod(b.start_date, b.end_date).replace(/<br>.*/,'')}</span></div>
-        ${can('bookings.manage') ? `<div><button class="btn-mini solid-ok" onclick="decideBooking(${b.id}, 'aceite')">Aceitar</button> <button class="btn-mini danger" onclick="decideBooking(${b.id}, 'recusado')">Recusar</button></div>` : ''}</div>`).join('')
+        ${can('bookings.manage') ? `<div><button class="btn-mini solid-ok" onclick="decideBooking(${b.id}, 'aceite')">${billingOn() ? 'Aceitar' : 'Confirmar'}</button> <button class="btn-mini danger" onclick="decideBooking(${b.id}, 'recusado')">Recusar</button></div>` : ''}</div>`).join('')
         : '<p class="sub">Nenhum pedido pendente.</p>'}
       ${dsh.awaiting_payment ? `<p class="sub" style="margin-top:8px;">${dsh.awaiting_payment} reserva${dsh.awaiting_payment===1?'':'s'} à espera de pagamento do cliente.</p>` : ''}
     </div>
@@ -2845,11 +2852,11 @@ RENDERERS.profitability = async (el)=>{
     <div class="card-head"><h3 class="card-title">Por veículo</h3>
       <div style="display:flex; gap:6px; flex-wrap:wrap;"><button class="btn-mini" onclick="downloadCsv('profitability', '${qs}')">Exportar CSV</button>
       <button class="btn-mini" onclick="downloadCsv('bookings', '${qs}')">Reservas (CSV)</button></div></div>
-    ${p.vehicles.length ? `<table><thead><tr><th>Veículo</th><th>Utilização</th><th>Dias alugados</th><th>Reservas</th><th>Receita bruta</th><th>Comissão</th><th>Líquido</th><th>Despesas</th><th>Resultado</th></tr></thead><tbody>
+    ${p.vehicles.length ? `<table><thead><tr><th>Veículo</th><th>Utilização</th><th>Dias alugados</th><th>Reservas</th><th>Receita bruta</th><th>${p.billing_active ? 'Comissão' : 'Comissão estimada<br><span style="font-weight:500;">(não cobrada)</span>'}</th><th>Líquido</th><th>Despesas</th><th>Resultado</th></tr></thead><tbody>
       ${p.vehicles.map(r=>`<tr><td><b>${esc((r.marca?r.marca+' ':'')+r.name)}</b><br><span class="sub" style="margin:0;">${esc(r.plate)}${r.blocked_days?` · ${r.blocked_days} dia(s) bloqueado(s)`:''}</span></td>
         <td><div class="util"><div class="util-bar"><i style="width:${Math.min(100, r.utilization||0)}%"></i></div><span>${pct(r.utilization)}</span></div></td>
         <td>${r.rented_days} / ${r.available_days}</td><td>${r.bookings}</td>
-        <td class="nowrap">MT ${money(r.gross)}</td><td class="nowrap">MT ${money(r.commission)}</td><td class="nowrap">MT ${money(r.net)}</td>
+        <td class="nowrap">MT ${money(r.gross)}</td><td class="nowrap">${p.billing_active ? `MT ${money(r.commission)}` : `<span style="color:var(--text-soft);">≈ MT ${money(r.commission_estimate)}</span>`}</td><td class="nowrap">MT ${money(r.net)}</td>
         <td class="nowrap">MT ${money(r.costs)}</td><td class="nowrap"><b style="color:${r.result<0?'var(--danger)':'inherit'}">MT ${money(r.result)}</b></td></tr>`).join('')}
     </tbody></table>` : '<div class="empty">Ainda não tem veículos.</div>'}
   </div>
@@ -3553,9 +3560,9 @@ RENDERERS.bookings = async (el)=>{
   <td>${fmtPeriod(b.start_date, b.end_date)}${b.delivery_requested?`<br><span class="badge warn" style="margin-top:4px;">${IC.truck}Entregar em: ${esc(b.delivery_address)}</span>`:''}${b.coupon_code?`<br><span class="badge ok" style="margin-top:4px;">Cupão ${esc(b.coupon_code)}</span>`:''}</td>
   <td>${b.with_driver? `Com motorista${b.driver_fee_amount>0?` <span style="color:var(--text-soft);font-size:12px;">(+MT ${money(b.driver_fee_amount)})</span>`:''}${driverCell(b)}` : `Sem motorista${b.driver_license_number?`<br><span class="mono" style="color:var(--text-soft);font-size:12px;">Carta: ${esc(b.driver_license_number)}</span>`:''}`}</td>
   <td class="nowrap"><b>MT ${money(b.total_price-b.discount_amount+b.delivery_fee+(b.driver_fee_amount||0))}</b><br><span style="font-size:11.5px;color:var(--text-soft);">+ caução MT ${money(b.deposit_amount)}</span></td>
-  <td>${badge(b.status)}${b.payment_in_review?'<br><span class="badge warn" style="margin-top:4px;">Pagamento em verificação</span>':''}${b.status==='pendente' && b.owner_decision==='aguarda'?'<br><span class="badge warn" style="margin-top:4px;">Aguarda a sua resposta</span>':''}${b.status==='pendente' && b.owner_decision==='aceite'?'<br><span class="badge ok" style="margin-top:4px;">Aceite — aguarda pagamento</span>':''}${b.trip_started_at?`<br><span style="font-size:11px;color:var(--text-soft);">Iniciada ${esc(fmtDateTime(b.trip_started_at))}</span>`:''}${b.trip_ended_at?`<br><span style="font-size:11px;color:var(--text-soft);">Concluída ${esc(fmtDateTime(b.trip_ended_at))}</span>`:''}</td>
+  <td>${badge(b.status)}${b.payment_in_review?'<br><span class="badge warn" style="margin-top:4px;">Pagamento em verificação</span>':''}${b.status==='pendente' && (b.owner_decision==='aguarda' || !billingOn())?'<br><span class="badge warn" style="margin-top:4px;">Aguarda a sua confirmação</span>':''}${billingOn() && b.status==='pendente' && b.owner_decision==='aceite'?'<br><span class="badge ok" style="margin-top:4px;">Aceite — aguarda pagamento</span>':''}${b.trip_started_at?`<br><span style="font-size:11px;color:var(--text-soft);">Iniciada ${esc(fmtDateTime(b.trip_started_at))}</span>`:''}${b.trip_ended_at?`<br><span style="font-size:11px;color:var(--text-soft);">Concluída ${esc(fmtDateTime(b.trip_ended_at))}</span>`:''}</td>
   <td style="white-space:nowrap;">
-    ${manage && b.status==='pendente' && b.owner_decision==='aguarda' ? `<button class="btn-mini solid-ok" onclick="decideBooking(${b.id}, 'aceite')">${IC.check}Aceitar</button>
+    ${manage && b.status==='pendente' && (b.owner_decision==='aguarda' || !billingOn()) ? `<button class="btn-mini solid-ok" onclick="decideBooking(${b.id}, 'aceite')">${IC.check}${billingOn() ? 'Aceitar' : 'Confirmar'}</button>
       <button class="btn-mini danger" onclick="decideBooking(${b.id}, 'recusado')">Recusar</button>` : ''}
     ${b.status==='confirmada' ? `<button class="btn-mini solid-ok" onclick="changeBookingStatus(${b.id}, 'em_curso')">${IC.play}Iniciar viagem</button>` : ''}
     ${['confirmada','em_curso','concluida'].includes(b.status) ? `<button class="btn-mini" onclick="openInspections(${b.id}, true)">Inspeção</button>` : ''}
@@ -3576,13 +3583,15 @@ RENDERERS.bookings = async (el)=>{
 window.decideBooking = (id, decision)=>{
   const accept = decision==='aceite';
   const backdrop = document.createElement('div'); backdrop.className='modal-backdrop';
-  backdrop.innerHTML = `<div class="modal"><h3>${accept?'Aceitar pedido':'Recusar pedido'} #${id}</h3>
-    <div class="sub">${accept?'O cliente é notificado e tem '+Math.round(APP_CONFIG.pending_booking_hours||24)+' horas para pagar. A reserva só fica confirmada depois do pagamento.':'O cliente é notificado e as datas ficam livres. Não é cobrado nada.'}</div>
+  backdrop.innerHTML = `<div class="modal"><h3>${accept?(billingOn()?'Aceitar pedido':'Confirmar reserva'):'Recusar pedido'} #${id}</h3>
+    <div class="sub">${accept ? (billingOn() ? 'O cliente é notificado e tem '+Math.round(APP_CONFIG.pending_booking_hours||24)+' horas para pagar. A reserva só fica confirmada depois do pagamento.'
+        : 'A reserva fica confirmada e as datas reservadas. O pagamento e a caução são combinados diretamente entre si e o cliente — a RideMatch não cobra nada nesta fase.')
+      : 'O cliente é notificado e as datas ficam livres. Não é cobrado nada.'}</div>
     <label class="field-label">Mensagem para o cliente ${accept?'<span>(opcional)</span>':'<span>(recomendado)</span>'}</label>
     <input class="input" id="dc_note" maxlength="300" placeholder="${accept?'Ex: levantamento no estacionamento do Hotel Polana':'Ex: o carro está na oficina nessas datas'}">
     <div style="display:flex; gap:10px; margin-top:20px;">
       <button class="btn-ghost" style="flex:1" id="dc_close">Voltar</button>
-      <button class="${accept?'btn-primary':'btn-mini danger'}" style="flex:1; padding:11px;" id="dc_ok">${accept?'Aceitar':'Recusar pedido'}</button>
+      <button class="${accept?'btn-primary':'btn-mini danger'}" style="flex:1; padding:11px;" id="dc_ok">${accept?(billingOn()?'Aceitar':'Confirmar reserva'):'Recusar pedido'}</button>
     </div></div>`;
   document.body.appendChild(backdrop);
   backdrop.querySelector('#dc_close').onclick = ()=> backdrop.remove();
@@ -4131,27 +4140,60 @@ RENDERERS.customers = async (el)=>{
 RENDERERS.operators = async (el)=>{
   const rows = await api('/api/admin/owners');
   el.innerHTML = `<div class="sectionhead"><div><h2>Donos</h2><p>${rows.length} donos registados.</p></div></div>
-  <div class="card">${rows.length? `<table><thead><tr><th>Nome</th><th>Email</th><th>Tipo</th><th>Veículos</th><th>Comissão</th><th>Saldo</th><th>Verificação</th><th></th></tr></thead><tbody>
+  <div class="card">${rows.length? `<table><thead><tr><th>Nome</th><th>Email</th><th>Tipo</th><th>Veículos</th><th>Comissão</th><th>Saldo</th><th>Verificação</th><th>Selo</th><th></th></tr></thead><tbody>
   ${rows.map(u=>`<tr><td>${escapeHtml(u.name)}${u.owner_type==='company' && u.company? `<br><span style="font-size:11.5px;color:var(--text-soft);">${escapeHtml(u.company.legal_name)}</span>`:''}</td><td>${escapeHtml(u.email)}</td>
   <td>${u.owner_type==='company'?'Empresa':'Particular'}</td><td>${u.vehicle_count}</td>
   <td><input class="input" type="number" min="8" max="15" step="0.5" value="${u.commission_rate||12}" style="width:70px; padding:5px 8px; font-size:12.5px;" onchange="updateCommission(${u.id}, this.value)"> %</td>
   <td class="mono">MT ${money(u.balance)}</td>
   <td>${badge(u.verification_status)}</td>
+  <td>${u.identity_verified_at ? '<span class="badge ok">Verificado</span>' : '<span class="badge neutral">Por verificar</span>'}</td>
   <td style="white-space:nowrap;">${verificationActions(u)}
   <button class="btn-mini" onclick="viewOwnerAudit(${u.id}, '${jsAttrEscape(u.name)}')">Histórico</button>
   <button class="btn-mini" onclick="viewOwnerDocuments(${u.id}, '${jsAttrEscape(u.name)}')">Documentos</button>
   <button class="btn-mini ${u.status==='ativo'?'danger':''}" onclick="toggleUserStatus(${u.id}, '${u.status==='ativo'?'suspenso':'ativo'}')">${u.status==='ativo'?'Suspender conta':'Reativar conta'}</button></td></tr>`).join('')}
   </tbody></table>` : '<div class="empty">Sem donos registados. O registo de Donos é aberto — basta criar conta como "Dono".</div>'}</div>`;
 };
+/* ---------- Admin: faturação (desligada nesta fase) ---------- */
+RENDERERS.billing = async (el)=>{
+  const b = await api('/api/admin/billing');
+  const tone = {nao_ativada:'neutral', preparada:'warn', ativa:'ok', suspensa:'danger'};
+  el.innerHTML = `<div class="sectionhead"><div><h2>Faturação e planos</h2>
+      <p>Estado global das cobranças da RideMatch. Enquanto não estiver <b>Ativa</b>, a plataforma não cobra nada: as reservas são confirmadas pelo Dono e pagas diretamente a ele.</p></div></div>
+    <div class="card"><h3 class="card-title">Estado atual: <span class="badge ${tone[b.status]}">${esc(b.label)}</span></h3>
+      <ul class="setup-steps" style="margin-left:18px;">
+        <li><b>Não ativada / Preparada / Suspensa:</b> sem pagamentos pela plataforma, sem comissões cobradas, sem carteira nem levantamentos para os Donos. As comissões aparecem só como <b>estimativa</b>.</li>
+        <li><b>Ativa:</b> pagamentos pela plataforma (${esc(b.payment_mode)}${b.paysuite_configured ? ', PaySuite configurada' : ''}) e comissões. Só depois da formalização da empresa.</li>
+      </ul>
+      <div style="display:flex; gap:8px; flex-wrap:wrap; margin-top:10px;">
+        ${['nao_ativada','preparada','suspensa'].filter(k=>k!==b.status).map(k=>`<button class="btn-ghost" onclick="setBilling('${k}')">Mudar para "${esc(b.statuses[k])}"</button>`).join('')}
+      </div>
+      ${b.status!=='ativa' ? `<div class="card notice" style="margin-top:14px;">${b.activation_allowed
+          ? `Para <b>ativar cobranças</b> escreva <b class="mono">${esc(b.activation_phrase)}</b> e confirme. <div style="display:flex; gap:8px; margin-top:8px;"><input class="input" id="bl_phrase" placeholder="${esc(b.activation_phrase)}"><button class="btn-primary" onclick="setBilling('ativa', document.getElementById('bl_phrase').value)">Ativar</button></div>`
+          : 'A ativação de cobranças está <b>bloqueada no servidor</b> (BILLING_ACTIVATION_ALLOWED não está definido). Só será possível depois da formalização da empresa e da configuração dos meios de pagamento.'}</div>` : ''}
+    </div>
+    <div class="card"><h3 class="card-title">Histórico de alterações</h3>${b.history.length ? b.history.map(h=>`<div class="maint-row"><span>${esc(h.detail)} · ${esc(h.name||'')}</span><span class="sub" style="margin:0;">${esc(fmtDateTime(h.created_at))}</span></div>`).join('') : '<p class="sub">Sem alterações registadas.</p>'}</div>
+    <p class="sub">Comissão por defeito (para estimativas): ${b.default_commission_rate}%. Os planos Básico e Profissional serão configurados aqui na próxima fase.</p>`;
+};
+window.setBilling = async (status, confirm)=>{
+  if(status!=='ativa' && !window.confirm(`Mudar o estado da faturação para "${status}"?`)) return;
+  try{ await api('/api/admin/billing', {method:'PUT', body:JSON.stringify({status, confirm})}); toast('Estado da faturação atualizado.');
+    APP_CONFIG = await fetch('/api/config').then(r=>r.json()); setView('billing'); }
+  catch(err){ toast(err.message, true); }
+};
 function verificationActions(u){
   const s = u.verification_status;
-  if(s==='verified') return `<button class="btn-mini danger" onclick="suspendOwnerPrompt(${u.id})">Suspender verificação</button>`;
+  if(s==='verified') return (u.identity_verified_at ? '' : `<button class="btn-mini solid-ok" onclick="confirmIdentity(${u.id})">Dar selo</button> `)
+    + `<button class="btn-mini danger" onclick="suspendOwnerPrompt(${u.id})">Suspender verificação</button>`;
   if(s==='suspended') return `<button class="btn-mini" onclick="setOwnerVerification(${u.id}, 'verified')">Reativar verificação</button>`;
   // pending, under_review, rejected
   return `<button class="btn-mini" onclick="setOwnerVerification(${u.id}, 'verified')">Aprovar</button>
     <button class="btn-mini danger" onclick="rejectOwnerPrompt(${u.id})">Rejeitar</button>
     ${s==='pending'? `<button class="btn-mini" onclick="setOwnerVerification(${u.id}, 'under_review')">Pôr em análise</button>` : ''}`;
 }
+window.confirmIdentity = (id)=>{
+  if(!confirm('Confirma que viu e conferiu o documento de identidade (BI / registo da empresa) deste Dono? O selo "verificado" passa a aparecer nos anúncios.')) return;
+  setOwnerVerification(id, 'verified');
+};
 window.setOwnerVerification = async (id, status, reason)=>{
   try{
     await api(`/api/admin/owners/${id}/verification`, {method:'PUT', body:JSON.stringify({status, reason})});

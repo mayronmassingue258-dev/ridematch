@@ -1,5 +1,29 @@
 # Changelog
 
+## Fase de validação — sem cobranças e selo real (Novembro 2026)
+
+**Faturação global (desligada por defeito)**
+- Novo estado global da faturação (`app_meta.billing_status`: não ativada / preparada / ativa / suspensa),
+  gerido no Admin em *Faturação e planos*. Ativar cobranças exige `BILLING_ACTIVATION_ALLOWED=1` no servidor e a
+  frase de confirmação — configurar a PaySuite ou um modo de pagamento não ativa nada sozinho.
+- Com a faturação desligada: todas as reservas são pedidos que o Dono **confirma**; o cliente combina o pagamento
+  e a caução **diretamente com o Dono**; os pagamentos pela plataforma são recusados; "A minha carteira" e
+  "Pagamentos" saem do menu do Dono; o painel mostra "receita registada"; a rentabilidade e o CSV mostram a
+  comissão apenas como **estimativa (não cobrada)**, separada da comissão cobrada.
+- Reservas antigas à espera de pagamento podem ser confirmadas pelo Dono.
+
+**Selo de identidade**
+- "Dono/Empresa verificada" só aparece depois de um Admin confirmar a identidade (botão "Dar selo" ou aprovação
+  do BI / registo da empresa). O registo completo continua a permitir publicar. Nova coluna "Selo" no Admin.
+- Migração: o selo mantém-se apenas para quem já tinha uma verificação feita por um Admin.
+
+**Outros**
+- A lista de Donos do Admin deixou de devolver campos internos de recuperação de senha.
+- Testes de ponta a ponta e de interface passam a estar no repositório (`tests/e2e/`, ver o README).
+
+**Base de dados (aditiva):** colunas `users.identity_verified_at` e `users.identity_verified_by`; chave
+`billing_status` em `app_meta`.
+
 ## Logótipo novo (Novembro 2026)
 
 - Logótipo RideMatch no cabeçalho, ecrã de entrada, menu, topo do cliente e rodapé, com versão própria para o

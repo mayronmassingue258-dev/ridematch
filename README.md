@@ -165,6 +165,13 @@ Em desenvolvimento são criadas contas de demonstração (nunca em produção):
 Ver **DEPLOY.md** (passo a passo no Render) e **DATABASE.md** (base de dados).
 A app **recusa arrancar** em produção sem `SECRET_KEY`, `ADMIN_INVITE_CODE` e `ADMIN_PATH` fortes.
 
+## Faturação (fase de validação: desligada)
+
+Enquanto a empresa não estiver formalizada, a RideMatch **não cobra nada**: a faturação global está em
+"Não ativada" (Admin → *Faturação e planos*). As reservas são confirmadas pelo Dono e pagas diretamente a ele;
+as comissões aparecem só como estimativa. Os modos de pagamento abaixo só têm efeito com a faturação **ativa**, o
+que exige `BILLING_ACTIVATION_ALLOWED=1` no servidor e confirmação explícita do Admin.
+
 ## Pagamentos — 3 modos
 
 | Modo | Quando | Como funciona |

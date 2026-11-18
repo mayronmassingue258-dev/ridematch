@@ -5,3 +5,4 @@ private_uploads/
 static/uploads/
 node_modules/
 .pytest_cache/
+tests/e2e/shots/

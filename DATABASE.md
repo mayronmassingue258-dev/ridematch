@@ -42,6 +42,8 @@ Contas de demonstração: `admin@ridematch.co.mz / admin123`, `operador@ridematc
 
 **GPS (Fase 5):** `gps_devices` (rastreador ↔ veículo: `provider` traccar/telemovel, `identifier` único por fornecedor, `status`, `last_seen_at`), `gps_positions` (pontos reais: `source`, lat/lng, velocidade, rumo, precisão, `recorded_at`, `booking_id` da viagem em curso), `geofences` (zona circular por frota ou veículo, `alert_on`), `geofence_states` (dentro/fora por zona e veículo) e `geofence_events` (alertas). `vehicles.lat/lng/last_location_update` continua a guardar a última posição.
 
+**Faturação e selo:** `app_meta.billing_status` (estado global da faturação, "nao_ativada" por defeito); `users.identity_verified_at` / `identity_verified_by` (selo de identidade dado por um Admin — diferente de `verification_status`, que indica o cadastro completo).
+
 **SmartMatch:** `smartmatch_requests` — cada pesquisa (critérios em JSON, veículos recomendados/possíveis). Não guarda dados pessoais além do id do utilizador, quando autenticado.
 
 **Sistema:** `app_meta` — versão do esquema (as migrações só correm quando o esquema muda).

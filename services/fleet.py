@@ -24,7 +24,8 @@ def days_in_range(start, end_excl, period_start, period_end_excl):
     return out
 
 
-def vehicle_stats(period_from, period_to, bookings, blocks, expenses, maintenance, ledger):
+def vehicle_stats(period_from, period_to, bookings, blocks, expenses, maintenance, ledger,
+                  commission_rate=None, billing_active=True):
     """Indicadores de UM veículo no período [period_from, period_to] (inclusive).
 
     bookings:    [{id, start_date, end_date, status, total_price, discount_amount, driver_fee_amount}]
@@ -32,6 +33,8 @@ def vehicle_stats(period_from, period_to, bookings, blocks, expenses, maintenanc
     expenses:    [{amount, expense_date}]
     maintenance: [{cost, done_at}]
     ledger:      {booking_id: {"fee": comissão líquida, "net": valor líquido do Dono}}
+    billing_active=False (fase de validação): o cliente paga diretamente ao Dono, por isso o líquido do Dono
+    é a receita da reserva e a comissão é só uma ESTIMATIVA (commission_estimate), nunca um valor cobrado.
     """
     p_start = _d(period_from)
     p_end_excl = _d(period_to) + datetime.timedelta(days=1)
@@ -56,9 +59,17 @@ def vehicle_stats(period_from, period_to, bookings, blocks, expenses, maintenanc
 
     gross = sum(round((b["total_price"] or 0) - (b["discount_amount"] or 0) + (b["driver_fee_amount"] or 0), 2)
                 for b in counted)
+    booking_gross = lambda b: round((b["total_price"] or 0) - (b["discount_amount"] or 0) + (b["driver_fee_amount"] or 0), 2)
     fee = sum((ledger.get(b["id"]) or {}).get("fee", 0) for b in counted)
     net = sum((ledger.get(b["id"]) or {}).get("net", 0) for b in counted)
-    without_payment = sum(1 for b in counted if b["id"] not in ledger)
+    unpaid = [b for b in counted if b["id"] not in ledger]
+    estimate = 0.0
+    if billing_active:
+        without_payment = len(unpaid)
+    else:
+        without_payment = 0
+        net += sum(booking_gross(b) for b in unpaid)               # recebido diretamente pelo Dono
+        estimate = sum(booking_gross(b) for b in unpaid) * (commission_rate or 0) / 100
 
     exp_total = sum(float(e["amount"] or 0) for e in expenses if p_start <= _d(e["expense_date"]) < p_end_excl)
     maint_total = sum(float(m["cost"] or 0) for m in maintenance
@@ -74,6 +85,7 @@ def vehicle_stats(period_from, period_to, bookings, blocks, expenses, maintenanc
         "bookings": len(counted),
         "gross": round(gross, 2),
         "commission": round(fee, 2),
+        "commission_estimate": round(estimate, 2),
         "net": round(net, 2),
         "expenses": round(exp_total, 2),
         "maintenance_costs": round(maint_total, 2),
@@ -84,7 +96,7 @@ def vehicle_stats(period_from, period_to, bookings, blocks, expenses, maintenanc
 
 
 def totals(rows):
-    keys = ("period_days", "blocked_days", "available_days", "rented_days", "bookings", "gross", "commission",
+    keys = ("period_days", "blocked_days", "available_days", "rented_days", "bookings", "gross", "commission", "commission_estimate",
             "net", "expenses", "maintenance_costs", "costs", "result", "bookings_without_payment")
     t = {k: round(sum(r[k] for r in rows), 2) for k in keys}
     t["utilization"] = round(t["rented_days"] / t["available_days"] * 100, 1) if t["available_days"] > 0 else None

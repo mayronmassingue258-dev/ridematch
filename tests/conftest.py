@@ -31,9 +31,19 @@ def client():
     sys.modules.pop("app", None)
     import app as app_module
     app_module.app.testing = True
+    # Os testes que pagam reservas pela plataforma correspondem à fase com faturação ATIVA (futura).
+    # A fase atual (faturação desligada) tem os seus próprios testes (test_billing.py), que mudam o estado.
+    set_billing(app_module, "ativa")
     with app_module.app.test_client() as c:
         c.app_module = app_module
         yield c
+
+
+def set_billing(app_module, status):
+    db = app_module._raw_connect()
+    db.executescript(f"INSERT INTO app_meta (key, value) VALUES ('billing_status', '{status}') "
+                     "ON CONFLICT (key) DO UPDATE SET value=EXCLUDED.value")
+    db.close()
 
 
 def d(n):

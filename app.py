@@ -196,6 +196,40 @@ else:
 MANUAL_PAYMENT_INSTRUCTIONS = os.environ.get(
     "MANUAL_PAYMENT_INSTRUCTIONS",
     "Envie o valor por M-Pesa ou e-Mola para o número indicado pela RideMatch e escreva abaixo o código da transação.")
+# Faturação global da RideMatch (cobranças, comissões e pagamentos pela plataforma).
+# Fase atual (validação): DESLIGADA. O estado vive na base de dados (app_meta) e só um Admin o muda;
+# passar a "ativa" exige também BILLING_ACTIVATION_ALLOWED=1 no servidor (autorização explícita) —
+# configurar a PaySuite ou um modo de pagamento NUNCA ativa cobranças sozinho.
+BILLING_STATUSES = {"nao_ativada": "Não ativada", "preparada": "Preparada", "ativa": "Ativa", "suspensa": "Suspensa"}
+BILLING_ACTIVATION_ALLOWED = os.environ.get("BILLING_ACTIVATION_ALLOWED") == "1"
+BILLING_ACTIVATION_PHRASE = "ATIVAR COBRANÇAS"
+
+
+def billing_status():
+    """Estado global da faturação (cache por pedido). Sem registo → "nao_ativada"."""
+    try:
+        if "_billing_status" in g:
+            return g._billing_status
+    except RuntimeError:       # fora de um pedido
+        pass
+    status = "nao_ativada"
+    try:
+        row = get_db().execute("SELECT value FROM app_meta WHERE key='billing_status'").fetchone()
+        if row and row["value"] in BILLING_STATUSES:
+            status = row["value"]
+    except Exception:  # noqa: BLE001 — base sem app_meta (SQLite local)
+        status = "nao_ativada"
+    try:
+        g._billing_status = status
+    except RuntimeError:
+        pass
+    return status
+
+
+def billing_active():
+    return billing_status() == "ativa"
+
+
 # Reservas por pagar bloqueiam as datas do veículo; ao fim deste tempo sem pagamento são canceladas.
 PENDING_BOOKING_HOURS = float(os.environ.get("PENDING_BOOKING_HOURS", "24"))
 # Veículos em "aprovo cada pedido": tempo que o Dono tem para aceitar/recusar antes de o pedido caducar.
@@ -1285,6 +1319,9 @@ def migrate_db_postgres():
         ("users", "address", "TEXT"),
         ("users", "reset_token", "TEXT"),
         ("users", "reset_token_expires", "TEXT"),
+        # Selo "verificado": só depois de um Admin confirmar a identidade/documentos (nunca automático)
+        ("users", "identity_verified_at", "TEXT"),
+        ("users", "identity_verified_by", "INTEGER"),
     ]
     first_time_approval = db.execute(
         "SELECT 1 FROM information_schema.columns WHERE table_name='vehicles' AND column_name='approval_status'"
@@ -1383,6 +1420,20 @@ def migrate_db_postgres():
         "ALTER TABLE users ADD COLUMN IF NOT EXISTS google_sub TEXT",
         "CREATE UNIQUE INDEX IF NOT EXISTS idx_users_google_sub ON users(google_sub) WHERE google_sub IS NOT NULL",
     )))
+
+    # Selo de identidade: só para quem já foi verificado por um Admin (decisão registada na auditoria ou
+    # documento de identidade aprovado). A aprovação automática do registo NÃO conta.
+    db.execute(
+        "UPDATE users SET identity_verified_at = (SELECT MAX(a.created_at) FROM verification_audit_log a WHERE a.owner_id=users.id "
+        "AND a.action='revisao_admin' AND a.new_status='verified') "
+        "WHERE identity_verified_at IS NULL AND verification_status='verified' AND EXISTS (SELECT 1 FROM verification_audit_log a "
+        "WHERE a.owner_id=users.id AND a.action='revisao_admin' AND a.new_status='verified')")
+    db.execute(
+        "UPDATE users SET identity_verified_at = (SELECT MAX(d.verified_at) FROM documents d WHERE d.owner_id=users.id "
+        "AND d.vehicle_id IS NULL AND d.status='verified' AND d.document_type IN ('bi','registo_empresa','nuit_comprovativo')) "
+        "WHERE identity_verified_at IS NULL AND verification_status='verified' AND EXISTS (SELECT 1 FROM documents d "
+        "WHERE d.owner_id=users.id AND d.vehicle_id IS NULL AND d.status='verified' "
+        "AND d.document_type IN ('bi','registo_empresa','nuit_comprovativo'))")
 
     first_owner = db.execute("SELECT id FROM users WHERE role='operador' ORDER BY id LIMIT 1").fetchone()
     if first_owner:
@@ -1483,6 +1534,9 @@ def seed_data():
     owner_id = add_user("Operador Central", "operador@ridematch.co.mz", "operador123", "operador",
                          "+258 84 000 0002", None, "Maputo", owner_type="individual", verification_status="verified")
     add_user("Amélia Cliente", "cliente@ridematch.co.mz", "cliente123", "cliente", "+258 84 000 0003", "MZ-CD-19283", "Maputo")
+    # dados de demonstração: o Dono de exemplo aparece como já verificado por um Admin
+    db.execute("UPDATE users SET identity_verified_at=? WHERE id=?",
+               (datetime.datetime.utcnow().strftime("%Y-%m-%d %H:%M:%S"), owner_id))
 
     vehicles = [
         # name, cat, plate, price, loc, lat, lng, seats, doors, transmission, fuel_type, ac, year, description,
@@ -2439,7 +2493,8 @@ def list_vehicles():
                   (SELECT ROUND(AVG(rating),1) FROM reviews r WHERE r.vehicle_id=v.id AND r.status='publicada') AS avg_rating,
                   (SELECT COUNT(*) FROM reviews r WHERE r.vehicle_id=v.id AND r.status='publicada') AS review_count,
                   (SELECT url FROM vehicle_photos p WHERE p.vehicle_id=v.id ORDER BY p.id ASC LIMIT 1) AS cover_photo,
-                  (SELECT owner_type FROM users u WHERE u.id=v.owner_id) AS owner_type
+                  (SELECT owner_type FROM users u WHERE u.id=v.owner_id) AS owner_type,
+                  (SELECT u.identity_verified_at IS NOT NULL FROM users u WHERE u.id=v.owner_id) AS owner_identity_verified
            FROM vehicles v WHERE 1=1"""
     params = []
     # Quem vê o quê: o Dono só vê a SUA frota no painel; o Admin vê tudo; o público e os
@@ -2607,7 +2662,8 @@ def smartmatch():
                   (SELECT ROUND(AVG(rating),1) FROM reviews r WHERE r.vehicle_id=v.id AND r.status='publicada') AS avg_rating,
                   (SELECT COUNT(*) FROM reviews r WHERE r.vehicle_id=v.id AND r.status='publicada') AS review_count,
                   (SELECT url FROM vehicle_photos p WHERE p.vehicle_id=v.id ORDER BY p.id ASC LIMIT 1) AS cover_photo,
-                  (SELECT owner_type FROM users u WHERE u.id=v.owner_id) AS owner_type
+                  (SELECT owner_type FROM users u WHERE u.id=v.owner_id) AS owner_type,
+                  (SELECT u.identity_verified_at IS NOT NULL FROM users u WHERE u.id=v.owner_id) AS owner_identity_verified
            FROM vehicles v WHERE 1=1 {PUBLIC_VEHICLE_SQL}""").fetchall()
     busy = {r["vehicle_id"] for r in db.execute(
         BUSY_VEHICLES_SQL, (criteria["end_date"], criteria["start_date"], criteria["end_date"], criteria["start_date"])
@@ -2726,7 +2782,8 @@ def get_vehicle(vid):
         """SELECT v.*,
                   (SELECT ROUND(AVG(rating),1) FROM reviews r WHERE r.vehicle_id=v.id AND r.status='publicada') AS avg_rating,
                   (SELECT COUNT(*) FROM reviews r WHERE r.vehicle_id=v.id AND r.status='publicada') AS review_count,
-                  (SELECT owner_type FROM users u WHERE u.id=v.owner_id) AS owner_type
+                  (SELECT owner_type FROM users u WHERE u.id=v.owner_id) AS owner_type,
+                  (SELECT u.identity_verified_at IS NOT NULL FROM users u WHERE u.id=v.owner_id) AS owner_identity_verified
            FROM vehicles v WHERE v.id=?""", (vid,)
     ).fetchone()
     if not row:
@@ -3318,8 +3375,9 @@ def expire_stale_bookings(db, force=False):
         return
     _last_expire_check = time.time()
     cutoff = (datetime.datetime.utcnow() - datetime.timedelta(hours=PENDING_BOOKING_HOURS)).strftime("%Y-%m-%d %H:%M:%S")
+    waiting_owner = "('aguarda')" if billing_active() else "('aguarda','')"
     stale = db.execute(
-        "SELECT id, user_id FROM bookings WHERE status='pendente' AND COALESCE(owner_decision,'') != 'aguarda' "
+        f"SELECT id, user_id FROM bookings WHERE status='pendente' AND COALESCE(owner_decision,'') NOT IN {waiting_owner} "
         "AND COALESCE(owner_decided_at, created_at) < ? "
         "AND NOT EXISTS (SELECT 1 FROM payments p WHERE p.booking_id=bookings.id AND p.status IN ('pendente','concluido'))",
         (cutoff,),
@@ -3333,7 +3391,7 @@ def expire_stale_bookings(db, force=False):
     # pedidos a que o Dono não respondeu a tempo
     owner_cutoff = (datetime.datetime.utcnow() - datetime.timedelta(hours=OWNER_RESPONSE_HOURS)).strftime("%Y-%m-%d %H:%M:%S")
     unanswered = db.execute(
-        "SELECT id, user_id FROM bookings WHERE status='pendente' AND owner_decision='aguarda' AND created_at < ?",
+        f"SELECT id, user_id FROM bookings WHERE status='pendente' AND COALESCE(owner_decision,'') IN {waiting_owner} AND created_at < ?",
         (owner_cutoff,)).fetchall()
     for b in unanswered:
         db.execute("UPDATE bookings SET status='cancelada', owner_decision='recusado', cancel_reason=?, cancelled_by='sistema', "
@@ -3446,8 +3504,9 @@ def create_booking():
     ensure_contract_template(db)
     contract_version = current_contract_template(db)["version"]
 
-    # "Aprovo cada pedido": a reserva fica à espera do Dono e o pagamento só abre depois de aceite
-    needs_approval = (vehicle["reservation_mode"] or "instant") == "request"
+    # "Aprovo cada pedido": a reserva fica à espera do Dono e o pagamento só abre depois de aceite.
+    # Com a faturação desligada não há pagamento pela plataforma: TODAS as reservas são pedidos que o Dono confirma.
+    needs_approval = (vehicle["reservation_mode"] or "instant") == "request" or not billing_active()
     if with_driver == 0 and not g.current_user["license_number"]:
         db.execute("UPDATE users SET license_number=? WHERE id=?", (driver_license, g.current_user["id"]))
     cur = db.execute(
@@ -3470,7 +3529,9 @@ def create_booking():
     if needs_approval:
         notify(g.current_user["id"], "Pedido enviado ao Dono",
                f"O seu pedido para {vehicle['name']} ({start_date} a {end_date}) foi enviado. O Dono tem "
-               f"{OWNER_RESPONSE_HOURS:.0f} horas para responder; só paga depois de ele aceitar.", "info")
+               f"{OWNER_RESPONSE_HOURS:.0f} horas para responder; "
+               + ("só paga depois de ele aceitar." if billing_active()
+                  else "quando ele confirmar, combina o pagamento diretamente com ele."), "info")
         notify_team(vehicle["owner_id"], "Novo pedido de reserva",
                f"{g.current_user['name']} pediu {vehicle['name']} de {start_date} a {end_date} — {driver_label}. "
                f"Aceite ou recuse em Reservas (tem {OWNER_RESPONSE_HOURS:.0f} horas).", "alerta")
@@ -3485,7 +3546,7 @@ def create_booking():
                      "discount_amount": discount, "delivery_fee": delivery_fee,
                      "with_driver": with_driver, "driver_fee_amount": driver_fee_amount,
                      "grand_total": grand_total, "status": "pendente",
-                     "requires_owner_approval": needs_approval}), 201
+                     "requires_owner_approval": needs_approval, "billing_active": billing_active()}), 201
 
 
 @app.put("/api/bookings/<int:bid>/dates")
@@ -3592,9 +3653,23 @@ def booking_decision(bid):
     booking, err = _booking_for_viewer(db, bid)
     if err:
         return err
-    if booking["status"] != "pendente" or booking["owner_decision"] != "aguarda":
+    pending_states = ("aguarda",) if billing_active() else ("aguarda", None, "aceite")
+    if booking["status"] != "pendente" or booking["owner_decision"] not in pending_states:
         return jsonify({"error": "Este pedido já foi respondido ou já não está pendente."}), 409
     now_str = datetime.datetime.utcnow().strftime("%Y-%m-%d %H:%M:%S")
+    if decision == "aceite" and not billing_active():
+        if vehicle_has_overlap(db, booking["vehicle_id"], booking["start_date"], booking["end_date"], exclude_booking_id=bid):
+            return jsonify({"error": "O veículo já tem outra reserva confirmada nessas datas."}), 409
+        db.execute("UPDATE bookings SET status='confirmada', owner_decision='aceite', owner_decided_at=?, owner_decision_note=? "
+                   "WHERE id=? AND status='pendente'", (now_str, note, bid))
+        db.commit()
+        total = booking_amount_due(booking)
+        notify(booking["user_id"], "Reserva confirmada pelo Dono",
+               f"O Dono confirmou a reserva de {booking['vehicle_name']} ({booking['start_date']} a {booking['end_date']})."
+               f"{' Mensagem: ' + note if note else ''} O pagamento (MT {total:,.2f}, incluindo a caução) é combinado "
+               f"diretamente com o Dono — a RideMatch não cobra nada nesta fase.".replace(",", " "), "sucesso")
+        log_action(g.current_user["id"], "pedido_respondido", f"reserva id={bid} -> confirmada (sem pagamento pela plataforma)")
+        return jsonify({"ok": True, "decision": decision, "status": "confirmada"})
     if decision == "aceite":
         db.execute("UPDATE bookings SET owner_decision='aceite', owner_decided_at=?, owner_decision_note=? "
                    "WHERE id=? AND owner_decision='aguarda'", (now_str, note, bid))
@@ -3605,7 +3680,7 @@ def booking_decision(bid):
                "sucesso")
     else:
         db.execute("UPDATE bookings SET status='cancelada', owner_decision='recusado', owner_decided_at=?, cancelled_by='dono', "
-                   "cancelled_from='pendente', owner_decision_note=?, cancel_reason=? WHERE id=? AND owner_decision='aguarda'",
+                   "cancelled_from='pendente', owner_decision_note=?, cancel_reason=? WHERE id=? AND status='pendente'",
                    (now_str, note, "Recusado pelo Dono" + (f": {note}" if note else ""), bid))
         db.commit()
         notify(booking["user_id"], "Pedido não aceite",
@@ -4103,13 +4178,51 @@ def list_owners():
     result = []
     for o in owners:
         d = row_to_dict(o)
-        d.pop("password_hash", None)
+        for k in ("password_hash", "reset_token", "reset_token_expires"):
+            d.pop(k, None)
         d["balance"] = get_owner_balance(db, o["id"])
         d["vehicle_count"] = db.execute("SELECT COUNT(*) c FROM vehicles WHERE owner_id=?", (o["id"],)).fetchone()["c"]
         if o["owner_type"] == "company":
             d["company"] = row_to_dict(db.execute("SELECT * FROM companies WHERE owner_id=?", (o["id"],)).fetchone())
         result.append(d)
     return jsonify(result)
+
+
+@app.get("/api/admin/billing")
+@require_roles("admin")
+def admin_billing_get():
+    db = get_db()
+    hist = db.execute("SELECT s.created_at, s.detail, u.name FROM security_logs s LEFT JOIN users u ON u.id=s.user_id "
+                      "WHERE s.action='faturacao_estado' ORDER BY s.id DESC LIMIT 20").fetchall()
+    return jsonify({"status": billing_status(), "label": BILLING_STATUSES[billing_status()], "statuses": BILLING_STATUSES,
+                    "activation_allowed": BILLING_ACTIVATION_ALLOWED, "activation_phrase": BILLING_ACTIVATION_PHRASE,
+                    "payment_mode": PAYMENT_MODE, "paysuite_configured": PAYSUITE_ENABLED,
+                    "default_commission_rate": DEFAULT_COMMISSION_RATE,
+                    "history": [row_to_dict(h) for h in hist]})
+
+
+@app.put("/api/admin/billing")
+@require_roles("admin")
+def admin_billing_set():
+    """Muda o estado global da faturação. Ativar cobranças exige autorização no servidor
+    (BILLING_ACTIVATION_ALLOWED=1) e a frase de confirmação escrita pelo Admin."""
+    data = request.get_json(force=True, silent=True) or {}
+    status = data.get("status")
+    if status not in BILLING_STATUSES:
+        raise ValidationError("Estado de faturação inválido.", "status")
+    if status == "ativa":
+        if not BILLING_ACTIVATION_ALLOWED:
+            return jsonify({"error": "A ativação de cobranças está bloqueada no servidor. Só depois da formalização da "
+                                     "empresa e dos meios de pagamento se define BILLING_ACTIVATION_ALLOWED=1."}), 409
+        if (data.get("confirm") or "").strip() != BILLING_ACTIVATION_PHRASE:
+            raise ValidationError(f"Para ativar cobranças escreva exatamente: {BILLING_ACTIVATION_PHRASE}", "confirm")
+    previous = billing_status()
+    db = get_db()
+    db.executescript(f"INSERT INTO app_meta (key, value) VALUES ('billing_status', '{status}') "
+                     "ON CONFLICT (key) DO UPDATE SET value=EXCLUDED.value")
+    g._billing_status = status
+    log_action(g.current_user["id"], "faturacao_estado", f"{previous} -> {status}")
+    return jsonify({"ok": True, "status": status, "label": BILLING_STATUSES[status]})
 
 
 @app.get("/api/admin/owners/<int:oid>/audit")
@@ -4148,6 +4261,12 @@ def update_owner_verification(oid):
 
     previous_status = owner["verification_status"]
     db.execute("UPDATE users SET verification_status=? WHERE id=?", (new_status, oid))
+    # o selo só existe depois desta decisão humana; rejeitar/suspender retira-o
+    if new_status == "verified":
+        db.execute("UPDATE users SET identity_verified_at=?, identity_verified_by=? WHERE id=?",
+                   (datetime.datetime.utcnow().strftime("%Y-%m-%d %H:%M:%S"), g.current_user["id"], oid))
+    elif new_status in ("rejected", "suspended", "pending"):
+        db.execute("UPDATE users SET identity_verified_at=NULL, identity_verified_by=NULL WHERE id=?", (oid,))
     if owner["owner_type"] == "company":
         db.execute("UPDATE companies SET verification_status=?, updated_at=datetime('now') WHERE owner_id=?",
                    (new_status, oid))
@@ -4194,7 +4313,8 @@ def update_owner_commission(oid):
 
 @app.get("/api/config")
 def public_config():
-    return jsonify({"paysuite_enabled": PAYSUITE_ENABLED, "payment_mode": PAYMENT_MODE,
+    return jsonify({"billing_status": billing_status(), "billing_active": billing_active(),
+                    "paysuite_enabled": PAYSUITE_ENABLED, "payment_mode": PAYMENT_MODE,
                     "google_client_id": GOOGLE_CLIENT_ID,
                     "manual_payment_instructions": MANUAL_PAYMENT_INSTRUCTIONS if PAYMENT_MODE == "manual" else None,
                     "delivery_fee": DELIVERY_FEE, "deposit_days": DEPOSIT_DAYS,
@@ -4286,6 +4406,9 @@ def create_payment():
         return jsonify({"error": "Método de pagamento inválido."}), 400
     if not booking_id and not fine_id:
         return jsonify({"error": "Indique uma reserva ou multa a pagar."}), 400
+    if not billing_active():
+        return jsonify({"error": "Os pagamentos pela RideMatch ainda não estão ativos. "
+                                 "Combine o pagamento diretamente com o Dono.", "billing_active": False}), 409
     if PAYMENT_MODE == "manual" and method == "cartao":
         return jsonify({"error": "Pagamento por cartão ainda não está disponível. Use M-Pesa ou e-Mola."}), 400
 
@@ -4925,7 +5048,8 @@ def delete_expense(eid):
 def _fleet_profitability(db, p_from, p_to, vehicle_id=None):
     """Indicadores por veículo (services/fleet.py) — só da frota de quem pede."""
     scope, params = fleet_scope()
-    q = f"SELECT v.id, v.name, v.marca, v.plate, v.category, v.status FROM vehicles v WHERE 1=1 {scope}"
+    q = (f"SELECT v.id, v.name, v.marca, v.plate, v.category, v.status, "
+         f"(SELECT u.commission_rate FROM users u WHERE u.id=v.owner_id) AS commission_rate FROM vehicles v WHERE 1=1 {scope}")
     if vehicle_id:
         q += " AND v.id=?"
         params = params + [vehicle_id]
@@ -4959,7 +5083,9 @@ def _fleet_profitability(db, p_from, p_to, vehicle_id=None):
     out = []
     for v in vehicles:
         st = fleet_vehicle_stats(f, t, [row_to_dict(b) for b in bookings[v["id"]]], [row_to_dict(b) for b in blocks[v["id"]]],
-                                 [row_to_dict(e) for e in expenses[v["id"]]], [row_to_dict(m) for m in maint[v["id"]]], ledger)
+                                 [row_to_dict(e) for e in expenses[v["id"]]], [row_to_dict(m) for m in maint[v["id"]]], ledger,
+                                 commission_rate=float(v["commission_rate"] or DEFAULT_COMMISSION_RATE),
+                                 billing_active=billing_active())
         st.update({"vehicle_id": v["id"], "name": v["name"], "marca": v["marca"], "plate": v["plate"],
                    "category": v["category"], "status": v["status"]})
         out.append(st)
@@ -4972,9 +5098,15 @@ def owner_profitability():
     p_from, p_to = parse_period()
     rows, tot = _fleet_profitability(get_db(), p_from, p_to,
                                      int(request.args["vehicle_id"]) if request.args.get("vehicle_id") else None)
+    note = ("Estimativa de gestão com base no que está registado na plataforma (reservas pagas, "
+            "comissões, despesas e manutenções). Não substitui a contabilidade oficial.")
+    if not billing_active():
+        note = ("Estimativa de gestão com base nas reservas confirmadas, despesas e manutenções registadas. "
+                "Nesta fase os pagamentos são feitos diretamente ao Dono e a RideMatch não cobra comissões: "
+                "a coluna \"comissão estimada\" é só uma simulação do que seria cobrado no futuro. "
+                "Não substitui a contabilidade oficial.")
     return jsonify({"from": p_from.isoformat(), "to": p_to.isoformat(), "vehicles": rows, "totals": tot,
-                    "note": "Estimativa de gestão com base no que está registado na plataforma (reservas pagas, "
-                            "comissões, despesas e manutenções). Não substitui a contabilidade oficial."})
+                    "billing_active": billing_active(), "note": note})
 
 
 @app.get("/api/owner/dashboard")
@@ -5012,8 +5144,11 @@ def owner_dashboard():
             "on_trip": sum(1 for v in vehicles if v["status"] == "alugado"),
             "maintenance": sum(1 for v in vehicles if v["status"] == "manutencao"),
         },
-        "requests": rows(base + "AND b.status='pendente' AND b.owner_decision='aguarda' ORDER BY b.created_at", ids),
-        "awaiting_payment": sum(1 for _ in rows(base + "AND b.status='pendente' AND COALESCE(b.owner_decision,'') != 'aguarda'", ids)),
+        "requests": rows(base + ("AND b.status='pendente' AND b.owner_decision='aguarda' " if billing_active() else
+                                 "AND b.status='pendente' AND COALESCE(b.owner_decision,'aguarda') IN ('aguarda','aceite') ")
+                         + "ORDER BY b.created_at", ids),
+        "awaiting_payment": sum(1 for _ in rows(base + "AND b.status='pendente' AND COALESCE(b.owner_decision,'') != 'aguarda'", ids))
+                            if billing_active() else 0,
         "pickups": rows(base + "AND b.status='confirmada' AND b.start_date >= ? AND b.start_date <= ? ORDER BY b.start_date",
                         ids + [t, week]),
         "returns": rows(base + "AND b.status IN ('confirmada','em_curso') AND b.end_date >= ? AND b.end_date <= ? "
@@ -5023,10 +5158,20 @@ def owner_dashboard():
             f"JOIN vehicles v ON v.id=m.vehicle_id WHERE m.vehicle_id IN ({marks}) AND m.next_due_at IS NOT NULL "
             f"AND m.next_due_at <= ? ORDER BY m.next_due_at",
             ids + [(today + datetime.timedelta(days=30)).isoformat()]),
-        "income_month": round(float(income or 0), 2),
+        "income_month": round(float(income or 0), 2) if billing_active() else _recorded_revenue(db, ids, month_start),
+        "billing_active": billing_active(),
         "balance": get_owner_balance(db, fleet_owner_id()) if has_perm("finance.wallet") and g.current_user["role"] == "operador" else None,
         "can_see_income": has_perm("finance.reports"),
     })
+
+
+def _recorded_revenue(db, vehicle_ids, since):
+    """Receita registada (reservas confirmadas desde a data), paga diretamente ao Dono — sem faturação ativa."""
+    marks = ",".join("?" * len(vehicle_ids))
+    r = db.execute(f"SELECT COALESCE(SUM(total_price - discount_amount + delivery_fee + COALESCE(driver_fee_amount,0)),0) s "
+                   f"FROM bookings WHERE vehicle_id IN ({marks}) AND status IN ('confirmada','em_curso','concluida') "
+                   f"AND start_date >= ?", list(vehicle_ids) + [since]).fetchone()
+    return round(float(r["s"] or 0), 2)
 
 
 def _csv_response(filename, header, rows):
@@ -5079,12 +5224,13 @@ def report_profitability_csv():
     rows, tot = _fleet_profitability(get_db(), p_from, p_to)
     line = lambda name, plate, r: [name, plate, r["available_days"], r["rented_days"], r["blocked_days"],
                                    r["utilization"] if r["utilization"] is not None else "", r["bookings"],
-                                   float(r["gross"]), float(r["commission"]), float(r["net"]), float(r["costs"]),
+                                   float(r["gross"]), float(r["commission"]), float(r["commission_estimate"]), float(r["net"]), float(r["costs"]),
                                    float(r["result"])]
     return _csv_response(
         f"rentabilidade_{p_from}_{p_to}.csv",
         ["Veículo", "Matrícula", "Dias disponíveis", "Dias alugados", "Dias bloqueados", "Utilização (%)",
-         "Reservas", "Receita bruta (MT)", "Comissão (MT)", "Líquido do Dono (MT)", "Despesas (MT)",
+         "Reservas", "Receita bruta (MT)", "Comissão cobrada (MT)", "Comissão estimada, não cobrada (MT)",
+         "Líquido do Dono (MT)", "Despesas (MT)",
          "Resultado estimado (MT)"],
         [line(f"{r['marca'] or ''} {r['name']}".strip(), r["plate"], r) for r in rows] + [line("TOTAL", "", tot)])
 
@@ -5219,7 +5365,8 @@ def vehicle_trust(db, vehicle):
     valid = {d["document_type"] for d in docs if document_state(d) == "verified"}
     expired = sorted({d["document_type"] for d in docs if document_state(d) == "expired"} - valid)
     owner = db.execute("SELECT owner_type FROM users WHERE id=?", (vehicle["owner_id"],)).fetchone()
-    return {"owner_verified": owner_is_verified(db, vehicle["owner_id"]) if vehicle["owner_id"] else False,
+    idv = db.execute("SELECT identity_verified_at FROM users WHERE id=?", (vehicle["owner_id"],)).fetchone() if vehicle["owner_id"] else None
+    return {"owner_verified": bool(idv and idv["identity_verified_at"]) and owner_is_verified(db, vehicle["owner_id"]),
             "owner_type": owner["owner_type"] if owner else None,
             "plate_confirmed": "livrete" in valid, "insurance_valid": "seguro" in valid,
             "inspection_valid": "inspecao_periodica" in valid,
@@ -5466,6 +5613,10 @@ def admin_review_document(did):
     elif status == "rejected":
         notify(doc["owner_id"], "Documento rejeitado",
                f"{what} foi rejeitado: {reason}. Envie um documento correto ou conteste a decisão.", "alerta")
+    if status == "verified" and not doc["vehicle_id"] and doc["document_type"] in ("bi", "registo_empresa", "nuit_comprovativo"):
+        db.execute("UPDATE users SET identity_verified_at=?, identity_verified_by=? WHERE id=? AND identity_verified_at IS NULL "
+                   "AND verification_status='verified'", (now_str, g.current_user["id"], doc["owner_id"]))
+        db.commit()
     review_owner_vehicles(db, doc["owner_id"])
     return jsonify({"ok": True, "status": status})
 

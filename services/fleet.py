@@ -101,3 +101,42 @@ def totals(rows):
     t = {k: round(sum(r[k] for r in rows), 2) for k in keys}
     t["utilization"] = round(t["rented_days"] / t["available_days"] * 100, 1) if t["available_days"] > 0 else None
     return t
+
+
+# ---------------------------------------------------------------------------
+# Calendário da frota: conflitos de disponibilidade
+# ---------------------------------------------------------------------------
+ACTIVE_BOOKING_STATUSES = ("pendente", "confirmada", "em_curso")
+
+
+def find_conflicts(bookings, blocks, vehicle_status=None, today=None):
+    """Conflitos de UM veículo, só com dados reais:
+      * duas reservas ativas sobrepostas (pode acontecer com estados forçados pelo Admin ou dados antigos);
+      * reserva ativa em dias bloqueados pelo Dono;
+      * reserva confirmada a começar com o veículo marcado "em manutenção".
+    As reservas usam fim exclusivo (o dia da devolução fica livre); os bloqueios usam fim inclusivo."""
+    today = _d(today or datetime.date.today())
+    active = sorted((b for b in bookings if b["status"] in ACTIVE_BOOKING_STATUSES), key=lambda b: str(b["start_date"]))
+    out = []
+    for i, a in enumerate(active):
+        for b in active[i + 1:]:
+            if _d(b["start_date"]) >= _d(a["end_date"]):
+                break
+            out.append({"type": "reservas_sobrepostas", "booking_ids": [a["id"], b["id"]],
+                        "start": str(max(_d(a["start_date"]), _d(b["start_date"]))),
+                        "end": str(min(_d(a["end_date"]), _d(b["end_date"])))})
+        for bl in blocks:
+            if _d(a["start_date"]) <= _d(bl["end_date"]) and _d(bl["start_date"]) < _d(a["end_date"]):
+                out.append({"type": "reserva_em_bloqueio", "booking_ids": [a["id"]], "block_id": bl.get("id"),
+                            "start": str(max(_d(a["start_date"]), _d(bl["start_date"]))),
+                            "end": str(min(_d(a["end_date"]) - datetime.timedelta(days=1), _d(bl["end_date"])))})
+        if vehicle_status == "manutencao" and a["status"] == "confirmada" and \
+                today <= _d(a["start_date"]) <= today + datetime.timedelta(days=7):
+            out.append({"type": "manutencao_com_reserva", "booking_ids": [a["id"]], "start": str(a["start_date"]),
+                        "end": str(a["end_date"])})
+    return out
+
+
+def occupied_on(booking, day):
+    """Uma reserva ocupa o veículo de start_date (inclusive) a end_date (exclusive)."""
+    return _d(booking["start_date"]) <= _d(day) < _d(booking["end_date"])

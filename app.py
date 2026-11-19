@@ -47,7 +47,9 @@ from werkzeug.middleware.proxy_fix import ProxyFix
 
 from services.recommendation import (CriteriaError, parse_criteria, recommend as smartmatch_recommend,
                                      load_weights as smartmatch_weights)
-from services.fleet import vehicle_stats as fleet_vehicle_stats, totals as fleet_totals
+from services.fleet import vehicle_stats as fleet_vehicle_stats, totals as fleet_totals, find_conflicts as fleet_find_conflicts
+from services.alerts import build_alerts, IDLE_DAYS as ALERT_IDLE_DAYS
+from services import reports_pdf
 from services.nl_parser import FIELD_LABELS as NL_FIELD_LABELS, interpret as nl_interpret
 from services.gps import (clean_position as gps_clean_position, geofence_transitions as gps_geofence_transitions,
                           parse_osmand as gps_parse_osmand,
@@ -1792,6 +1794,7 @@ ENDPOINT_PERMISSIONS = {
     "create_customer_review": "bookings.manage", "get_customer_reputation": "bookings.view",
     "create_appeal": None, "list_appeals": None,   # o próprio endpoint verifica quem pode contestar o quê
     "booking_contract": "bookings.view", "vehicle_publish_status": "vehicles.view",
+    "owner_alerts": "dashboard", "report_profitability_pdf": "finance.reports", "report_bookings_pdf": "finance.reports",
     # Fase 5 (GPS)
     "list_gps_devices": "location.view", "gps_device_diagnostics": "location.view", "create_gps_device": "vehicles.manage", "update_gps_device": "vehicles.manage",
     "gps_fleet": "location.view", "vehicle_track": "location.view", "list_geofences": "location.view",
@@ -5162,7 +5165,17 @@ def owner_dashboard():
         "billing_active": billing_active(),
         "balance": get_owner_balance(db, fleet_owner_id()) if has_perm("finance.wallet") and g.current_user["role"] == "operador" else None,
         "can_see_income": has_perm("finance.reports"),
+        "last_30_days": _fleet_kpis_30d(db) if has_perm("finance.reports") else None,
     })
+
+
+def _fleet_kpis_30d(db):
+    """Ocupação e receita dos últimos 30 dias (e dos 30 anteriores, para comparar) — com os mesmos cálculos da Rentabilidade."""
+    today = datetime.date.today()
+    _rows, cur = _fleet_profitability(db, today - datetime.timedelta(days=29), today)
+    _rows2, prev = _fleet_profitability(db, today - datetime.timedelta(days=59), today - datetime.timedelta(days=30))
+    return {"utilization": cur["utilization"], "previous_utilization": prev["utilization"], "gross": cur["gross"],
+            "previous_gross": prev["gross"], "bookings": cur["bookings"], "result": cur["result"]}
 
 
 def _recorded_revenue(db, vehicle_ids, since):
@@ -5172,6 +5185,80 @@ def _recorded_revenue(db, vehicle_ids, since):
                    f"FROM bookings WHERE vehicle_id IN ({marks}) AND status IN ('confirmada','em_curso','concluida') "
                    f"AND start_date >= ?", list(vehicle_ids) + [since]).fetchone()
     return round(float(r["s"] or 0), 2)
+
+
+MAINT_TYPE_LABELS_PT = {"troca_oleo": "Troca de óleo", "pneus": "Pneus", "revisao": "Revisão geral", "seguro": "Seguro",
+                        "inspecao": "Inspeção", "outro": "Manutenção"}
+
+
+def _alert_facts(db):
+    """Factos reais da frota de quem pede, para services/alerts.py."""
+    today = datetime.date.today()
+    now = datetime.datetime.utcnow()
+    scope, params = fleet_scope()
+    vehicles = db.execute(f"SELECT v.id, v.name, v.marca, v.plate, v.approval_status, v.approved_at, v.created_at FROM vehicles v "
+                          f"WHERE 1=1 {scope}", params).fetchall()
+    ids = [v["id"] for v in vehicles] or [0]
+    marks = ",".join("?" * len(ids))
+    vname = {v["id"]: f"{v['marca'] or ''} {v['name']}".strip() for v in vehicles}
+    last_end = {r["vehicle_id"]: r["e"] for r in db.execute(
+        f"SELECT vehicle_id, MAX(end_date) e FROM bookings WHERE vehicle_id IN ({marks}) AND status IN ('confirmada','em_curso','concluida') "
+        f"AND start_date <= ? GROUP BY vehicle_id", ids + [today.isoformat()]).fetchall()}
+    upcoming = {r["vehicle_id"]: r["s"] for r in db.execute(
+        f"SELECT vehicle_id, MIN(start_date) s FROM bookings WHERE vehicle_id IN ({marks}) AND status IN ('pendente','confirmada','em_curso') "
+        f"AND end_date > ? GROUP BY vehicle_id", ids + [today.isoformat()]).fetchall()}
+    waiting = "('aguarda')" if billing_active() else "('aguarda','','aceite')"
+    reqs = []
+    for r in db.execute(f"SELECT b.id, b.vehicle_id, b.created_at, u.name FROM bookings b JOIN users u ON u.id=b.user_id "
+                        f"WHERE b.vehicle_id IN ({marks}) AND b.status='pendente' AND COALESCE(b.owner_decision,'') IN {waiting}",
+                        ids).fetchall():
+        try:
+            hours = (now - datetime.datetime.fromisoformat(str(r["created_at"])[:19])).total_seconds() / 3600
+        except ValueError:
+            continue
+        reqs.append({"id": r["id"], "vehicle": vname.get(r["vehicle_id"]), "customer": r["name"], "created_at": r["created_at"],
+                     "hours_waiting": hours, "deadline_hours": OWNER_RESPONSE_HOURS})
+    _r, cur = _fleet_profitability(db, today - datetime.timedelta(days=29), today)
+    _r2, prev = _fleet_profitability(db, today - datetime.timedelta(days=59), today - datetime.timedelta(days=30))
+    d30, d60 = (today - datetime.timedelta(days=30)).isoformat(), (today - datetime.timedelta(days=60)).isoformat()
+    canc = lambda by, since, until: db.execute(
+        f"SELECT COUNT(*) c FROM bookings WHERE vehicle_id IN ({marks}) AND status='cancelada' AND cancelled_by=? "
+        f"AND cancelled_from IN ('confirmada','em_curso') AND created_at >= ? AND created_at < ?", ids + [by, since, until]).fetchone()["c"]
+    tomorrow = (today + datetime.timedelta(days=1)).isoformat()
+    soon = (today + datetime.timedelta(days=30)).isoformat()
+    docs = [{"vehicle": vname.get(d["vehicle_id"]), "plate": d["plate"],
+             "type_label": VEHICLE_DOCUMENT_TYPES.get(d["document_type"], d["document_type"]), "expires_at": d["expires_at"]}
+            for d in db.execute(f"SELECT d.vehicle_id, d.document_type, d.expires_at, v.plate FROM documents d JOIN vehicles v ON v.id=d.vehicle_id "
+                                f"WHERE d.vehicle_id IN ({marks}) AND d.status='verified' AND d.expires_at IS NOT NULL AND d.expires_at <= ? "
+                                f"AND NOT EXISTS (SELECT 1 FROM documents n WHERE n.vehicle_id=d.vehicle_id AND n.document_type=d.document_type "
+                                f"AND n.status='verified' AND n.expires_at > ? AND n.id != d.id)", ids + [soon, soon]).fetchall()]
+    maint = [{"vehicle": vname.get(m["vehicle_id"]), "plate": m["plate"],
+              "type_label": MAINT_TYPE_LABELS_PT.get(m["type"], m["type"]), "next_due_at": m["next_due_at"]}
+             for m in db.execute(f"SELECT m.vehicle_id, m.type, m.next_due_at, v.plate FROM maintenance_records m JOIN vehicles v ON v.id=m.vehicle_id "
+                                 f"WHERE m.vehicle_id IN ({marks}) AND m.next_due_at IS NOT NULL AND m.next_due_at <= ? "
+                                 f"AND NOT EXISTS (SELECT 1 FROM maintenance_records n WHERE n.vehicle_id=m.vehicle_id AND n.type=m.type "
+                                 f"AND n.done_at > m.done_at)", ids + [(today + datetime.timedelta(days=7)).isoformat()]).fetchall()]
+    reviews = [{"id": r["id"], "vehicle": vname.get(r["vehicle_id"]), "rating": r["rating"], "comment": r["comment"], "created_at": r["created_at"]}
+               for r in db.execute(f"SELECT id, vehicle_id, rating, comment, created_at FROM reviews WHERE vehicle_id IN ({marks}) "
+                                   f"AND status='publicada' AND rating <= 2 AND owner_reply IS NULL AND created_at >= ?", ids + [d30]).fetchall()]
+    return {"requests": reqs,
+            "vehicles": [{"id": v["id"], "name": vname[v["id"]], "plate": v["plate"], "published": v["approval_status"] == "approved",
+                          "created_or_published_at": v["approved_at"] or v["created_at"], "last_rental_end": last_end.get(v["id"]),
+                          "next_booking_start": upcoming.get(v["id"])} for v in vehicles],
+            "occupancy": {"current": cur["utilization"], "previous": prev["utilization"]},
+            "cancellations": {"owner_current": canc("dono", d30, tomorrow), "client_current": canc("cliente", d30, tomorrow),
+                              "client_previous": canc("cliente", d60, d30)},
+            "negative_reviews": reviews, "documents": docs, "maintenance": maint}
+
+
+@app.get("/api/owner/alerts")
+@require_roles("admin", "operador")
+def owner_alerts():
+    """Alertas de gestão calculados com os dados reais da frota de quem pede (regras, sem IA)."""
+    db = get_db()
+    expire_stale_bookings(db)
+    alerts = build_alerts(_alert_facts(db))
+    return jsonify({"alerts": alerts, "count": len(alerts), "idle_days": ALERT_IDLE_DAYS})
 
 
 def _csv_response(filename, header, rows):
@@ -5215,6 +5302,46 @@ def report_bookings_csv():
           r["name"], r["plate"], r["cliente"], "Sim" if r["with_driver"] else "Não", float(r["total_price"] or 0),
           float(r["discount_amount"] or 0), float(r["driver_fee_amount"] or 0), float(r["delivery_fee"] or 0),
           float(r["deposit_amount"] or 0), r["deposit_status"], r["owner_decision"] or ""] for r in rows])
+
+
+def _report_owner_name():
+    if g.current_user["role"] == "admin":
+        return "Todas as frotas (Admin)"
+    return company_display_name(fleet_owner_id()) or g.current_user["name"]
+
+
+def _pdf_response(filename, data):
+    resp = app.response_class(data, mimetype="application/pdf")
+    resp.headers["Content-Disposition"] = f'attachment; filename="{filename}"'
+    return resp
+
+
+@app.get("/api/owner/reports/profitability.pdf")
+@require_roles("admin", "operador")
+def report_profitability_pdf():
+    p_from, p_to = parse_period()
+    rows, tot = _fleet_profitability(get_db(), p_from, p_to)
+    note = ("Estimativa de gestão com base nas reservas confirmadas, despesas e manutenções registadas na RideMatch. "
+            + ("Nesta fase os pagamentos são feitos diretamente ao Dono e a RideMatch não cobra comissões: a comissão é só uma simulação."
+               if not billing_active() else "Inclui as comissões cobradas pela plataforma."))
+    log_action(g.current_user["id"], "relatorio_pdf", f"rentabilidade {p_from}..{p_to}")
+    return _pdf_response(f"rentabilidade_{p_from}_{p_to}.pdf",
+                         reports_pdf.profitability_pdf(_report_owner_name(), p_from, p_to, rows, tot, note, billing_active()))
+
+
+@app.get("/api/owner/reports/bookings.pdf")
+@require_roles("admin", "operador")
+def report_bookings_pdf():
+    p_from, p_to = parse_period()
+    scope, params = fleet_scope()
+    rows = get_db().execute(
+        f"SELECT b.id, b.start_date, b.end_date, b.status, b.with_driver, b.total_price, b.discount_amount, b.driver_fee_amount, "
+        f"b.delivery_fee, v.name AS vehicle_name, v.marca, v.plate, u.name AS customer_name FROM bookings b "
+        f"JOIN vehicles v ON v.id=b.vehicle_id JOIN users u ON u.id=b.user_id WHERE b.start_date >= ? AND b.start_date <= ? {scope} "
+        f"ORDER BY b.start_date", [p_from.isoformat(), p_to.isoformat()] + params).fetchall()
+    log_action(g.current_user["id"], "relatorio_pdf", f"reservas {p_from}..{p_to}")
+    return _pdf_response(f"reservas_{p_from}_{p_to}.pdf",
+                         reports_pdf.bookings_pdf(_report_owner_name(), p_from, p_to, [row_to_dict(r) for r in rows], STATUS_LABEL_PT))
 
 
 @app.get("/api/owner/reports/profitability.csv")
@@ -6687,44 +6814,59 @@ def assign_driver(bid):
 @app.get("/api/calendar")
 @require_roles("admin", "operador")
 def occupancy_calendar():
-    month = request.args.get("month")  # formato YYYY-MM
-    if not month or not re.fullmatch(r"\d{4}-(0[1-9]|1[0-2])", month):
-        month = datetime.date.today().strftime("%Y-%m")
+    """Calendário da frota. ?month=AAAA-MM (vista mensal) ou ?from=…&to=… (semana/dia, até 62 dias).
+    Inclui reservas, bloqueios, estado do veículo e conflitos de disponibilidade (só da frota de quem pede)."""
+    today = datetime.date.today()
+    month = request.args.get("month")
+    if request.args.get("from"):
+        try:
+            p_from = datetime.date.fromisoformat(request.args["from"])
+            p_to = datetime.date.fromisoformat(request.args.get("to") or request.args["from"])
+        except ValueError:
+            raise ValidationError("Datas inválidas.", "from")
+        if p_to < p_from or (p_to - p_from).days > 61:
+            raise ValidationError("Escolha um intervalo de 1 a 62 dias.", "to")
+        month = p_from.strftime("%Y-%m")
+    else:
+        if not month or not re.fullmatch(r"\d{4}-(0[1-9]|1[0-2])", month):
+            month = today.strftime("%Y-%m")
+        year, mon = map(int, month.split("-"))
+        p_from = datetime.date(year, mon, 1)
+        p_to = datetime.date(year, mon, calendar_module.monthrange(year, mon)[1])
     db = get_db()
     if g.current_user["role"] == "operador":
-        vehicles = db.execute("SELECT id, name, plate, category FROM vehicles WHERE owner_id=? ORDER BY name",
-                               (fleet_owner_id(),)).fetchall()
+        vehicles = db.execute("SELECT id, name, marca, plate, category, status, approval_status FROM vehicles WHERE owner_id=? "
+                              "ORDER BY name", (fleet_owner_id(),)).fetchall()
     else:
-        vehicles = db.execute("SELECT id, name, plate, category FROM vehicles ORDER BY name").fetchall()
-    start_of_month = f"{month}-01"
-    year, mon = map(int, month.split("-"))
-    last_day = calendar_module.monthrange(year, mon)[1]
-    end_of_month = f"{month}-{last_day:02d}"
+        vehicles = db.execute("SELECT id, name, marca, plate, category, status, approval_status FROM vehicles ORDER BY name").fetchall()
+    f, t = p_from.isoformat(), p_to.isoformat()
     vids = [v["id"] for v in vehicles] or [0]
     marks = ",".join("?" * len(vids))
     bookings = db.execute(
-        f"""SELECT b.id, b.vehicle_id, b.start_date, b.end_date, b.status, b.owner_decision, u.name AS customer_name
+        f"""SELECT b.id, b.vehicle_id, b.start_date, b.end_date, b.status, b.owner_decision, b.with_driver,
+                   u.name AS customer_name, u.phone AS customer_phone
            FROM bookings b JOIN users u ON u.id=b.user_id
            WHERE b.vehicle_id IN ({marks}) AND b.status IN ('pendente','confirmada','em_curso','concluida')
-             AND b.start_date <= ? AND b.end_date >= ?""",
-        vids + [end_of_month, start_of_month],
-    ).fetchall()
+             AND b.start_date <= ? AND b.end_date >= ?""", vids + [t, f]).fetchall()
     by_vehicle, blocks_by_vehicle = {}, {}
     for b in bookings:
         by_vehicle.setdefault(b["vehicle_id"], []).append(row_to_dict(b))
     for bl in db.execute(f"SELECT id, vehicle_id, start_date, end_date, reason, notes FROM vehicle_blocks "
-                         f"WHERE vehicle_id IN ({marks}) AND start_date <= ? AND end_date >= ?",
-                         vids + [end_of_month, start_of_month]).fetchall():
+                         f"WHERE vehicle_id IN ({marks}) AND start_date <= ? AND end_date >= ?", vids + [t, f]).fetchall():
         blocks_by_vehicle.setdefault(bl["vehicle_id"], []).append(row_to_dict(bl))
-    return jsonify({
-        "month": month,
-        "days_in_month": last_day,
-        "vehicles": [
-            {"id": v["id"], "name": v["name"], "plate": v["plate"], "category": v["category"],
-             "bookings": by_vehicle.get(v["id"], []), "blocks": blocks_by_vehicle.get(v["id"], [])}
-            for v in vehicles
-        ],
-    })
+    out, conflicts = [], []
+    for v in vehicles:
+        vb, vbl = by_vehicle.get(v["id"], []), blocks_by_vehicle.get(v["id"], [])
+        vc = fleet_find_conflicts(vb, vbl, v["status"], today)
+        for c in vc:
+            c.update({"vehicle_id": v["id"], "vehicle": f"{v['marca'] or ''} {v['name']}".strip(), "plate": v["plate"]})
+        conflicts += vc
+        out.append({"id": v["id"], "name": v["name"], "marca": v["marca"], "plate": v["plate"], "category": v["category"],
+                    "status": v["status"], "published": v["approval_status"] == "approved",
+                    "bookings": vb, "blocks": vbl, "conflicts": len(vc)})
+    return jsonify({"month": month, "from": f, "to": t, "days_in_month": (p_to - p_from).days + 1 if request.args.get("from")
+                    else calendar_module.monthrange(p_from.year, p_from.month)[1],
+                    "today": today.isoformat(), "vehicles": out, "conflicts": conflicts})
 
 
 # ---------------------------------------------------------------------------

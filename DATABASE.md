@@ -44,6 +44,8 @@ Contas de demonstração: `admin@ridematch.co.mz / admin123`, `operador@ridematc
 
 **Faturação e selo:** `app_meta.billing_status` (estado global da faturação, "nao_ativada" por defeito); `users.identity_verified_at` / `identity_verified_by` (selo de identidade dado por um Admin — diferente de `verification_status`, que indica o cadastro completo).
 
+**Planos (sem cobranças na fase de validação):** tabela `plans` (código, nome, mensalidade futura — NULL = a definir, comissão do plano — NULL = geral, funcionalidades em JSON, limites de IA por dia/mês, limite de veículos, ativo); `plan_changes` (histórico de mudanças de plano e de Parceiro Fundador, com quem mudou); `ai_usage` (registo de pedidos à IA por Dono: funcionalidade, fornecedor, modelo, tokens, estado). Em `users`: `plan_code` (NULL = Básico), `plan_started_at`, `plan_renews_at`, `subscription_status` ("sem_subscricao"), `founding_partner`, `founding_partner_since`. Em `app_meta`: `plan_enforcement` ("desligada" por defeito; só pode ser "ligada" com a faturação ativa). Comissão usada nas estimativas: a individual do Dono → a do plano → `DEFAULT_COMMISSION_RATE`.
+
 **SmartMatch:** `smartmatch_requests` — cada pesquisa (critérios em JSON, veículos recomendados/possíveis). Não guarda dados pessoais além do id do utilizador, quando autenticado.
 
 **Sistema:** `app_meta` — versão do esquema (as migrações só correm quando o esquema muda).

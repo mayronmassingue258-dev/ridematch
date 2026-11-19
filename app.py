@@ -50,6 +50,7 @@ from services.recommendation import (CriteriaError, parse_criteria, recommend as
 from services.fleet import vehicle_stats as fleet_vehicle_stats, totals as fleet_totals, find_conflicts as fleet_find_conflicts
 from services.alerts import build_alerts, IDLE_DAYS as ALERT_IDLE_DAYS
 from services import reports_pdf
+from services import plans as plan_svc
 from services.nl_parser import FIELD_LABELS as NL_FIELD_LABELS, interpret as nl_interpret
 from services.gps import (clean_position as gps_clean_position, geofence_transitions as gps_geofence_transitions,
                           parse_osmand as gps_parse_osmand,
@@ -230,6 +231,111 @@ def billing_status():
 
 def billing_active():
     return billing_status() == "ativa"
+
+
+def meta_get(key, default=None):
+    try:
+        row = get_db().execute("SELECT value FROM app_meta WHERE key=?", (key,)).fetchone()
+        return row["value"] if row else default
+    except Exception:  # noqa: BLE001 — base sem app_meta (SQLite local)
+        return default
+
+
+def meta_set(key, value):
+    # app_meta não tem coluna id: "RETURNING key AS id" evita o "RETURNING id" automático do adaptador
+    get_db().execute("INSERT INTO app_meta (key, value) VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET value=EXCLUDED.value "
+                     "RETURNING key AS id", (key, value))
+
+
+# --- Planos (services/plans.py). Na fase de validação nada é cobrado nem bloqueado: o controlo por plano só
+# atua com a faturação "ativa" E a aplicação dos planos ligada pelo Admin ("plan_enforcement" em app_meta).
+def plans_enforced():
+    try:
+        if "_plans_enforced" in g:
+            return g._plans_enforced
+    except RuntimeError:
+        pass
+    on = plan_svc.enforcement_on(billing_active(), meta_get("plan_enforcement", "desligada"))
+    try:
+        g._plans_enforced = on
+    except RuntimeError:
+        pass
+    return on
+
+
+def plan_dict(row):
+    d = row_to_dict(row)
+    try:
+        d["features"] = plan_svc.clean_features(json.loads(d.get("features") or "[]"))
+    except ValueError:
+        d["features"] = []
+    d["active"] = bool(d.get("active"))
+    return d
+
+
+def get_plan(db, code):
+    row = db.execute("SELECT * FROM plans WHERE code=?", (code or plan_svc.DEFAULT_PLAN,)).fetchone()
+    if row is None and code != plan_svc.DEFAULT_PLAN:
+        row = db.execute("SELECT * FROM plans WHERE code=?", (plan_svc.DEFAULT_PLAN,)).fetchone()
+    return plan_dict(row) if row else None
+
+
+def owner_plan(db, owner_id):
+    u = db.execute("SELECT plan_code, founding_partner, founding_partner_since, plan_started_at, plan_renews_at, "
+                   "subscription_status, commission_rate FROM users WHERE id=?", (owner_id,)).fetchone()
+    plan = get_plan(db, u["plan_code"] if u else None)
+    return u, plan
+
+
+def owner_commission_rate(db, owner_id):
+    u, plan = owner_plan(db, owner_id)
+    return plan_svc.effective_commission(u["commission_rate"] if u else None, plan and plan.get("commission_rate"),
+                                         DEFAULT_COMMISSION_RATE)
+
+
+def plan_allows(feature, owner_id=None):
+    if not plans_enforced():
+        return True
+    user = g.get("current_user")
+    if user is not None and user["role"] == "admin":
+        return True
+    owner_id = owner_id or fleet_owner_id()
+    if not owner_id:
+        return True
+    _, plan = owner_plan(get_db(), owner_id)
+    return plan_svc.allows(plan["features"] if plan else [], feature, True)
+
+
+def require_plan_feature(feature):
+    """Usar por baixo de @require_roles. Só bloqueia quando os planos estão a ser aplicados (fase futura)."""
+    def decorator(fn):
+        @functools.wraps(fn)
+        def wrapper(*args, **kwargs):
+            if not plan_allows(feature):
+                return jsonify({"error": f"\"{plan_svc.FEATURES[feature]}\" não está incluído no seu plano.",
+                                "plan_feature": feature, "upgrade_required": True}), 403
+            return fn(*args, **kwargs)
+        return wrapper
+    return decorator
+
+
+def ai_usage_status(db, owner_id):
+    """Limites de IA do plano do Dono e o que já usou hoje / este mês (base para a RideMatch AI)."""
+    _, plan = owner_plan(db, owner_id)
+    today = datetime.date.today()
+    used_today = db.execute("SELECT COUNT(*) c FROM ai_usage WHERE owner_id=? AND created_at >= ?",
+                            (owner_id, today.isoformat())).fetchone()["c"]
+    used_month = db.execute("SELECT COUNT(*) c FROM ai_usage WHERE owner_id=? AND created_at >= ?",
+                            (owner_id, today.replace(day=1).isoformat())).fetchone()["c"]
+    return plan_svc.ai_quota(plan and plan.get("ai_daily_limit"), plan and plan.get("ai_monthly_limit"),
+                             used_today, used_month)
+
+
+def record_ai_usage(db, owner_id, user_id, feature, provider=None, model=None, input_tokens=None, output_tokens=None,
+                    status="ok"):
+    db.execute("INSERT INTO ai_usage (owner_id,user_id,feature,provider,model,input_tokens,output_tokens,status) "
+               "VALUES (?,?,?,?,?,?,?,?)", (owner_id, user_id, feature, provider, model, input_tokens, output_tokens, status))
+    db.commit()
 
 
 # Reservas por pagar bloqueiam as datas do veículo; ao fim deste tempo sem pagamento são canceladas.
@@ -1055,6 +1161,47 @@ CREATE TABLE IF NOT EXISTS document_rules (
     active INTEGER NOT NULL DEFAULT 1,
     UNIQUE(document_type, country)
 );
+
+CREATE TABLE IF NOT EXISTS plans (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    code TEXT NOT NULL UNIQUE,
+    name TEXT NOT NULL,
+    description TEXT,
+    monthly_price REAL,
+    commission_rate REAL,
+    features TEXT NOT NULL DEFAULT '[]',
+    ai_daily_limit INTEGER,
+    ai_monthly_limit INTEGER,
+    vehicle_limit INTEGER,
+    active INTEGER NOT NULL DEFAULT 1,
+    sort_order INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL DEFAULT (datetime('now')),
+    updated_at TEXT
+);
+
+CREATE TABLE IF NOT EXISTS plan_changes (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    owner_id INTEGER NOT NULL REFERENCES users(id),
+    actor_id INTEGER REFERENCES users(id),
+    previous_plan TEXT,
+    new_plan TEXT NOT NULL,
+    founding_partner INTEGER NOT NULL DEFAULT 0,
+    note TEXT,
+    created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+CREATE TABLE IF NOT EXISTS ai_usage (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    owner_id INTEGER REFERENCES users(id),
+    user_id INTEGER REFERENCES users(id),
+    feature TEXT NOT NULL,
+    provider TEXT,
+    model TEXT,
+    input_tokens INTEGER,
+    output_tokens INTEGER,
+    status TEXT NOT NULL DEFAULT 'ok',
+    created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
 """
 EXTRA_TABLES_SQL_POSTGRES = (
     EXTRA_TABLES_SQL
@@ -1324,6 +1471,13 @@ def migrate_db_postgres():
         # Selo "verificado": só depois de um Admin confirmar a identidade/documentos (nunca automático)
         ("users", "identity_verified_at", "TEXT"),
         ("users", "identity_verified_by", "INTEGER"),
+        # Planos (preparados; sem cobranças na fase de validação)
+        ("users", "plan_code", "TEXT"),
+        ("users", "plan_started_at", "TEXT"),
+        ("users", "plan_renews_at", "TEXT"),
+        ("users", "subscription_status", "TEXT NOT NULL DEFAULT 'sem_subscricao'"),
+        ("users", "founding_partner", "INTEGER NOT NULL DEFAULT 0"),
+        ("users", "founding_partner_since", "TEXT"),
     ]
     first_time_approval = db.execute(
         "SELECT 1 FROM information_schema.columns WHERE table_name='vehicles' AND column_name='approval_status'"
@@ -1421,6 +1575,8 @@ def migrate_db_postgres():
         "ALTER TABLE bookings ADD CONSTRAINT bookings_owner_decision_check CHECK (owner_decision IS NULL OR owner_decision IN ('aguarda','aceite','recusado'))",
         "ALTER TABLE users ADD COLUMN IF NOT EXISTS google_sub TEXT",
         "CREATE UNIQUE INDEX IF NOT EXISTS idx_users_google_sub ON users(google_sub) WHERE google_sub IS NOT NULL",
+        "CREATE INDEX IF NOT EXISTS idx_ai_usage_owner ON ai_usage(owner_id, created_at)",
+        "CREATE INDEX IF NOT EXISTS idx_plan_changes_owner ON plan_changes(owner_id)",
     )))
 
     # Selo de identidade: só para quem já foi verificado por um Admin (decisão registada na auditoria ou
@@ -1454,6 +1610,13 @@ def migrate_db_postgres():
             # regras que o Admin já ajustou (com pattern) não são tocadas.
             db.execute("UPDATE document_rules SET min_length=?, max_length=?, pattern=? WHERE id=?",
                        (min_len, max_len, pattern, existing_rules[doc_type]["id"]))
+
+    existing_plans = {row["code"] for row in db.execute("SELECT code FROM plans").fetchall()}
+    for code, name, desc, price, rate, feats, ai_d, ai_m, vlimit, order in plan_svc.DEFAULT_PLANS:
+        if code not in existing_plans:
+            db.execute("INSERT INTO plans (code,name,description,monthly_price,commission_rate,features,ai_daily_limit,"
+                       "ai_monthly_limit,vehicle_limit,sort_order) VALUES (?,?,?,?,?,?,?,?,?,?)",
+                       (code, name, desc, price, rate, json.dumps(feats), ai_d, ai_m, vlimit, order))
 
     db.commit()
     db.close()
@@ -1794,7 +1957,7 @@ ENDPOINT_PERMISSIONS = {
     "create_customer_review": "bookings.manage", "get_customer_reputation": "bookings.view",
     "create_appeal": None, "list_appeals": None,   # o próprio endpoint verifica quem pode contestar o quê
     "booking_contract": "bookings.view", "vehicle_publish_status": "vehicles.view",
-    "owner_alerts": "dashboard", "report_profitability_pdf": "finance.reports", "report_bookings_pdf": "finance.reports",
+    "owner_alerts": "dashboard", "owner_plan_get": "dashboard", "report_profitability_pdf": "finance.reports", "report_bookings_pdf": "finance.reports",
     # Fase 5 (GPS)
     "list_gps_devices": "location.view", "gps_device_diagnostics": "location.view", "create_gps_device": "vehicles.manage", "update_gps_device": "vehicles.manage",
     "gps_fleet": "location.view", "vehicle_track": "location.view", "list_geofences": "location.view",
@@ -3010,6 +3173,12 @@ def create_vehicle():
         if not owner_is_verified(db, owner_id):
             return jsonify({"error": "Complete primeiro o seu cadastro em Perfil / Cadastro (dados e documentos) "
                                       "antes de publicar veículos."}), 403
+        if plans_enforced():
+            _, plan = owner_plan(db, owner_id)
+            limit = plan and plan.get("vehicle_limit")
+            if limit and db.execute("SELECT COUNT(*) c FROM vehicles WHERE owner_id=?", (owner_id,)).fetchone()["c"] >= limit:
+                return jsonify({"error": f"O plano {plan['name']} permite até {limit} veículos.",
+                                "upgrade_required": True}), 403
     else:
         # Admin: pode criar para um Dono (owner_id) ou, sem indicar, como frota própria da plataforma
         owner_id = int(data.get("owner_id") or user["id"])
@@ -4095,8 +4264,7 @@ def record_booking_revenue(db, booking, payment):
     owner_id = vehicle["owner_id"] if vehicle else None
     if not owner_id:
         return  # veículo sem Dono definido — não deveria acontecer em dados novos
-    owner = db.execute("SELECT commission_rate FROM users WHERE id=?", (owner_id,)).fetchone()
-    rate = owner["commission_rate"] if owner and owner["commission_rate"] else DEFAULT_COMMISSION_RATE
+    rate = owner_commission_rate(db, owner_id)
     # a comissão incide sobre o aluguer (já com desconto) + motorista; a caução não é receita
     # (é devolvida ou retida à parte) e a taxa de entrega fica 100% na plataforma.
     rental_base = round(booking["total_price"] - (booking["discount_amount"] or 0) + (booking["driver_fee_amount"] or 0), 2)
@@ -4178,6 +4346,7 @@ def list_owners():
     db = get_db()
     owners = db.execute("SELECT * FROM users WHERE role='operador' "
                         "AND id NOT IN (SELECT user_id FROM business_members) ORDER BY name").fetchall()
+    plans_by_code = {p["code"]: p for p in db.execute("SELECT code, name, commission_rate FROM plans").fetchall()}
     result = []
     for o in owners:
         d = row_to_dict(o)
@@ -4185,6 +4354,11 @@ def list_owners():
             d.pop(k, None)
         d["balance"] = get_owner_balance(db, o["id"])
         d["vehicle_count"] = db.execute("SELECT COUNT(*) c FROM vehicles WHERE owner_id=?", (o["id"],)).fetchone()["c"]
+        plan = plans_by_code.get(o["plan_code"] or plan_svc.DEFAULT_PLAN) or plans_by_code.get(plan_svc.DEFAULT_PLAN)
+        d["plan"] = {"code": plan["code"], "name": plan["name"]} if plan else None
+        d["founding_partner"] = bool(o["founding_partner"])
+        d["effective_commission_rate"] = plan_svc.effective_commission(o["commission_rate"], plan and plan["commission_rate"],
+                                                                       DEFAULT_COMMISSION_RATE)
         if o["owner_type"] == "company":
             d["company"] = row_to_dict(db.execute("SELECT * FROM companies WHERE owner_id=?", (o["id"],)).fetchone())
         result.append(d)
@@ -4226,6 +4400,220 @@ def admin_billing_set():
     g._billing_status = status
     log_action(g.current_user["id"], "faturacao_estado", f"{previous} -> {status}")
     return jsonify({"ok": True, "status": status, "label": BILLING_STATUSES[status]})
+
+
+# ---------------------------------------------------------------------------
+# Planos (Fase "Planos e arquitetura comercial"). Configuráveis pelo Admin; sem cobranças nesta fase.
+# ---------------------------------------------------------------------------
+PLAN_ENFORCEMENT = {"desligada": "Desligada (tudo disponível)", "ligada": "Ligada (funcionalidades por plano)"}
+
+
+def _plan_payload(data, existing=None):
+    """Valida os campos editáveis de um plano. Preço/comissão vazios = "a definir"."""
+    out = {}
+    if existing is None or "name" in data:
+        name = " ".join(str(data.get("name") or "").split())
+        if not 2 <= len(name) <= 40:
+            raise ValidationError("Indique o nome do plano (2 a 40 caracteres).", "name")
+        out["name"] = name
+    if "description" in data:
+        out["description"] = (str(data.get("description") or "").strip() or None)
+        if out["description"] and len(out["description"]) > 400:
+            raise ValidationError("A descrição tem no máximo 400 caracteres.", "description")
+
+    def num(field, lo, hi, integer=False, label=""):
+        if field not in data:
+            return
+        v = data.get(field)
+        if v in (None, ""):
+            out[field] = None
+            return
+        try:
+            v = int(v) if integer else round(float(v), 2)
+        except (TypeError, ValueError):
+            raise ValidationError(f"{label} inválido.", field)
+        if not lo <= v <= hi:
+            raise ValidationError(f"{label} deve estar entre {lo} e {hi}.", field)
+        out[field] = v
+    num("monthly_price", 0, 1_000_000, label="Preço mensal")
+    num("commission_rate", 0, plan_svc.MAX_PLAN_COMMISSION, label="Comissão")
+    num("ai_daily_limit", 0, 10_000, True, "Limite diário de IA")
+    num("ai_monthly_limit", 0, 300_000, True, "Limite mensal de IA")
+    num("vehicle_limit", 1, 10_000, True, "Limite de veículos")
+    if "features" in data:
+        if not isinstance(data["features"], list):
+            raise ValidationError("Lista de funcionalidades inválida.", "features")
+        out["features"] = json.dumps(plan_svc.clean_features(data["features"]))
+    if "active" in data:
+        out["active"] = 1 if data.get("active") else 0
+    if "sort_order" in data:
+        num("sort_order", 0, 1000, True, "Ordem")
+    return out
+
+
+@app.get("/api/admin/plans")
+@require_roles("admin")
+def admin_plans_list():
+    db = get_db()
+    counts = {r["code"]: r["c"] for r in db.execute(
+        f"SELECT COALESCE(plan_code, '{plan_svc.DEFAULT_PLAN}') AS code, COUNT(*) c FROM users WHERE role='operador' "
+        "AND id NOT IN (SELECT user_id FROM business_members) GROUP BY 1").fetchall()}
+    founders = db.execute("SELECT COUNT(*) c FROM users WHERE role='operador' AND founding_partner=1").fetchone()["c"]
+    plans = []
+    for row in db.execute("SELECT * FROM plans ORDER BY sort_order, id").fetchall():
+        d = plan_dict(row)
+        d["owners"] = counts.get(d["code"], 0)
+        plans.append(d)
+    return jsonify({"plans": plans, "features": plan_svc.FEATURES, "founders": founders,
+                    "feature_list": [[k, v] for k, v in plan_svc.FEATURES.items()],
+                    "enforcement": meta_get("plan_enforcement", "desligada"), "enforcement_labels": PLAN_ENFORCEMENT,
+                    "enforced": plans_enforced(), "billing_active": billing_active(),
+                    "default_commission_rate": DEFAULT_COMMISSION_RATE, "default_plan": plan_svc.DEFAULT_PLAN,
+                    "founder_benefit": plan_svc.FOUNDER_BENEFIT})
+
+
+@app.post("/api/admin/plans")
+@require_roles("admin")
+def admin_plan_create():
+    data = request.get_json(force=True, silent=True) or {}
+    code = str(data.get("code") or "").strip().lower()
+    if not re.fullmatch(r"[a-z][a-z0-9_]{2,29}", code):
+        raise ValidationError("Código do plano: 3 a 30 letras minúsculas, números ou _ (ex: empresa_plus).", "code")
+    db = get_db()
+    if db.execute("SELECT 1 FROM plans WHERE code=?", (code,)).fetchone():
+        raise ValidationError("Já existe um plano com esse código.", "code")
+    fields = _plan_payload(data)
+    fields.setdefault("features", json.dumps(plan_svc.BASIC_FEATURES))
+    fields["code"] = code
+    cols = list(fields)
+    db.execute(f"INSERT INTO plans ({', '.join(cols)}) VALUES ({', '.join('?' for _ in cols)})", [fields[c] for c in cols])
+    db.commit()
+    log_action(g.current_user["id"], "plano_criado", f"plano {code}")
+    return jsonify(get_plan(db, code)), 201
+
+
+@app.put("/api/admin/plans/<code>")
+@require_roles("admin")
+def admin_plan_update(code):
+    db = get_db()
+    row = db.execute("SELECT * FROM plans WHERE code=?", (code,)).fetchone()
+    if not row:
+        return jsonify({"error": "Plano não encontrado."}), 404
+    data = request.get_json(force=True, silent=True) or {}
+    fields = _plan_payload(data, existing=row)
+    if code == plan_svc.DEFAULT_PLAN and fields.get("active") == 0:
+        raise ValidationError("O plano por defeito (Básico) não pode ser desativado.", "active")
+    if not fields:
+        return jsonify(plan_dict(row))
+    changes = []
+    for k, v in fields.items():
+        old = row[k]
+        if k == "features":
+            added = set(json.loads(v)) - set(json.loads(old or "[]"))
+            removed = set(json.loads(old or "[]")) - set(json.loads(v))
+            if added or removed:
+                changes.append(f"funcionalidades +{sorted(added)} -{sorted(removed)}")
+        elif old != v:
+            changes.append(f"{k}: {old} -> {v}")
+    sets = ", ".join(f"{k}=?" for k in fields) + ", updated_at=datetime('now')"
+    db.execute(f"UPDATE plans SET {sets} WHERE code=?", list(fields.values()) + [code])
+    db.commit()
+    if changes:
+        log_action(g.current_user["id"], "plano_alterado", f"plano {code}: " + "; ".join(changes)[:900])
+    return jsonify(get_plan(db, code))
+
+
+@app.put("/api/admin/plans-enforcement")
+@require_roles("admin")
+def admin_plan_enforcement():
+    """Ligar a aplicação dos planos só é possível com a faturação ativa (fase de monetização autorizada)."""
+    data = request.get_json(force=True, silent=True) or {}
+    value = data.get("enforcement")
+    if value not in PLAN_ENFORCEMENT:
+        raise ValidationError("Valor inválido.", "enforcement")
+    if value == "ligada" and not billing_active():
+        return jsonify({"error": "Os planos só podem limitar funcionalidades depois de a faturação estar ativa. "
+                                 "Na fase de validação todos os Donos têm acesso a tudo, sem custo."}), 409
+    previous = meta_get("plan_enforcement", "desligada")
+    meta_set("plan_enforcement", value)
+    get_db().commit()
+    g.pop("_plans_enforced", None)
+    log_action(g.current_user["id"], "planos_aplicacao", f"{previous} -> {value}")
+    return jsonify({"ok": True, "enforcement": value, "enforced": plans_enforced()})
+
+
+@app.put("/api/admin/owners/<int:oid>/plan")
+@require_roles("admin")
+def admin_owner_plan(oid):
+    """Muda o plano de um Dono e/ou marca-o como Parceiro Fundador. Não cria cobranças."""
+    db = get_db()
+    owner = db.execute("SELECT * FROM users WHERE id=? AND role='operador' "
+                       "AND id NOT IN (SELECT user_id FROM business_members)", (oid,)).fetchone()
+    if not owner:
+        return jsonify({"error": "Dono não encontrado."}), 404
+    data = request.get_json(force=True, silent=True) or {}
+    founder = bool(data.get("founding_partner")) if "founding_partner" in data else bool(owner["founding_partner"])
+    code = data.get("plan_code") or (plan_svc.FOUNDER_PLAN if founder and not owner["founding_partner"]
+                                     else owner["plan_code"] or plan_svc.DEFAULT_PLAN)
+    plan = db.execute("SELECT * FROM plans WHERE code=?", (code,)).fetchone()
+    if not plan:
+        raise ValidationError("Plano inexistente.", "plan_code")
+    if not plan["active"] and code != (owner["plan_code"] or plan_svc.DEFAULT_PLAN):
+        raise ValidationError("Esse plano está desativado.", "plan_code")
+    note = (str(data.get("note") or "").strip() or None)
+    if note and len(note) > 300:
+        raise ValidationError("A nota tem no máximo 300 caracteres.", "note")
+    previous = owner["plan_code"] or plan_svc.DEFAULT_PLAN
+    if previous == code and founder == bool(owner["founding_partner"]):
+        return jsonify({"ok": True, "unchanged": True})
+    now = datetime.datetime.utcnow().strftime("%Y-%m-%d %H:%M:%S")
+    db.execute("UPDATE users SET plan_code=?, plan_started_at=CASE WHEN COALESCE(plan_code, ?) <> ? OR plan_started_at IS NULL "
+               "THEN ? ELSE plan_started_at END, founding_partner=?, founding_partner_since=? WHERE id=?",
+               (code, plan_svc.DEFAULT_PLAN, code, now, 1 if founder else 0,
+                (owner["founding_partner_since"] or now) if founder else None, oid))
+    db.execute("INSERT INTO plan_changes (owner_id, actor_id, previous_plan, new_plan, founding_partner, note) "
+               "VALUES (?,?,?,?,?,?)", (oid, g.current_user["id"], previous, code, 1 if founder else 0, note))
+    db.commit()
+    log_action(g.current_user["id"], "plano_dono", f"dono id={oid} {previous} -> {code}" + (" (fundador)" if founder else ""))
+    msg = f"A sua conta passou para o plano {plan['name']}."
+    if founder and not owner["founding_partner"]:
+        msg = f"Bem-vindo aos Parceiros Fundadores da RideMatch! {plan_svc.FOUNDER_BENEFIT}"
+    notify(oid, "Plano atualizado", msg + " Durante a fase de validação não há qualquer cobrança.", "sucesso")
+    return jsonify({"ok": True, "plan_code": code, "founding_partner": founder})
+
+
+@app.get("/api/admin/owners/<int:oid>/plan-history")
+@require_roles("admin")
+def admin_owner_plan_history(oid):
+    rows = get_db().execute("SELECT c.*, u.name AS actor_name FROM plan_changes c LEFT JOIN users u ON u.id=c.actor_id "
+                            "WHERE c.owner_id=? ORDER BY c.id DESC LIMIT 50", (oid,)).fetchall()
+    return jsonify([row_to_dict(r) for r in rows])
+
+
+@app.get("/api/owner/plan")
+@require_roles("operador")
+def owner_plan_get():
+    """O plano da conta (ou da empresa onde o funcionário trabalha), o que inclui e o uso da IA. Sem preços cobrados."""
+    db = get_db()
+    oid = fleet_owner_id()
+    u, plan = owner_plan(db, oid)
+    enforced = plans_enforced()
+    catalog = [plan_dict(r) for r in db.execute("SELECT * FROM plans WHERE active=1 ORDER BY sort_order, id").fetchall()]
+    if plan and not any(p["code"] == plan["code"] for p in catalog):
+        catalog.append(plan)
+    for p in catalog:
+        p["effective_commission_rate"] = plan_svc.effective_commission(None, p.get("commission_rate"), DEFAULT_COMMISSION_RATE)
+    return jsonify({
+        "plan": plan, "founding_partner": bool(u["founding_partner"]), "founding_partner_since": u["founding_partner_since"],
+        "founder_benefit": plan_svc.FOUNDER_BENEFIT if u["founding_partner"] else None,
+        "plan_started_at": u["plan_started_at"],
+        "subscription_status": u["subscription_status"] or "sem_subscricao",
+        "subscription_label": plan_svc.SUBSCRIPTION_STATUSES.get(u["subscription_status"] or "sem_subscricao"),
+        "billing_active": billing_active(), "enforced": enforced, "all_features_unlocked": not enforced,
+        "commission_rate": owner_commission_rate(db, oid), "features": plan_svc.FEATURES,
+        "feature_list": [[k, v] for k, v in plan_svc.FEATURES.items()], "catalog": catalog,
+        "ai": ai_usage_status(db, oid), "ai_enabled": AI_ENABLED,
+    })
 
 
 @app.get("/api/admin/owners/<int:oid>/audit")
@@ -4322,7 +4710,8 @@ def public_config():
                     "manual_payment_instructions": MANUAL_PAYMENT_INSTRUCTIONS if PAYMENT_MODE == "manual" else None,
                     "delivery_fee": DELIVERY_FEE, "deposit_days": DEPOSIT_DAYS,
                     "pending_booking_hours": PENDING_BOOKING_HOURS, "owner_response_hours": OWNER_RESPONSE_HOURS,
-                    "ai_enabled": AI_ENABLED, "traccar_enabled": bool(TRACCAR_WEBHOOK_SECRET)})
+                    "ai_enabled": AI_ENABLED, "traccar_enabled": bool(TRACCAR_WEBHOOK_SECRET),
+                    "plans_enforced": plans_enforced()})
 
 
 @app.get("/healthz")
@@ -5052,7 +5441,8 @@ def _fleet_profitability(db, p_from, p_to, vehicle_id=None):
     """Indicadores por veículo (services/fleet.py) — só da frota de quem pede."""
     scope, params = fleet_scope()
     q = (f"SELECT v.id, v.name, v.marca, v.plate, v.category, v.status, "
-         f"(SELECT u.commission_rate FROM users u WHERE u.id=v.owner_id) AS commission_rate FROM vehicles v WHERE 1=1 {scope}")
+         f"(SELECT COALESCE(u.commission_rate, (SELECT p.commission_rate FROM plans p WHERE p.code=COALESCE(u.plan_code, "
+         f"'{plan_svc.DEFAULT_PLAN}'))) FROM users u WHERE u.id=v.owner_id) AS commission_rate FROM vehicles v WHERE 1=1 {scope}")
     if vehicle_id:
         q += " AND v.id=?"
         params = params + [vehicle_id]
@@ -5097,6 +5487,7 @@ def _fleet_profitability(db, p_from, p_to, vehicle_id=None):
 
 @app.get("/api/owner/profitability")
 @require_roles("admin", "operador")
+@require_plan_feature("relatorios_financeiros")
 def owner_profitability():
     p_from, p_to = parse_period()
     rows, tot = _fleet_profitability(get_db(), p_from, p_to,
@@ -5278,6 +5669,7 @@ def _csv_response(filename, header, rows):
 
 @app.get("/api/owner/reports/bookings.csv")
 @require_roles("admin", "operador")
+@require_plan_feature("exportacao")
 def report_bookings_csv():
     p_from, p_to = parse_period()
     scope, params = fleet_scope()
@@ -5318,6 +5710,7 @@ def _pdf_response(filename, data):
 
 @app.get("/api/owner/reports/profitability.pdf")
 @require_roles("admin", "operador")
+@require_plan_feature("exportacao")
 def report_profitability_pdf():
     p_from, p_to = parse_period()
     rows, tot = _fleet_profitability(get_db(), p_from, p_to)
@@ -5331,6 +5724,7 @@ def report_profitability_pdf():
 
 @app.get("/api/owner/reports/bookings.pdf")
 @require_roles("admin", "operador")
+@require_plan_feature("exportacao")
 def report_bookings_pdf():
     p_from, p_to = parse_period()
     scope, params = fleet_scope()
@@ -5346,6 +5740,7 @@ def report_bookings_pdf():
 
 @app.get("/api/owner/reports/profitability.csv")
 @require_roles("admin", "operador")
+@require_plan_feature("exportacao")
 def report_profitability_csv():
     p_from, p_to = parse_period()
     rows, tot = _fleet_profitability(get_db(), p_from, p_to)
@@ -7045,8 +7440,7 @@ def owner_balance():
     pending_payouts = db.execute(
         "SELECT COALESCE(SUM(amount),0) s FROM payouts WHERE owner_id=? AND status='pendente'", (owner_id,)
     ).fetchone()["s"]
-    owner = db.execute("SELECT commission_rate FROM users WHERE id=?", (owner_id,)).fetchone()
-    rate = owner["commission_rate"] or DEFAULT_COMMISSION_RATE
+    rate = owner_commission_rate(db, owner_id)
     return jsonify({"balance": balance, "pending_payouts": float(pending_payouts),
                      "available": round(balance - float(pending_payouts), 2), "commission_rate": rate})
 

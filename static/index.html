@@ -627,6 +627,27 @@
   .insp-notes{ font-size:13px; margin-top:6px; }
   .cal-cell.busy.pendente{ background:repeating-linear-gradient(45deg, var(--azure-500), var(--azure-500) 3px, #9DB8FF 3px, #9DB8FF 6px); }
   .cal-cell.blocked{ background:repeating-linear-gradient(45deg, var(--text-soft), var(--text-soft) 2px, var(--surface-2) 2px, var(--surface-2) 6px); }
+/* planos */
+.badge.founder{ background:linear-gradient(135deg,#F6C445,#E79A16); color:#3B2600; }
+.card-head-row{ display:flex; justify-content:space-between; align-items:center; gap:10px; flex-wrap:wrap; }
+.card-head-row .card-title{ margin:0; }
+.table-scroll{ overflow-x:auto; }
+.feature-grid{ display:grid; grid-template-columns:repeat(auto-fill,minmax(230px,1fr)); gap:4px 14px; }
+.check-line{ display:flex; align-items:center; gap:8px; font-size:13px; padding:3px 0; cursor:pointer; }
+.form-row2{ display:grid; grid-template-columns:1fr 1fr; gap:0 14px; }
+@media (max-width:640px){ .form-row2{ grid-template-columns:1fr; } }
+.usage-grid{ display:grid; grid-template-columns:1fr 1fr; gap:18px; }
+@media (max-width:640px){ .usage-grid{ grid-template-columns:1fr; } }
+.usage-bar{ height:8px; border-radius:6px; background:var(--surface-2); overflow:hidden; margin-bottom:4px; }
+.usage-bar span{ display:block; height:100%; background:var(--azure-600); border-radius:6px; }
+.plan-cards{ display:grid; grid-template-columns:repeat(auto-fit,minmax(260px,1fr)); gap:14px; }
+.plan-card.current{ border:2px solid var(--azure-600); }
+.plan-card-head{ display:flex; justify-content:space-between; align-items:center; gap:8px; font-size:17px; }
+.plan-card-price{ font-size:20px; font-weight:700; color:var(--azure-700); margin:6px 0 2px; }
+.plan-feats{ list-style:none; margin:0; padding:0; font-size:13px; }
+.plan-feats li{ padding:4px 0; border-top:1px solid var(--border); }
+.plan-feats li.yes::first-letter{ color:var(--ok); font-weight:700; }
+.plan-feats li.no{ color:var(--text-soft); opacity:.7; }
 </style>
 </head>
 <body>
@@ -1438,6 +1459,7 @@ const NAV = {
     ["reviews","Avaliações", `<path d="M12 3l2.6 5.6 6 .8-4.4 4.2 1.1 6-5.3-3-5.3 3 1.1-6-4.4-4.2 6-.8z"/>`],
     ["location","Localização", `<path d="M12 21s7-6.5 7-12a7 7 0 1 0-14 0c0 5.5 7 12 7 12z"/><circle cx="12" cy="9" r="2.5"/>`],
     ["team","Equipa", `<circle cx="9" cy="8" r="3.2"/><path d="M2.5 20c0-3.6 3-6 6.5-6s6.5 2.4 6.5 6M16 8.5a3 3 0 1 1 4 2.8M21.5 20c0-2.7-1.8-4.7-4-5.5"/>`],
+    ["plan","O meu plano", `<path d="M12 2l3 6.5 7 .9-5.1 4.8 1.3 7L12 17.8 5.8 21.2l1.3-7L2 9.4l7-.9z"/>`],
     ["profile","Perfil / Cadastro", `<circle cx="12" cy="8" r="4"/><path d="M4 21c0-4 3.5-7 8-7s8 3 8 7"/>`],
   ],
   cliente: [
@@ -1461,7 +1483,7 @@ function navItemsFor(role){
   const t = teamInfo();
   if(t && !t.active) return NAV.operador.filter(([id])=> id==='profile').map(it=> ['profile','O meu perfil',it[2]]);
   return NAV.operador.filter(([id])=> !billingOn() && (id==='wallet' || id==='payments') ? false
-      : id==='profile' ? true : id==='team' ? !!(t && t.is_company) && can('members') : can(NAV_PERM[id]))
+      : id==='profile' ? true : id==='plan' ? !isTeamMember() : id==='team' ? !!(t && t.is_company) && can('members') : can(NAV_PERM[id]))
     .map(it=> it[0]==='profile' && isTeamMember() ? ['profile','O meu perfil',it[2]]
             : it[0]==='bookings' && isDriver() ? ['bookings','As minhas viagens',it[2]] : it);
 }
@@ -1530,7 +1552,7 @@ async function setView(view){
   state.view = view;
   setActiveNav(view);
   if(window.__viewRefreshTimer){ clearInterval(window.__viewRefreshTimer); window.__viewRefreshTimer = null; }
-  const titles = {smartmatch:"Encontrar veículo", dashboard:"Painel", profitability:"Rentabilidade", overview:"Visão geral", vehicles:"Frota de veículos", bookings:"Reservas", calendar:"Calendário da frota", maintenance:"Manutenção da frota", customers:"Clientes", operators:"Donos", payouts:"Levantamentos", wallet:"A minha carteira", fines:"Multas & infrações", payments:"Pagamentos", coupons:"Cupões & descontos", messages:"Mensagens", emails:"Registo de emails", reviews:"Avaliações", location:"Localização da frota", security:"Segurança & auditoria", docrules:"Regras de documentos", team:"Equipa da empresa", billing:"Faturação e planos", verifications:"Verificação de documentos", appeals:"Contestações", contract:"Modelo de contrato", browse:"Veículos disponíveis", mybookings:"Minhas reservas", myfines:"Minhas multas", profile:"Perfil"};
+  const titles = {smartmatch:"Encontrar veículo", dashboard:"Painel", profitability:"Rentabilidade", overview:"Visão geral", vehicles:"Frota de veículos", bookings:"Reservas", calendar:"Calendário da frota", maintenance:"Manutenção da frota", customers:"Clientes", operators:"Donos", payouts:"Levantamentos", wallet:"A minha carteira", fines:"Multas & infrações", payments:"Pagamentos", coupons:"Cupões & descontos", messages:"Mensagens", emails:"Registo de emails", reviews:"Avaliações", location:"Localização da frota", security:"Segurança & auditoria", docrules:"Regras de documentos", team:"Equipa da empresa", billing:"Faturação e planos", plan:"O meu plano", verifications:"Verificação de documentos", appeals:"Contestações", contract:"Modelo de contrato", browse:"Veículos disponíveis", mybookings:"Minhas reservas", myfines:"Minhas multas", profile:"Perfil"};
   if(isDriver()) titles.bookings = "As minhas viagens";
   if(isTeamMember()) titles.profile = "O meu perfil";
   const pt = document.getElementById('pageTitle'); if(pt) pt.textContent = titles[view]||"";
@@ -4238,10 +4260,11 @@ RENDERERS.customers = async (el)=>{
 RENDERERS.operators = async (el)=>{
   const rows = await api('/api/admin/owners');
   el.innerHTML = `<div class="sectionhead"><div><h2>Donos</h2><p>${rows.length} donos registados.</p></div></div>
-  <div class="card">${rows.length? `<table><thead><tr><th>Nome</th><th>Email</th><th>Tipo</th><th>Veículos</th><th>Comissão</th><th>Saldo</th><th>Verificação</th><th>Selo</th><th></th></tr></thead><tbody>
+  <div class="card">${rows.length? `<table><thead><tr><th>Nome</th><th>Email</th><th>Tipo</th><th>Veículos</th><th>Plano</th><th>Comissão</th><th>Saldo</th><th>Verificação</th><th>Selo</th><th></th></tr></thead><tbody>
   ${rows.map(u=>`<tr><td>${escapeHtml(u.name)}${u.owner_type==='company' && u.company? `<br><span style="font-size:11.5px;color:var(--text-soft);">${escapeHtml(u.company.legal_name)}</span>`:''}</td><td>${escapeHtml(u.email)}</td>
   <td>${u.owner_type==='company'?'Empresa':'Particular'}</td><td>${u.vehicle_count}</td>
-  <td><input class="input" type="number" min="8" max="15" step="0.5" value="${u.commission_rate||12}" style="width:70px; padding:5px 8px; font-size:12.5px;" onchange="updateCommission(${u.id}, this.value)"> %</td>
+  <td style="white-space:nowrap;">${planChip(u)} <button class="btn-mini" onclick="ownerPlanModal(${u.id}, '${jsAttrEscape(u.name)}')">Mudar</button></td>
+  <td><input class="input" type="number" min="8" max="15" step="0.5" value="${u.commission_rate||''}" placeholder="${u.effective_commission_rate}" title="Vazio = usa a comissão do plano (${u.effective_commission_rate}%)" style="width:70px; padding:5px 8px; font-size:12.5px;" onchange="updateCommission(${u.id}, this.value)"> %</td>
   <td class="mono">MT ${money(u.balance)}</td>
   <td>${badge(u.verification_status)}</td>
   <td>${u.identity_verified_at ? '<span class="badge ok">Verificado</span>' : '<span class="badge neutral">Por verificar</span>'}</td>
@@ -4270,7 +4293,127 @@ RENDERERS.billing = async (el)=>{
           : 'A ativação de cobranças está <b>bloqueada no servidor</b> (BILLING_ACTIVATION_ALLOWED não está definido). Só será possível depois da formalização da empresa e da configuração dos meios de pagamento.'}</div>` : ''}
     </div>
     <div class="card"><h3 class="card-title">Histórico de alterações</h3>${b.history.length ? b.history.map(h=>`<div class="maint-row"><span>${esc(h.detail)} · ${esc(h.name||'')}</span><span class="sub" style="margin:0;">${esc(fmtDateTime(h.created_at))}</span></div>`).join('') : '<p class="sub">Sem alterações registadas.</p>'}</div>
-    <p class="sub">Comissão por defeito (para estimativas): ${b.default_commission_rate}%. Os planos Básico e Profissional serão configurados aqui na próxima fase.</p>`;
+    <div id="plansAdmin"><div class="empty">A carregar os planos…</div></div>
+    <p class="sub">Comissão geral (quando nem o Dono nem o plano têm uma própria): ${b.default_commission_rate}%. Todas as comissões são <b>estimativas</b> enquanto a faturação não estiver ativa.</p>`;
+  renderPlansAdmin(el.querySelector('#plansAdmin'));
+};
+function planPrice(p){ return p.monthly_price===null || p.monthly_price===undefined ? 'A definir' : (+p.monthly_price===0 ? 'Sem mensalidade' : `MT ${money(p.monthly_price)}/mês`); }
+function planLimit(v, unit){ return v===null || v===undefined ? 'Sem limite' : (+v===0 ? 'Desligada' : `${v} ${unit}`); }
+function planChip(u){
+  if(!u.plan) return '—';
+  return `<span class="badge ${u.plan.code==='basico'?'neutral':'ok'}">${esc(u.plan.name)}</span>${u.founding_partner?' <span class="badge founder" title="Parceiro Fundador">Fundador</span>':''}`;
+}
+async function renderPlansAdmin(box){
+  let d; try{ d = await api('/api/admin/plans'); }catch(err){ box.innerHTML = `<div class="card notice">${esc(err.message)}</div>`; return; }
+  window.__plansAdmin = d;
+  box.innerHTML = `<div class="card"><div class="card-head-row"><h3 class="card-title">Planos</h3><button class="btn-ghost" onclick="planEditModal(null)">Novo plano</button></div>
+    <p class="sub">Preços, comissões, funcionalidades e limites de IA configuráveis. <b>Nada disto é cobrado</b> na fase de validação. ${d.founders} Parceiro(s) Fundador(es).</p>
+    <div class="table-scroll"><table><thead><tr><th>Plano</th><th>Mensalidade (futura)</th><th>Comissão (futura)</th><th>IA por dia / mês</th><th>Veículos</th><th>Funcionalidades</th><th>Donos</th><th></th></tr></thead><tbody>
+    ${d.plans.map(p=>`<tr${p.active?'':' style="opacity:.55"'}><td><b>${esc(p.name)}</b>${p.active?'':' <span class="badge neutral">Desativado</span>'}<br><span class="mono" style="font-size:11.5px;color:var(--text-soft);">${esc(p.code)}</span></td>
+      <td>${planPrice(p)}</td><td>${p.commission_rate===null?`${d.default_commission_rate}% (geral)`:`${p.commission_rate}%`}</td>
+      <td>${planLimit(p.ai_daily_limit,'')} / ${planLimit(p.ai_monthly_limit,'')}</td><td>${planLimit(p.vehicle_limit,'')}</td>
+      <td>${p.features.length} de ${Object.keys(d.features).length}</td><td>${p.owners}</td>
+      <td><button class="btn-mini" onclick="planEditModal('${esc(p.code)}')">Editar</button></td></tr>`).join('')}
+    </tbody></table></div></div>
+    <div class="card"><h3 class="card-title">Aplicação dos planos: <span class="badge ${d.enforced?'ok':'neutral'}">${esc(d.enforcement_labels[d.enforcement])}</span></h3>
+      <p class="sub">${d.enforced ? 'Cada Dono só tem as funcionalidades e os limites do seu plano.'
+        : 'Fase de validação: <b>todos os Donos têm acesso a todas as funcionalidades, sem custo</b>. Os limites de IA de cada plano aplicam-se sempre (controlo de custos).'}</p>
+      ${d.enforcement==='ligada' ? `<button class="btn-ghost" onclick="setPlanEnforcement('desligada')">Desligar (tudo disponível)</button>`
+        : d.billing_active ? `<button class="btn-ghost" onclick="setPlanEnforcement('ligada')">Ligar funcionalidades por plano</button>`
+        : '<p class="sub" style="margin:0;">Só pode ser ligada depois de a faturação estar <b>Ativa</b>.</p>'}
+    </div>`;
+}
+window.setPlanEnforcement = async (v)=>{
+  if(!confirm(v==='ligada' ? 'Ligar a aplicação dos planos? Os Donos do Básico deixam de ter as funcionalidades do Profissional.' : 'Desligar a aplicação dos planos? Todos os Donos passam a ter tudo disponível.')) return;
+  try{ await api('/api/admin/plans-enforcement', {method:'PUT', body:JSON.stringify({enforcement:v})}); toast('Aplicação dos planos atualizada.'); setView('billing'); }
+  catch(err){ toast(err.message, true); }
+};
+window.planEditModal = (code)=>{
+  const d = window.__plansAdmin; const p = code ? d.plans.find(x=>x.code===code) : {name:'', description:'', monthly_price:null, commission_rate:null, ai_daily_limit:5, ai_monthly_limit:50, vehicle_limit:null, active:true, features:[]};
+  const val = v => v===null || v===undefined ? '' : v;
+  const b = modalShell(`<h3>${code ? 'Editar plano — '+esc(p.name) : 'Novo plano'}</h3>
+    <div class="error hidden" id="pl_error"></div>
+    ${code ? '' : `<label class="field-label">Código (fixo, sem espaços)</label><input class="input" id="pl_code" placeholder="empresa_plus" maxlength="30">`}
+    <label class="field-label">Nome</label><input class="input" id="pl_name" maxlength="40" value="${esc(p.name)}">
+    <label class="field-label">Descrição</label><textarea class="input" id="pl_desc" rows="2" maxlength="400">${esc(p.description||'')}</textarea>
+    <div class="form-row2">
+      <div><label class="field-label">Mensalidade futura (MT) <span class="sub" style="display:inline;">vazio = a definir</span></label><input class="input" id="pl_price" type="number" min="0" step="50" value="${val(p.monthly_price)}"></div>
+      <div><label class="field-label">Comissão futura (%) <span class="sub" style="display:inline;">vazio = geral (${d.default_commission_rate}%)</span></label><input class="input" id="pl_comm" type="number" min="0" max="30" step="0.5" value="${val(p.commission_rate)}"></div>
+      <div><label class="field-label">IA: pedidos por dia <span class="sub" style="display:inline;">vazio = sem limite, 0 = desligada</span></label><input class="input" id="pl_aid" type="number" min="0" value="${val(p.ai_daily_limit)}"></div>
+      <div><label class="field-label">IA: pedidos por mês</label><input class="input" id="pl_aim" type="number" min="0" value="${val(p.ai_monthly_limit)}"></div>
+      <div><label class="field-label">Limite de veículos <span class="sub" style="display:inline;">vazio = sem limite</span></label><input class="input" id="pl_veh" type="number" min="1" value="${val(p.vehicle_limit)}"></div>
+      <div><label class="field-label">Estado</label><label class="check-line"><input type="checkbox" id="pl_active" ${p.active?'checked':''} ${code==='basico'?'disabled':''}> Ativo (pode ser atribuído)</label></div>
+    </div>
+    <label class="field-label">Funcionalidades incluídas</label>
+    <div class="feature-grid">${d.feature_list.map(([k,l])=>`<label class="check-line"><input type="checkbox" class="pl_feat" value="${k}" ${p.features.includes(k)?'checked':''}> ${esc(l)}</label>`).join('')}</div>
+    <p class="sub">Só tem efeito quando a aplicação dos planos estiver ligada (depois da faturação ativa).</p>
+    <div style="display:flex; gap:10px; margin-top:14px;"><button class="btn-ghost" style="flex:1" data-close>Cancelar</button><button class="btn-primary" style="flex:1" id="pl_save">Guardar</button></div>`, true);
+  b.querySelector('#pl_save').onclick = async ()=>{
+    const errBox = b.querySelector('#pl_error'); errBox.classList.add('hidden');
+    const q = id => b.querySelector('#'+id).value.trim();
+    const body = {name:q('pl_name'), description:q('pl_desc'), monthly_price:q('pl_price'), commission_rate:q('pl_comm'),
+      ai_daily_limit:q('pl_aid'), ai_monthly_limit:q('pl_aim'), vehicle_limit:q('pl_veh'), active:b.querySelector('#pl_active').checked,
+      features:[...b.querySelectorAll('.pl_feat:checked')].map(x=>x.value)};
+    if(firstError([[body.name.length>=2 ? null : 'Indique o nome do plano.', 'pl_name']], errBox, b)) return;
+    try{
+      if(code) await api(`/api/admin/plans/${code}`, {method:'PUT', body:JSON.stringify(body)});
+      else await api('/api/admin/plans', {method:'POST', body:JSON.stringify({...body, code:q('pl_code')})});
+      b.remove(); toast('Plano guardado.'); setView('billing');
+    }catch(err){ showFormError(errBox, err, {name:'pl_name', code:'pl_code', monthly_price:'pl_price', commission_rate:'pl_comm', ai_daily_limit:'pl_aid', ai_monthly_limit:'pl_aim', vehicle_limit:'pl_veh'}, b); }
+  };
+};
+window.ownerPlanModal = async (oid, name)=>{
+  let d, owners, hist;
+  try{ [d, owners, hist] = await Promise.all([api('/api/admin/plans'), api('/api/admin/owners'), api(`/api/admin/owners/${oid}/plan-history`)]); }
+  catch(err){ toast(err.message, true); return; }
+  const u = owners.find(o=>o.id===oid) || {};
+  const cur = u.plan ? u.plan.code : d.default_plan;
+  const b = modalShell(`<h3>Plano — ${esc(name)}</h3>
+    <div class="error hidden" id="op_error"></div>
+    <label class="field-label">Plano</label>
+    <select class="input" id="op_plan">${d.plans.filter(p=>p.active || p.code===cur).map(p=>`<option value="${esc(p.code)}" ${p.code===cur?'selected':''}>${esc(p.name)} — ${planPrice(p)}</option>`).join('')}</select>
+    <label class="check-line" style="margin-top:10px;"><input type="checkbox" id="op_founder" ${u.founding_partner?'checked':''}> <b>Parceiro Fundador</b></label>
+    <p class="sub">${esc(d.founder_benefit)}</p>
+    <label class="field-label">Nota (opcional)</label><input class="input" id="op_note" maxlength="300" placeholder="ex: primeira Rent-a-Car parceira em Maputo">
+    <div class="card notice" style="margin-top:10px;">Mudar o plano <b>não cria nenhuma cobrança</b>. O Dono recebe uma notificação.</div>
+    <h4 style="margin:14px 0 6px;">Histórico</h4>
+    ${hist.length ? hist.map(h=>`<div class="maint-row"><span>${esc(h.previous_plan||'—')} → ${esc(h.new_plan)}${h.founding_partner?' · Fundador':''}${h.note?' · '+esc(h.note):''} · ${esc(h.actor_name||'')}</span><span class="sub" style="margin:0;">${esc(fmtDateTime(h.created_at))}</span></div>`).join('') : '<p class="sub">Sem alterações de plano.</p>'}
+    <div style="display:flex; gap:10px; margin-top:14px;"><button class="btn-ghost" style="flex:1" data-close>Cancelar</button><button class="btn-primary" style="flex:1" id="op_save">Guardar</button></div>`);
+  b.querySelector('#op_founder').onchange = e=>{ if(e.target.checked && b.querySelector('#op_plan').value===d.default_plan && d.plans.some(p=>p.code==='profissional')) b.querySelector('#op_plan').value='profissional'; };
+  b.querySelector('#op_save').onclick = async ()=>{
+    const errBox = b.querySelector('#op_error'); errBox.classList.add('hidden');
+    try{ await api(`/api/admin/owners/${oid}/plan`, {method:'PUT', body:JSON.stringify({plan_code:b.querySelector('#op_plan').value,
+        founding_partner:b.querySelector('#op_founder').checked, note:b.querySelector('#op_note').value})});
+      b.remove(); toast('Plano atualizado.'); setView('operators'); }
+    catch(err){ showFormError(errBox, err, {note:'op_note'}, b); }
+  };
+};
+/* ---------- Dono: o meu plano ---------- */
+RENDERERS.plan = async (el)=>{
+  const d = await api('/api/owner/plan');
+  const p = d.plan || {name:'—', features:[]};
+  const ai = d.ai;
+  const aiBar = (used, limit)=> limit===null ? `<span class="sub" style="margin:0;">${used} pedidos · sem limite</span>`
+    : `<div class="usage-bar"><span style="width:${Math.min(100, limit ? used/limit*100 : 100)}%"></span></div><span class="sub" style="margin:0;">${used} de ${limit}</span>`;
+  el.innerHTML = `<div class="sectionhead"><div><h2>O meu plano</h2><p>O que a sua conta inclui na RideMatch.</p></div></div>
+    <div class="card plan-hero"><div><div class="sub" style="margin:0;">Plano atual</div>
+      <h3 style="margin:2px 0 4px; font-size:22px;">${esc(p.name)} ${d.founding_partner?'<span class="badge founder">Parceiro Fundador</span>':''}</h3>
+      <div class="sub" style="margin:0;">${esc(p.description||'')}</div></div></div>
+    ${d.all_features_unlocked ? `<div class="card notice"><b>Fase de validação:</b> todas as funcionalidades da RideMatch estão disponíveis para si, <b>sem mensalidade e sem comissões cobradas</b>. Os preços abaixo são indicativos e só se aplicarão depois de a RideMatch o comunicar com antecedência.</div>` : ''}
+    ${d.founding_partner ? `<div class="card"><h3 class="card-title">Parceiro Fundador</h3><p class="sub" style="margin:0;">${esc(d.founder_benefit)}</p></div>` : ''}
+    <div class="card"><h3 class="card-title">RideMatch AI — utilização</h3>
+      <div class="usage-grid"><div><div class="sub" style="margin:0 0 4px;">Hoje</div>${aiBar(ai.used_today, ai.daily_limit)}</div>
+      <div><div class="sub" style="margin:0 0 4px;">Este mês</div>${aiBar(ai.used_month, ai.monthly_limit)}</div></div>
+      <p class="sub">${d.ai_enabled ? 'Limites do seu plano, para manter o serviço económico.' : 'O assistente RideMatch AI ainda não está ligado nesta instalação.'}</p></div>
+    <h3 class="card-title" style="margin:18px 0 10px;">Comparar planos</h3>
+    <div class="plan-cards">${d.catalog.map(c=>`<div class="card plan-card${c.code===p.code?' current':''}">
+      <div class="plan-card-head"><b>${esc(c.name)}</b>${c.code===p.code?'<span class="badge ok">O seu plano</span>':''}</div>
+      <div class="plan-card-price">${planPrice(c)}</div>
+      <div class="sub" style="margin:0 0 10px;">Comissão futura por reserva: ${c.effective_commission_rate}% · IA: ${planLimit(c.ai_daily_limit,'pedidos/dia')}</div>
+      <ul class="plan-feats">${d.feature_list.map(([k,l])=>`<li class="${c.features.includes(k)?'yes':'no'}">${c.features.includes(k)?'✓':'—'} ${esc(l)}</li>`).join('')}</ul>
+    </div>`).join('')}</div>
+    <div class="card">
+    <p class="sub">Para mudar de plano fale com a equipa RideMatch.${d.billing_active?'':' Enquanto a faturação estiver desligada, nenhuma comissão ou mensalidade é cobrada.'}</p></div>`;
 };
 window.setBilling = async (status, confirm)=>{
   if(status!=='ativa' && !window.confirm(`Mudar o estado da faturação para "${status}"?`)) return;

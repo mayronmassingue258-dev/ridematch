@@ -64,6 +64,7 @@ trap 'stop_server; kill $MOCK_PID 2>/dev/null' EXIT
 # Fase atual: faturação desligada
 start_server nao_ativada; run billing-ui node "$HERE/billing-ui.js"
 start_server nao_ativada; run gestao-ui node "$HERE/gestao-ui.js"
+start_server nao_ativada; run planos-ui node "$HERE/planos-ui.js"
 
 # Fluxos com faturação ativa (fase futura de monetização): API completa e interfaces
 start_server ativa; run e2e-api "$PY" "$HERE/e2e.py"

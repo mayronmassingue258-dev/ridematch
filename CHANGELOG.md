@@ -1,5 +1,25 @@
 # Changelog
 
+## Planos e arquitetura comercial (Novembro 2026)
+
+Tudo preparado para a monetização futura, **sem cobrar nada e sem bloquear nenhuma funcionalidade** na fase de
+validação.
+
+- **Planos configuráveis** no Admin (*Faturação e planos*): Básico e Profissional criados por defeito, e
+  possibilidade de criar outros. Cada plano tem mensalidade futura (por defeito "a definir"), comissão futura,
+  funcionalidades incluídas, limites de IA por dia e por mês e limite de veículos. Nenhum preço fica fixo no código.
+- **Parceiros Fundadores:** o Admin marca um Dono como Fundador (passa ao Profissional sem custo), com nota e
+  histórico; o Dono recebe uma notificação. Nova coluna "Plano" na lista de Donos.
+- **"O meu plano"** para o Dono: plano atual, selo de Fundador, uso da RideMatch AI e comparação dos planos, com o
+  aviso claro de que nada é cobrado na fase de validação.
+- **Comissão por plano:** as estimativas usam a comissão individual do Dono, senão a do plano, senão a geral.
+- **Aplicação dos planos** (funcionalidades e limite de veículos por plano) só pode ser ligada com a faturação
+  **ativa**; desligar a faturação desliga-a automaticamente. Até lá, todos têm acesso a tudo.
+- **Limites de IA por plano** e registo de utilização por Dono (`ai_usage`), prontos para a RideMatch AI.
+
+**Base de dados (aditiva):** tabelas `plans`, `plan_changes`, `ai_usage`; colunas de plano em `users`
+(ver DATABASE.md). Nenhum dado existente é alterado: todos os Donos começam no Básico.
+
 ## Gestão empresarial (Novembro 2026)
 
 **Calendário da frota**

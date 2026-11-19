@@ -18,6 +18,7 @@ import os
 import re
 import unicodedata
 
+from . import ai_provider
 from .recommendation import PURPOSES, TERRAINS
 
 REQUIRED = ("purpose", "passengers", "start_date", "end_date")
@@ -318,7 +319,13 @@ def _system_prompt(today, provinces):
 
 
 def parse_ai(text, today, provinces, client=None):
-    """Interpreta com a API da Anthropic. Devolve (campos, pressupostos) ou lança uma exceção (o chamador volta às regras)."""
+    """Interpreta com a IA configurada (services/ai_provider.py: Gemini ou Claude). Devolve (campos, pressupostos)
+    ou lança uma exceção (o chamador volta às regras)."""
+    if client is None and ai_provider.provider() == "gemini":
+        res = ai_provider.generate(_system_prompt(today, provinces),
+                                   f"<pedido_do_cliente>\n{text}\n</pedido_do_cliente>",
+                                   json_schema=AI_SCHEMA, max_tokens=1200, temperature=0)
+        return _fields_from_ai(json.loads(res["text"]), text, provinces)
     if client is None:
         import anthropic  # importado só quando a IA está ativa
         client = anthropic.Anthropic(api_key=os.environ.get("ANTHROPIC_API_KEY"), timeout=20.0, max_retries=1)
@@ -336,7 +343,12 @@ def parse_ai(text, today, provinces, client=None):
     raw = next((b.text for b in response.content if getattr(b, "type", None) == "text"), None)
     if not raw:
         raise RuntimeError("IA sem texto")
-    data = json.loads(raw)
+    return _fields_from_ai(json.loads(raw), text, provinces)
+
+
+def _fields_from_ai(data, text, provinces):
+    if not isinstance(data, dict):
+        raise ValueError("resposta da IA não é um objeto")
     out, assumptions = {}, []
     for key in ("purpose", "passengers", "start_date", "end_date", "city", "destination", "cargo_kg"):
         if data.get(key) not in (None, "", 0):

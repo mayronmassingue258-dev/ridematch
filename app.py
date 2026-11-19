@@ -51,6 +51,8 @@ from services.fleet import vehicle_stats as fleet_vehicle_stats, totals as fleet
 from services.alerts import build_alerts, IDLE_DAYS as ALERT_IDLE_DAYS
 from services import reports_pdf
 from services import plans as plan_svc
+from services import ai_provider
+from services import assistant as ai_assistant
 from services.nl_parser import FIELD_LABELS as NL_FIELD_LABELS, interpret as nl_interpret
 from services.gps import (clean_position as gps_clean_position, geofence_transitions as gps_geofence_transitions,
                           parse_osmand as gps_parse_osmand,
@@ -1957,7 +1959,8 @@ ENDPOINT_PERMISSIONS = {
     "create_customer_review": "bookings.manage", "get_customer_reputation": "bookings.view",
     "create_appeal": None, "list_appeals": None,   # o próprio endpoint verifica quem pode contestar o quê
     "booking_contract": "bookings.view", "vehicle_publish_status": "vehicles.view",
-    "owner_alerts": "dashboard", "owner_plan_get": "dashboard", "report_profitability_pdf": "finance.reports", "report_bookings_pdf": "finance.reports",
+    "owner_alerts": "dashboard", "owner_plan_get": "dashboard", "owner_ai_insights": "finance.reports",
+    "owner_ai_ask": "finance.reports", "report_profitability_pdf": "finance.reports", "report_bookings_pdf": "finance.reports",
     # Fase 5 (GPS)
     "list_gps_devices": "location.view", "gps_device_diagnostics": "location.view", "create_gps_device": "vehicles.manage", "update_gps_device": "vehicles.manage",
     "gps_fleet": "location.view", "vehicle_track": "location.view", "list_geofences": "location.view",
@@ -2853,7 +2856,7 @@ def smartmatch():
 # disponibilidade vêm sempre do motor de regras acima. Sem ANTHROPIC_API_KEY usa-se o interpretador
 # de regras em português — a pesquisa nunca depende da IA.
 # ---------------------------------------------------------------------------
-AI_ENABLED = bool(os.environ.get("ANTHROPIC_API_KEY")) and os.environ.get("AI_DISABLED") != "1"
+AI_ENABLED = ai_provider.provider() is not None     # Gemini ou Claude (services/ai_provider.py)
 AI_REQUESTS_PER_HOUR = int(os.environ.get("AI_REQUESTS_PER_HOUR", "20"))    # por IP (controlo de custos)
 AI_DAILY_LIMIT = int(os.environ.get("AI_DAILY_LIMIT", "500"))               # por processo
 _ai_usage = {"day": None, "count": 0, "ips": {}}
@@ -2889,6 +2892,10 @@ def smartmatch_interpret():
     result = nl_interpret(text, provinces=PROVINCIAS, use_ai=use_ai)
     if result["ai_error"]:
         log.warning("SmartMatch IA indisponível (%s) — usado o interpretador de regras", result["ai_error"])
+    if use_ai:   # registo de custos (visitantes não têm empresa: owner_id vazio)
+        viewer = current_user()
+        record_ai_usage(get_db(), None, viewer["id"] if viewer is not None else None, "smartmatch_texto",
+                        ai_provider.provider(), ai_provider.model(), status="ok" if result["source"] == "ia" else "erro")
     return jsonify({"fields": result["fields"], "missing": result["missing"],
                     "missing_labels": [NL_FIELD_LABELS[f] for f in result["missing"]],
                     "assumptions": result["assumptions"], "understood": result["understood"],
@@ -4710,7 +4717,7 @@ def public_config():
                     "manual_payment_instructions": MANUAL_PAYMENT_INSTRUCTIONS if PAYMENT_MODE == "manual" else None,
                     "delivery_fee": DELIVERY_FEE, "deposit_days": DEPOSIT_DAYS,
                     "pending_booking_hours": PENDING_BOOKING_HOURS, "owner_response_hours": OWNER_RESPONSE_HOURS,
-                    "ai_enabled": AI_ENABLED, "traccar_enabled": bool(TRACCAR_WEBHOOK_SECRET),
+                    "ai_enabled": AI_ENABLED, "ai_provider": ai_provider.provider(), "traccar_enabled": bool(TRACCAR_WEBHOOK_SECRET),
                     "plans_enforced": plans_enforced()})
 
 
@@ -5650,6 +5657,130 @@ def owner_alerts():
     expire_stale_bookings(db)
     alerts = build_alerts(_alert_facts(db))
     return jsonify({"alerts": alerts, "count": len(alerts), "idle_days": ALERT_IDLE_DAYS})
+
+
+# ---------------------------------------------------------------------------
+# RideMatch AI — assistente de gestão. O backend calcula; a IA (Gemini/Claude) só interpreta. Sem IA, as
+# respostas vêm das regras (services/assistant.py). Cada empresa só vê os seus dados (fleet_scope).
+# ---------------------------------------------------------------------------
+def _assistant_facts(db):
+    today = datetime.date.today()
+    scope, params = fleet_scope()
+    rows, cur = _fleet_profitability(db, today - datetime.timedelta(days=29), today)
+    _r2, prev = _fleet_profitability(db, today - datetime.timedelta(days=59), today - datetime.timedelta(days=30))
+    info = {v["id"]: v for v in db.execute(f"SELECT v.id, v.price_per_day, v.tier, v.category, v.provincia FROM vehicles v "
+                                           f"WHERE 1=1 {scope}", params).fetchall()}
+    vehicles = []
+    for r in rows:
+        i = info.get(r["vehicle_id"])
+        vehicles.append({**r, "price_per_day": float(i["price_per_day"] or 0) if i else 0,
+                         "tier": i["tier"] if i else None})
+    ids = [v["vehicle_id"] for v in vehicles] or [0]
+    marks = ",".join("?" * len(ids))
+    gross_sql = "COALESCE(SUM(total_price - discount_amount + delivery_fee + COALESCE(driver_fee_amount,0)),0)"
+
+    def week(start, end):
+        r = db.execute(f"SELECT COUNT(*) c, {gross_sql} s FROM bookings WHERE vehicle_id IN ({marks}) "
+                       f"AND status IN ('confirmada','em_curso','concluida') AND created_at >= ? AND created_at < ?",
+                       ids + [start.isoformat(), end.isoformat()]).fetchone()
+        return {"bookings": r["c"], "value": round(float(r["s"] or 0), 2)}
+    tomorrow = today + datetime.timedelta(days=1)
+    in7 = (today + datetime.timedelta(days=7)).isoformat()
+    pickups = db.execute(f"SELECT COUNT(*) c FROM bookings WHERE vehicle_id IN ({marks}) AND status='confirmada' "
+                         f"AND start_date >= ? AND start_date < ?", ids + [today.isoformat(), in7]).fetchone()["c"]
+    returns = db.execute(f"SELECT COUNT(*) c FROM bookings WHERE vehicle_id IN ({marks}) AND status IN ('confirmada','em_curso') "
+                         f"AND end_date >= ? AND end_date < ?", ids + [today.isoformat(), in7]).fetchone()["c"]
+    alert_facts = _alert_facts(db)
+    alerts = build_alerts(alert_facts)
+    return {"today": today.isoformat(), "billing_active": billing_active(), "vehicles": vehicles,
+            "kpis": {"utilization": cur["utilization"], "previous_utilization": prev["utilization"], "gross": cur["gross"],
+                     "previous_gross": prev["gross"], "bookings": cur["bookings"], "costs": cur["costs"],
+                     "result": cur["result"]},
+            "week": week(today - datetime.timedelta(days=6), tomorrow),
+            "previous_week": week(today - datetime.timedelta(days=13), today - datetime.timedelta(days=6)),
+            "upcoming": {"pickups": pickups, "returns": returns},
+            "pending_requests": len(alert_facts.get("requests") or []), "alerts": alerts}
+
+
+def _market_prices(db, owner_id):
+    """Preços/dia de veículos PUBLICADOS de outros Donos, por categoria e segmento — os mesmos que qualquer visitante
+    vê na pesquisa. Só se usam agregados (mediana), nunca dados de outra empresa."""
+    market = {}
+    for r in db.execute("SELECT v.category, v.tier, v.price_per_day FROM vehicles v WHERE v.owner_id <> ? "
+                        "AND v.price_per_day > 0" + PUBLIC_VEHICLE_SQL, (owner_id or 0,)).fetchall():
+        market.setdefault((r["category"], r["tier"]), []).append(float(r["price_per_day"]))
+    return market
+
+
+def _assistant_insights(db):
+    facts = _assistant_facts(db)
+    prices = ai_assistant.price_recommendations(facts["vehicles"], _market_prices(db, fleet_owner_id()))
+    return facts, ai_assistant.weekly_summary(facts), prices
+
+
+@app.get("/api/owner/ai/insights")
+@require_roles("operador")
+@require_plan_feature("assistente_ia")
+def owner_ai_insights():
+    """Resumo da semana, recomendações de preço e alertas — regras, sem gastar a quota de IA."""
+    db = get_db()
+    expire_stale_bookings(db)
+    facts, summary, prices = _assistant_insights(db)
+    return jsonify({"summary": summary, "prices": prices, "alerts": facts["alerts"], "kpis": facts["kpis"],
+                    "ai": {**ai_provider.status(), "quota": ai_usage_status(db, fleet_owner_id())},
+                    "suggested_questions": ai_assistant.SUGGESTED_QUESTIONS})
+
+
+@app.post("/api/owner/ai/ask")
+@require_roles("operador")
+@require_plan_feature("assistente_ia")
+def owner_ai_ask():
+    data = request.get_json(force=True, silent=True) or {}
+    question = " ".join(str(data.get("question") or "").split())
+    if len(question) < 3:
+        raise ValidationError("Escreva a sua pergunta.", "question")
+    if len(question) > ai_assistant.MAX_QUESTION:
+        raise ValidationError(f"Escreva no máximo {ai_assistant.MAX_QUESTION} caracteres.", "question")
+    db = get_db()
+    oid, uid = fleet_owner_id(), g.current_user["id"]
+    expire_stale_bookings(db)
+    facts, summary, prices = _assistant_insights(db)
+    fallback = ai_assistant.fallback_answer(summary, prices)
+    quota = ai_usage_status(db, oid)
+    if not AI_ENABLED:
+        return jsonify({"answer": fallback, "source": "regras", "notice": "A RideMatch AI ainda não está ligada: "
+                        "resposta com os indicadores calculados pelo sistema.", "quota": quota})
+    if not quota["allowed"]:
+        return jsonify({"answer": fallback, "source": "regras", "notice": quota["reason"], "quota": quota})
+    try:
+        res = ai_provider.generate(ai_assistant.SYSTEM_PROMPT,
+                                   ai_assistant.build_user_prompt(ai_assistant.ai_context(facts, prices), question),
+                                   max_tokens=900, temperature=0.3)
+    except ai_provider.AIUnavailable as exc:
+        log.warning("RideMatch AI indisponível (%s) — resposta de regras", exc)
+        record_ai_usage(db, oid, uid, "assistente", ai_provider.provider(), ai_provider.model(), status="erro")
+        return jsonify({"answer": fallback, "source": "regras", "quota": ai_usage_status(db, oid),
+                        "notice": "A IA não respondeu agora; mostramos os indicadores calculados pelo sistema."})
+    record_ai_usage(db, oid, uid, "assistente", res["provider"], res["model"], res["input_tokens"], res["output_tokens"])
+    return jsonify({"answer": res["text"][:4000], "source": "ia", "provider": res["provider"],
+                    "quota": ai_usage_status(db, oid)})
+
+
+@app.get("/api/admin/ai")
+@require_roles("admin")
+def admin_ai_status():
+    """Estado da IA e consumo (pedidos e tokens) — controlo de custos."""
+    db = get_db()
+    today = datetime.date.today()
+    month = today.replace(day=1).isoformat()
+    tot = db.execute("SELECT COUNT(*) c, COALESCE(SUM(input_tokens),0) i, COALESCE(SUM(output_tokens),0) o, "
+                     "SUM(CASE WHEN status<>'ok' THEN 1 ELSE 0 END) e FROM ai_usage WHERE created_at >= ?", (month,)).fetchone()
+    day = db.execute("SELECT COUNT(*) c FROM ai_usage WHERE created_at >= ?", (today.isoformat(),)).fetchone()["c"]
+    top = db.execute("SELECT a.owner_id, u.name, COUNT(*) c FROM ai_usage a LEFT JOIN users u ON u.id=a.owner_id "
+                     "WHERE a.created_at >= ? GROUP BY a.owner_id, u.name ORDER BY c DESC LIMIT 10", (month,)).fetchall()
+    return jsonify({**ai_provider.status(), "requests_today": day, "requests_month": tot["c"],
+                    "input_tokens_month": int(tot["i"] or 0), "output_tokens_month": int(tot["o"] or 0),
+                    "errors_month": int(tot["e"] or 0), "top_owners": [row_to_dict(r) for r in top]})
 
 
 def _csv_response(filename, header, rows):

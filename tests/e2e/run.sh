@@ -21,6 +21,7 @@ mkdir -p "$E2E_OUT"
 cd "$ROOT"
 FAILED=0
 SERVER_PID=""
+EXTRA_ENV=""
 
 export PGOPTIONS="--client-min-messages=warning"
 reset_db() { psql -q "$E2E_DATABASE_URL" -c "DROP SCHEMA public CASCADE" -c "CREATE SCHEMA public" >/dev/null; }
@@ -30,7 +31,7 @@ start_server() {   # $1 = estado da faturação para este cenário
   stop_server
   if port_busy; then echo "A porta $PORT já está ocupada por outro servidor — pare-o ou defina E2E_PORT."; exit 2; fi
   reset_db
-  DATABASE_URL="$E2E_DATABASE_URL" RIDEMATCH_ENV=development SEED_DEMO_DATA=1 PAYMENT_MODE=simulado \
+  env $EXTRA_ENV DATABASE_URL="$E2E_DATABASE_URL" RIDEMATCH_ENV=development SEED_DEMO_DATA=1 PAYMENT_MODE=simulado \
     ADMIN_PATH=admin TRACCAR_WEBHOOK_SECRET=segredo-traccar-ui-123 GOOGLE_CLIENT_ID=test-client.apps.googleusercontent.com \
     GOOGLE_TOKENINFO_URL=http://127.0.0.1:5098/tokeninfo PORT="$PORT" "$PY" -W ignore app.py >"$E2E_OUT/server.log" 2>&1 &
   SERVER_PID=$!
@@ -59,12 +60,17 @@ run() {  # $1 = nome, resto = comando
 
 "$PY" "$HERE/mockgoogle.py" >/dev/null 2>&1 &
 MOCK_PID=$!
-trap 'stop_server; kill $MOCK_PID 2>/dev/null' EXIT
+"$PY" "$HERE/mockgemini.py" >/dev/null 2>&1 &
+MOCK_AI_PID=$!
+trap 'stop_server; kill $MOCK_PID $MOCK_AI_PID 2>/dev/null' EXIT
 
 # Fase atual: faturação desligada
 start_server nao_ativada; run billing-ui node "$HERE/billing-ui.js"
 start_server nao_ativada; run gestao-ui node "$HERE/gestao-ui.js"
 start_server nao_ativada; run planos-ui node "$HERE/planos-ui.js"
+EXTRA_ENV="GEMINI_API_KEY=chave-de-teste GEMINI_API_URL=http://127.0.0.1:5097/v1beta"
+start_server nao_ativada; run ai-ui node "$HERE/ai-ui.js"
+EXTRA_ENV=""
 
 # Fluxos com faturação ativa (fase futura de monetização): API completa e interfaces
 start_server ativa; run e2e-api "$PY" "$HERE/e2e.py"

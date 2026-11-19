@@ -1,5 +1,17 @@
 # Changelog
 
+## RideMatch AI — assistente de gestão (Novembro 2026)
+
+- Novo menu **RideMatch AI** para o Dono: resumo da semana, **recomendações de preço** (mediana de veículos
+  semelhantes publicados + ocupação dos últimos 30 dias, com botão "Aplicar") e **perguntas** sobre a frota.
+- O backend calcula todos os números; a IA só explica e recomenda, com instruções para nunca inventar valores.
+  A IA recebe apenas os dados da frota de quem pergunta, sem dados pessoais de clientes.
+- **Camada de fornecedores** (`services/ai_provider.py`): **Google Gemini** (por defeito, nível gratuito) ou
+  Claude, escolhidos por variáveis de ambiente. A pesquisa por texto do SmartMatch também passa a usar o Gemini.
+- Sem chave, sem quota ou com falha do fornecedor, o assistente responde com os indicadores calculados pelo sistema.
+- Limites de IA por plano (Básico 5/dia, Profissional 30/dia, configuráveis) e registo de uso; o Admin vê pedidos,
+  tokens e falhas em *Faturação e planos*.
+
 ## Planos e arquitetura comercial (Novembro 2026)
 
 Tudo preparado para a monetização futura, **sem cobrar nada e sem bloquear nenhuma funcionalidade** na fase de

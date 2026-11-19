@@ -38,13 +38,32 @@ destino, motorista, malas, carga, terreno, orçamento, caixa automática), mostr
 para confirmar, e o formulário fica preenchido. Se faltar algo obrigatório, os campos em falta ficam assinalados;
 se estiver completo, a pesquisa corre logo — sempre com o mesmo validador e o mesmo motor de regras.
 
-- **Sem `ANTHROPIC_API_KEY`:** interpretação por regras em português (`services/nl_parser.py`) — funciona sempre.
-- **Com `ANTHROPIC_API_KEY`:** a API da Anthropic (`AI_MODEL`, por defeito `claude-opus-5-5`, esforço baixo, saída
-  JSON com esquema fixo) interpreta o texto; o que a IA deixar vazio é completado pelas regras. Qualquer falha,
-  recusa ou limite atingido volta às regras sem erro para o cliente. A IA nunca vê o catálogo nem escolhe
-  veículos, preços ou disponibilidade, e o texto do cliente é tratado como dados (não como instruções).
+- **Sem chave de IA:** interpretação por regras em português (`services/nl_parser.py`) — funciona sempre.
+- **Com IA** (Gemini ou Claude, ver abaixo): a IA interpreta o texto em JSON; o que deixar vazio é completado pelas
+  regras. Qualquer falha, recusa ou limite atingido volta às regras sem erro para o cliente. A IA nunca vê o
+  catálogo nem escolhe veículos, preços ou disponibilidade, e o texto do cliente é tratado como dados.
 - **Custos:** `AI_REQUESTS_PER_HOUR` por IP (20) e `AI_DAILY_LIMIT` por processo (500). O texto do pedido não é
   guardado; em `smartmatch_requests` fica só a origem (`texto-ia` / `texto-regras`) e os critérios.
+
+## RideMatch AI — assistente de gestão
+
+Menu *RideMatch AI* do Dono: resumo da semana, recomendações de preço (comparação com a mediana de veículos
+publicados semelhantes e com a ocupação dos últimos 30 dias, com botão "Aplicar") e perguntas em linguagem
+natural. **O backend calcula; a IA só interpreta** (`services/assistant.py`) — sem IA, as respostas vêm das regras.
+A IA recebe só os números da frota de quem pergunta, sem nomes, telefones ou emails de clientes.
+
+**Fornecedores** (`services/ai_provider.py`, configurados só por variáveis de ambiente no servidor):
+
+| Variável | Para quê |
+|---|---|
+| `GEMINI_API_KEY` | Chave do Google AI Studio (aistudio.google.com → *Get API key*). Tem um nível gratuito com limites. |
+| `GEMINI_MODEL` | Modelo do Gemini (por defeito `gemini-2.5-flash`). |
+| `ANTHROPIC_API_KEY` / `AI_MODEL` | Alternativa: Claude (pago por utilização). |
+| `AI_PROVIDER` | `gemini` ou `anthropic`; vazio = Gemini se houver a chave, senão Claude. |
+| `AI_DISABLED=1` | Desliga a IA sem afetar o resto da plataforma. |
+
+Limites por plano (pedidos por dia e por mês, em *Faturação e planos*) e registo de cada pedido em `ai_usage`
+(fornecedor, modelo, tokens, estado); o Admin vê o consumo no mesmo ecrã.
 
 ## RideMatch Owner — gestão para Donos
 

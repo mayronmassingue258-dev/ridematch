@@ -70,6 +70,7 @@ start_server nao_ativada; run gestao-ui node "$HERE/gestao-ui.js"
 start_server nao_ativada; run planos-ui node "$HERE/planos-ui.js"
 EXTRA_ENV="GEMINI_API_KEY=chave-de-teste GEMINI_API_URL=http://127.0.0.1:5097/v1beta"
 start_server nao_ativada; run ai-ui node "$HERE/ai-ui.js"
+start_server nao_ativada; run fase4-ui node "$HERE/fase4-ui.js"
 EXTRA_ENV=""
 
 # Fluxos com faturação ativa (fase futura de monetização): API completa e interfaces

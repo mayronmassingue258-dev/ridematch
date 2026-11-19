@@ -53,6 +53,7 @@ from services import reports_pdf
 from services import plans as plan_svc
 from services import ai_provider
 from services import assistant as ai_assistant
+from services import listing_help
 from services.nl_parser import FIELD_LABELS as NL_FIELD_LABELS, interpret as nl_interpret
 from services.gps import (clean_position as gps_clean_position, geofence_transitions as gps_geofence_transitions,
                           parse_osmand as gps_parse_osmand,
@@ -1960,7 +1961,9 @@ ENDPOINT_PERMISSIONS = {
     "create_appeal": None, "list_appeals": None,   # o próprio endpoint verifica quem pode contestar o quê
     "booking_contract": "bookings.view", "vehicle_publish_status": "vehicles.view",
     "owner_alerts": "dashboard", "owner_plan_get": "dashboard", "owner_ai_insights": "finance.reports",
-    "owner_ai_ask": "finance.reports", "report_profitability_pdf": "finance.reports", "report_bookings_pdf": "finance.reports",
+    "owner_ai_ask": "finance.reports", "booking_document_pdf": "bookings.view",
+    "vehicle_inspection_history": "vehicles.view", "listing_help_endpoint": "vehicles.manage",
+    "vehicle_import_template": "vehicles.manage", "vehicle_import": "vehicles.manage", "report_profitability_pdf": "finance.reports", "report_bookings_pdf": "finance.reports",
     # Fase 5 (GPS)
     "list_gps_devices": "location.view", "gps_device_diagnostics": "location.view", "create_gps_device": "vehicles.manage", "update_gps_device": "vehicles.manage",
     "gps_fleet": "location.view", "vehicle_track": "location.view", "list_geofences": "location.view",
@@ -6633,6 +6636,280 @@ def operation_summary(db, booking_id):
         if ent["fuel_level"] in levels and dev["fuel_level"] in levels:
             summary["fuel_change"] = levels.index(dev["fuel_level"]) - levels.index(ent["fuel_level"])
     return summary
+
+
+CUSTOMER_RESPONSE_LABELS = {"confirmada": "Confirmada pelo cliente", "contestada": "Contestada pelo cliente"}
+
+
+def _inspection_photo_path(url):
+    """/uploads/inspections/<ficheiro> → caminho no disco (só ficheiros dessa pasta)."""
+    name = os.path.basename(str(url or ""))
+    path = os.path.join(UPLOAD_FOLDER, name)
+    return path if name and os.path.isfile(path) else None
+
+
+@app.get("/api/bookings/<int:bid>/document.pdf")
+@require_roles("cliente", "admin", "operador")
+def booking_document_pdf(bid):
+    """Documento da reserva em PDF: contrato aceite + inspeções (com fotos) + comparação entrega/devolução.
+    O PDF não dá validade jurídica por si só — a nota legal do contrato vai no documento."""
+    db = get_db()
+    booking, err = _booking_for_viewer(db, bid)
+    if err:
+        return err
+    ensure_contract_template(db)
+    fields, b = contract_fields(db, bid)
+    t = current_contract_template(db, b["contract_version"])
+    accepted = (f"Contrato (versão {t['version']}) aceite por {fields['cliente_nome']} em {fmt_dt_pt(b['contract_accepted_at'])}."
+                if b["contract_accepted_at"] else f"Contrato (versão {t['version']}) ainda não aceite pelo cliente.")
+    inspections = []
+    for r in db.execute("SELECT * FROM inspections WHERE booking_id=? ORDER BY id ASC", (bid,)).fetchall():
+        try:
+            acc = json.loads(r["accessories"] or "[]")
+        except ValueError:
+            acc = []
+        try:
+            photos = json.loads(r["photos"] or "[]")
+        except ValueError:
+            photos = []
+        inspections.append({
+            "label": "Entrega do veículo" if r["type"] == "entrega" else "Devolução do veículo",
+            "created_at": fmt_dt_pt(r["created_at"]), "odometer": r["odometer"], "fuel": FUEL_LEVELS.get(r["fuel_level"]),
+            "accessories": [ACCESSORIES[a] for a in acc if a in ACCESSORIES], "damages": r["damages"], "notes": r["notes"],
+            "customer_response": (CUSTOMER_RESPONSE_LABELS.get(r["customer_response"], r["customer_response"])
+                                  + (f": {r['customer_note']}" if r["customer_note"] else "")) if r["customer_response"] else None,
+            "photo_paths": [x for x in (_inspection_photo_path(u) for u in photos[:12]) if x]})
+    pdf = reports_pdf.booking_document_pdf(
+        fields["contrato_numero"], fields["dono_nome"], datetime.date.fromisoformat(str(b["start_date"])[:10]),
+        datetime.date.fromisoformat(str(b["end_date"])[:10]), t["title"], render_contract(t["body"], fields),
+        CONTRACT_LEGAL_NOTE, accepted, operation_summary(db, bid), inspections)
+    log_action(g.current_user["id"], "documento_reserva_pdf", f"reserva id={bid}")
+    return _pdf_response(f"reserva_{fields['contrato_numero']}.pdf", pdf)
+
+
+def fmt_dt_pt(value):
+    s = str(value or "")
+    m = re.match(r"(\d{4})-(\d{2})-(\d{2})(?:[ T](\d{2}):(\d{2}))?", s)
+    if not m:
+        return s or "—"
+    out = f"{m.group(3)}/{m.group(2)}/{m.group(1)}"
+    return out + (f" {m.group(4)}:{m.group(5)}" if m.group(4) else "")
+
+
+@app.get("/api/vehicles/<int:vid>/inspections")
+@require_roles("admin", "operador")
+def vehicle_inspection_history(vid):
+    """Histórico de inspeções de um veículo (todas as reservas), com km, combustível, danos e resposta do cliente."""
+    db = get_db()
+    vehicle, err = fleet_vehicle(db, vid)
+    if err:
+        return err
+    rows = db.execute("SELECT i.*, b.start_date, b.end_date, b.status AS booking_status FROM inspections i "
+                      "JOIN bookings b ON b.id=i.booking_id WHERE b.vehicle_id=? ORDER BY i.id DESC LIMIT 200", (vid,)).fetchall()
+    out = []
+    for r in rows:
+        try:
+            photos = json.loads(r["photos"] or "[]")
+        except ValueError:
+            photos = []
+        out.append({"id": r["id"], "booking_id": r["booking_id"], "type": r["type"], "created_at": r["created_at"],
+                    "start_date": r["start_date"], "end_date": r["end_date"], "odometer": r["odometer"],
+                    "fuel": FUEL_LEVELS.get(r["fuel_level"]), "damages": r["damages"], "notes": r["notes"],
+                    "customer_response": r["customer_response"], "customer_note": r["customer_note"],
+                    "photos": photos})
+    with_damage = sum(1 for x in out if x["damages"])
+    contested = sum(1 for x in out if x["customer_response"] == "contestada")
+    return jsonify({"vehicle": {"id": vehicle["id"], "name": vehicle["name"], "marca": vehicle["marca"],
+                                "plate": vehicle["plate"], "odometer_km": vehicle["odometer_km"]},
+                    "inspections": out, "with_damage": with_damage, "contested": contested})
+
+
+@app.post("/api/owner/ai/listing-help")
+@require_roles("admin", "operador")
+def listing_help_endpoint():
+    """Ajuda na publicação: dicas do que falta, categoria sugerida e descrição (IA, ou modelo base sem IA)."""
+    data = request.get_json(force=True, silent=True) or {}
+    db = get_db()
+    photo_count = None
+    if data.get("vehicle_id"):
+        vehicle, err = fleet_vehicle(db, int(data["vehicle_id"]))
+        if err:
+            return err
+        photo_count = db.execute("SELECT COUNT(*) c FROM vehicle_photos WHERE vehicle_id=?", (vehicle["id"],)).fetchone()["c"]
+    fields = {k: data.get(k) for k in ("marca", "name", "year", "category", "seats", "doors", "transmission", "fuel_type",
+                                       "traction", "cilindrada", "color", "air_conditioning", "luggage_capacity",
+                                       "cargo_capacity_kg", "with_driver", "location", "provincia", "description")}
+    fields = {k: (clean_text(str(v), 1000) if isinstance(v, str) else v) for k, v in fields.items()}
+    if not (fields.get("name") and fields.get("marca")):
+        raise ValidationError("Preencha pelo menos a marca e o modelo para gerar a descrição.", "name")
+    cat, cat_reason = listing_help.suggest_category(fields)
+    out = {"tips": listing_help.completeness(fields, photo_count),
+           "category_suggestion": {"category": cat, "label": listing_help.CATEGORY_LABELS[cat], "reason": cat_reason} if cat else None}
+    want_text = data.get("generate", True)
+    if not want_text:
+        return jsonify(out)
+    user = g.current_user
+    oid = fleet_owner_id() if user["role"] == "operador" else None
+    quota = ai_usage_status(db, oid) if oid else {"allowed": True}
+    if AI_ENABLED and quota["allowed"]:
+        try:
+            res = ai_provider.generate(listing_help.SYSTEM_PROMPT, listing_help.ai_user_prompt(fields), max_tokens=500,
+                                       temperature=0.5)
+            text = listing_help.clean_ai_description(res["text"])
+            record_ai_usage(db, oid, user["id"], "anuncio", res["provider"], res["model"], res["input_tokens"],
+                            res["output_tokens"], "ok" if text else "erro")
+            if text:
+                return jsonify({**out, "description": text, "source": "ia",
+                                "quota": ai_usage_status(db, oid) if oid else None})
+        except ai_provider.AIUnavailable as exc:
+            log.warning("Ajuda na publicação sem IA (%s)", exc)
+            record_ai_usage(db, oid, user["id"], "anuncio", ai_provider.provider(), ai_provider.model(), status="erro")
+    notice = None
+    if AI_ENABLED and not quota["allowed"]:
+        notice = quota["reason"]
+    elif not AI_ENABLED:
+        notice = "Descrição base criada com os dados do formulário (a IA não está ligada). Reveja e complete."
+    return jsonify({**out, "description": listing_help.template_description(fields), "source": "modelo", "notice": notice})
+
+
+# --- Importação de veículos em massa (CSV) ---------------------------------
+IMPORT_COLUMNS = [("marca", "marca", "Toyota"), ("modelo", "name", "Corolla"), ("matricula", "plate", "AAB-123-MP"),
+                  ("categoria", "category", "sedan"), ("cor", "color", "Branco"), ("tracao", "traction", "2wd"),
+                  ("transmissao", "transmission", "automatica"), ("combustivel", "fuel_type", "gasolina"),
+                  ("cilindrada", "cilindrada", "1.8"), ("lugares", "seats", "5"), ("portas", "doors", "4"),
+                  ("ano", "year", "2019"), ("preco_dia", "price_per_day", "3500"), ("provincia", "provincia", "Maputo Cidade"),
+                  ("local", "location", "Sommerschield, Maputo"), ("malas", "luggage_capacity", "2"),
+                  ("carga_kg", "cargo_capacity_kg", ""), ("com_motorista", "with_driver", "nao"),
+                  ("preco_motorista_dia", "driver_fee_per_day", ""),
+                  ("descricao", "description", "Corolla automático, limpo e revisto. Não é permitido fumar.")]
+IMPORT_MAX_ROWS = 200
+
+
+def _norm_key(v):
+    import unicodedata
+    v = unicodedata.normalize("NFKD", str(v or "")).encode("ascii", "ignore").decode().lower().strip()
+    return re.sub(r"[^a-z0-9]+", "_", v).strip("_")
+
+
+_IMPORT_CHOICES = {
+    "category": {**{_norm_key(c): c for c in VALID_CATEGORIES}, **{_norm_key(l): c for c, l in listing_help.CATEGORY_LABELS.items()},
+                 "pick_up": "pickup", "camiao": "camiao", "carrinha": "carrinha"},
+    "traction": {"4x4": "4x4", "4wd": "4x4", "2wd": "2wd", "4x2": "2wd", "sem_tracao": "sem_tracao", "nenhuma": "sem_tracao"},
+    "transmission": {"manual": "manual", "automatica": "automatica", "automatico": "automatica", "auto": "automatica"},
+    "fuel_type": {"gasolina": "gasolina", "diesel": "diesel", "gasoleo": "diesel", "eletrico": "eletrico",
+                  "hibrido": "hibrido"},
+    "color": {_norm_key(c): c for c in VALID_COLORS},
+}
+
+
+def _import_row(raw):
+    """Linha do CSV (cabeçalhos em português) → payload do formulário de veículo."""
+    data = {}
+    for col, field, _ex in IMPORT_COLUMNS:
+        val = (raw.get(col) or "").strip()
+        if field in _IMPORT_CHOICES and val:
+            val = _IMPORT_CHOICES[field].get(_norm_key(val), val)
+        if field == "with_driver":
+            val = 1 if _norm_key(val) in ("sim", "s", "1", "yes") else 0
+        if field == "provincia" and val:
+            val = next((pv for pv in PROVINCIAS if _norm_key(pv) == _norm_key(val)), val)
+        if field in ("price_per_day", "driver_fee_per_day") and isinstance(val, str):
+            val = val.replace(" ", "").replace(",", ".")
+        data[field] = val if val != "" else None
+    return data
+
+
+@app.get("/api/vehicles/import-template.csv")
+@require_roles("admin", "operador")
+def vehicle_import_template():
+    return _csv_response("modelo_importacao_veiculos.csv", [c for c, _f, _e in IMPORT_COLUMNS],
+                         [[e for _c, _f, e in IMPORT_COLUMNS]])
+
+
+@app.post("/api/vehicles/import")
+@require_roles("admin", "operador")
+def vehicle_import():
+    """Importa veículos de um CSV. confirm=0: só valida e mostra o resultado; confirm=1: cria os válidos.
+    Os veículos importados ficam por publicar até terem fotos (a revisão automática de sempre)."""
+    import csv
+    import io
+    f = request.files.get("file")
+    if not f or not f.filename:
+        raise ValidationError("Escolha o ficheiro CSV.", "file")
+    raw = f.read()
+    if len(raw) > 2 * 1024 * 1024:
+        raise ValidationError("O ficheiro tem mais de 2 MB.", "file")
+    try:
+        text = raw.decode("utf-8-sig")
+    except UnicodeDecodeError:
+        text = raw.decode("latin-1")
+    first = text.splitlines()[0] if text.strip() else ""
+    delim = ";" if first.count(";") >= first.count(",") else ","
+    reader = csv.DictReader(io.StringIO(text), delimiter=delim)
+    reader.fieldnames = [_norm_key(h) for h in (reader.fieldnames or [])]
+    needed = {"marca", "modelo", "matricula", "preco_dia"}
+    if not needed.issubset(set(reader.fieldnames)):
+        raise ValidationError("O CSV tem de ter os cabeçalhos do modelo (descarregue o modelo e preencha-o).", "file")
+    rows = list(reader)
+    if not rows:
+        raise ValidationError("O ficheiro não tem veículos.", "file")
+    if len(rows) > IMPORT_MAX_ROWS:
+        raise ValidationError(f"Importe no máximo {IMPORT_MAX_ROWS} veículos de cada vez.", "file")
+    confirm = request.form.get("confirm") == "1"
+    db = get_db()
+    user = g.current_user
+    owner_id = fleet_owner_id() if user["role"] == "operador" else user["id"]
+    if user["role"] == "operador" and not owner_is_verified(db, owner_id):
+        return jsonify({"error": "Complete primeiro o seu cadastro em Perfil / Cadastro antes de registar veículos."}), 403
+    labels = {f: c for c, f, _e in IMPORT_COLUMNS}
+    results, seen, valid = [], set(), []
+    for i, r in enumerate(rows, start=2):
+        payload = _import_row(r)
+        item = {"line": i, "name": f"{payload.get('marca') or ''} {payload.get('name') or ''}".strip(), "plate": payload.get("plate")}
+        try:
+            clean = validate_vehicle_payload(payload)
+            plate = v_document("matricula", payload.get("plate"), "plate")
+            item["plate"] = plate
+            if plate in seen:
+                raise ValidationError("Matrícula repetida neste ficheiro.", "plate")
+            if db.execute("SELECT 1 FROM vehicles WHERE plate=?", (plate,)).fetchone():
+                raise ValidationError("Já existe um veículo registado com esta matrícula.", "plate")
+            seen.add(plate)
+            clean.update({"plate": plate, "owner_id": owner_id, "approval_status": "pending",
+                          "approval_reason": f"Falta: envie pelo menos {MIN_VEHICLE_PHOTOS} fotos reais (tem 0)"})
+            valid.append(clean)
+            item["ok"] = True
+        except ValidationError as exc:
+            msg = exc.message if hasattr(exc, "message") else str(exc)
+            accepted = {"category": VALID_CATEGORIES, "color": VALID_COLORS, "traction": VALID_TRACTIONS,
+                        "transmission": ("manual", "automatica"), "fuel_type": ("gasolina", "diesel", "eletrico", "hibrido"),
+                        "provincia": PROVINCIAS}.get(getattr(exc, "field", None))
+            if accepted:
+                msg += " Valores aceites: " + ", ".join(accepted) + "."
+            item.update(ok=False, error=msg, column=labels.get(getattr(exc, "field", None)))
+        results.append(item)
+    if plans_enforced() and user["role"] == "operador":
+        _, plan = owner_plan(db, owner_id)
+        limit = plan and plan.get("vehicle_limit")
+        have = db.execute("SELECT COUNT(*) c FROM vehicles WHERE owner_id=?", (owner_id,)).fetchone()["c"]
+        if limit and have + len(valid) > limit:
+            return jsonify({"error": f"O plano {plan['name']} permite até {limit} veículos (tem {have}).",
+                            "upgrade_required": True}), 403
+    created = 0
+    if confirm and valid:
+        for clean in valid:
+            cols = list(clean)
+            cur = db.execute(f"INSERT INTO vehicles ({','.join(cols)}) VALUES ({','.join('?' * len(cols))})",
+                             [clean[c] for c in cols])
+            clean["id"] = cur.lastrowid
+        db.commit()
+        created = len(valid)
+        log_action(user["id"], "veiculos_importados", f"{created} veículo(s) por CSV")
+        notify_team(owner_id, "Veículos importados",
+                    f"{created} veículo(s) importado(s). Envie pelo menos {MIN_VEHICLE_PHOTOS} fotos de cada um para "
+                    f"os publicar (Veículos → O que falta).", "info", roles=("admin_empresa", "gestor_frota"))
+    return jsonify({"rows": results, "valid": len(valid), "invalid": len(results) - len(valid), "created": created,
+                    "confirmed": confirm})
 
 
 @app.get("/api/contract-template")

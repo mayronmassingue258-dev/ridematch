@@ -627,6 +627,17 @@
   .insp-notes{ font-size:13px; margin-top:6px; }
   .cal-cell.busy.pendente{ background:repeating-linear-gradient(45deg, var(--azure-500), var(--azure-500) 3px, #9DB8FF 3px, #9DB8FF 6px); }
   .cal-cell.blocked{ background:repeating-linear-gradient(45deg, var(--text-soft), var(--text-soft) 2px, var(--surface-2) 2px, var(--surface-2) 6px); }
+/* experiência avançada */
+.desc-label-row{ display:flex; justify-content:space-between; align-items:flex-end; gap:8px; }
+.ai-hint{ margin-top:8px; background:var(--surface-2); border-radius:10px; padding:10px 12px; font-size:12.5px; }
+.ai-hint ul{ margin:6px 0 0; padding-left:18px; }
+.insp-list{ display:flex; flex-direction:column; gap:10px; margin-top:10px; max-height:60vh; overflow:auto; }
+.insp-item{ border:1px solid var(--border); border-radius:12px; padding:10px 12px; }
+.insp-head{ display:flex; justify-content:space-between; gap:8px; flex-wrap:wrap; font-size:13px; }
+.insp-facts{ display:flex; gap:12px; flex-wrap:wrap; align-items:center; font-size:12.5px; margin:6px 0; }
+.insp-damage{ font-size:12.5px; color:var(--danger); }
+.insp-photos{ display:flex; gap:6px; flex-wrap:wrap; margin-top:6px; }
+.insp-photos img{ width:72px; height:54px; object-fit:cover; border-radius:6px; border:1px solid var(--border); }
 /* RideMatch AI */
 .ai-grid{ display:grid; grid-template-columns:1fr 1.2fr; gap:14px; }
 @media (max-width:900px){ .ai-grid{ grid-template-columns:1fr; } }
@@ -2967,6 +2978,15 @@ window.deleteExpense = async (id)=>{
   try{ await api(`/api/owner/expenses/${id}`, {method:'DELETE'}); toast('Despesa apagada.'); setView('profitability'); }
   catch(err){ toast(err.message, true); }
 };
+window.downloadFile = async (url, fallbackName)=>{
+  try{
+    const res = await fetch(url, {headers:{'Authorization':'Bearer '+state.token}});
+    if(!res.ok){ const d = await res.json().catch(()=>({})); throw new Error(d.error||'Não foi possível gerar o ficheiro.'); }
+    const blob = await res.blob();
+    const name = (res.headers.get('Content-Disposition')||'').match(/filename="([^"]+)"/)?.[1] || fallbackName;
+    const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name; document.body.appendChild(a); a.click(); a.remove();
+  }catch(err){ toast(err.message, true); }
+};
 window.downloadCsv = async (kind, qs, ext='csv')=>{
   try{
     const res = await fetch(`/api/owner/reports/${kind}.${ext}?${qs}`, {headers:{'Authorization':'Bearer '+state.token}});
@@ -3009,7 +3029,7 @@ RENDERERS.vehicles = async (el)=>{
   el.innerHTML = `
   <div class="sectionhead">
     <div><h2>Frota de veículos</h2><p>${vehicles.length} veículos registados.</p></div>
-    ${can('vehicles.manage') ? `<button class="btn-primary" id="addVehicleBtn">+ Adicionar veículo</button>` : ''}
+    ${can('vehicles.manage') ? `<div style="display:flex; gap:8px; flex-wrap:wrap;"><button class="btn-ghost" onclick="openImportVehicles()">Importar CSV</button><button class="btn-primary" id="addVehicleBtn">+ Adicionar veículo</button></div>` : ''}
   </div>
   ${!isAdmin && vehicles.some(v=>v.approval_status!=='approved' || !v.cover_photo) ? `<div class="card notice">${IC.alert}
     <b>${vehicles.filter(v=>v.approval_status!=='approved' || !v.cover_photo).length} veículo(s) ainda não aparecem aos clientes.</b>
@@ -3032,6 +3052,7 @@ RENDERERS.vehicles = async (el)=>{
         ${can('location.share') ? `<button class="btn-mini" onclick="openShareLocation(${v.id}, '${jsAttrEscape(v.name)}')">${IC.pin}GPS</button>` : ''}
         ${can('vehicles.manage') ? `<button class="btn-mini" onclick="openBlocks(${v.id}, '${jsAttrEscape(v.name)}')">Datas</button>
           <button class="btn-mini" onclick="openVehicleDocs(${v.id}, '${jsAttrEscape(v.name)}')">Documentos</button>` : ''}
+        ${can('vehicles.view') || isAdmin ? `<button class="btn-mini" onclick="openInspectionHistory(${v.id})">Inspeções</button>` : ''}
         ${isAdmin && v.approval_status!=='approved' ? `<button class="btn-mini solid-ok" onclick="approveVehicle(${v.id})">Aprovar</button>` : ''}
         ${isAdmin && v.approval_status!=='rejected' ? `<button class="btn-mini danger" onclick="rejectVehiclePrompt(${v.id})">Rejeitar</button>` : ''}
       </td>
@@ -3244,8 +3265,10 @@ function openAddVehicle(existing){
     <div class="row-2">
       <div><label class="field-label">Ar condicionado</label><select class="input" id="v_ac"><option value="1" ${v.air_conditioning?'selected':''}>Sim</option><option value="0" ${!v.air_conditioning?'selected':''}>Não</option></select></div>
     </div>
-    <label class="field-label">Descrição <span style="font-weight:400;">(mín. 20 caracteres)</span></label>
+    <div class="desc-label-row"><label class="field-label">Descrição <span style="font-weight:400;">(mín. 20 caracteres)</span></label>
+      <button type="button" class="btn-mini solid-primary" id="v_ai_desc">✨ Escrever com IA</button></div>
     <textarea class="input" id="v_desc" rows="3" maxlength="1000" placeholder="Estado do carro, extras (GPS, cadeira de bebé…), regras (ex: não fumar)">${escapeHtml(v.description||'')}</textarea>
+    <div id="v_ai_box"></div>
     ${isEdit ? '' : `<div class="sub" style="margin-top:10px;">Depois de guardar, envie pelo menos 3 fotos reais. Se estiver tudo conforme, o anúncio é publicado automaticamente.</div>`}
     <div id="v_error" class="auth-error hidden" style="margin-top:10px;"></div>
     <div style="display:flex; gap:10px; margin-top:20px;">
@@ -3260,6 +3283,30 @@ function openAddVehicle(existing){
   backdrop.querySelector('#v_fuel').addEventListener('change', syncFuel); syncFuel();
   backdrop.querySelector('#v_with_driver').onchange = (e)=> backdrop.querySelector('#v_driver_fee_wrap').classList.toggle('hidden', e.target.value!=='1');
   backdrop.querySelector('#v_cancel').onclick = ()=> backdrop.remove();
+  backdrop.querySelector('#v_ai_desc').onclick = async ()=>{
+    const q = id => backdrop.querySelector(id).value;
+    const marca = q('#v_marca')==='Outra' ? q('#v_marca_other').trim() : q('#v_marca');
+    const btn = backdrop.querySelector('#v_ai_desc'), box = backdrop.querySelector('#v_ai_box');
+    if(!marca || !q('#v_name').trim()){ box.innerHTML = '<div class="ai-hint">Preencha primeiro a marca e o modelo.</div>'; return; }
+    btn.disabled = true; btn.textContent = 'A escrever…';
+    try{
+      const r = await api('/api/owner/ai/listing-help', {method:'POST', body:JSON.stringify({
+        vehicle_id: isEdit ? v.id : null, marca, name:q('#v_name').trim(), year:q('#v_year'), category:q('#v_cat'), seats:q('#v_seats'),
+        doors:q('#v_doors'), transmission:q('#v_trans'), fuel_type:q('#v_fuel'), traction:q('#v_traction'), cilindrada:q('#v_cilindrada'),
+        color:q('#v_color'), air_conditioning:q('#v_ac'), luggage_capacity:q('#v_luggage'), cargo_capacity_kg:q('#v_cargo'),
+        with_driver:q('#v_with_driver'), location:q('#v_location'), provincia:q('#v_provincia'), description:q('#v_desc')})});
+      const prev = q('#v_desc');
+      backdrop.querySelector('#v_desc').value = r.description;
+      box.innerHTML = `<div class="ai-hint"><div class="ai-src">${r.source==='ia'?'Descrição escrita pela RideMatch AI':'Descrição base com os seus dados'} — reveja antes de guardar</div>
+        ${r.notice?`<div>${esc(r.notice)}</div>`:''}
+        ${r.category_suggestion?`<div style="margin-top:6px;"><b>Categoria:</b> ${esc(r.category_suggestion.reason)} <button type="button" class="btn-mini" id="v_ai_cat">Usar ${esc(r.category_suggestion.label)}</button></div>`:''}
+        ${r.tips.length?`<ul>${r.tips.map(t=>`<li>${esc(t)}</li>`).join('')}</ul>`:''}
+        ${prev.trim()?'<button type="button" class="btn-mini" id="v_ai_undo">Repor o meu texto</button>':''}</div>`;
+      const undo = box.querySelector('#v_ai_undo'); if(undo) undo.onclick = ()=>{ backdrop.querySelector('#v_desc').value = prev; undo.remove(); };
+      const useCat = box.querySelector('#v_ai_cat'); if(useCat) useCat.onclick = ()=>{ backdrop.querySelector('#v_cat').value = r.category_suggestion.category; useCat.replaceWith('✓'); };
+    }catch(err){ box.innerHTML = `<div class="ai-hint">${esc(err.message)}</div>`; }
+    finally{ btn.disabled = false; btn.textContent = '✨ Escrever com IA'; }
+  };
   backdrop.querySelector('#v_save').onclick = async ()=>{
     const errBox = backdrop.querySelector('#v_error');
     errBox.classList.add('hidden');
@@ -4043,10 +4090,65 @@ window.openContract = async (bid)=>{
     <div class="op-grid">${opColumn('Entrega', op.delivery)}${opColumn('Devolução', op['return'])}</div>
     ${extra.length?`<p style="font-size:13px; margin-top:8px;"><b>Comparação:</b> ${esc(extra.join(' · '))}</p>`:''}
     <p class="sub">${esc(k.legal_note)}</p>
-    <div style="display:flex; gap:10px; margin-top:12px;"><button class="btn-ghost" style="flex:1" data-close>Fechar</button><button class="btn-primary" style="flex:1" id="ct_print">Imprimir / PDF</button></div>`, true);
+    <div style="display:flex; gap:10px; margin-top:12px;"><button class="btn-ghost" style="flex:1" data-close>Fechar</button><button class="btn-ghost" style="flex:1" id="ct_print">Imprimir texto</button><button class="btn-primary" style="flex:1.4" id="ct_pdf">Documento PDF (com inspeções e fotos)</button></div>`, true);
   b.querySelector('#ct_print').onclick = ()=> printText(k.number, k.text);
+  b.querySelector('#ct_pdf').onclick = ()=> downloadFile(`/api/bookings/${bid}/document.pdf`, `reserva_${k.number}.pdf`);
 };
 
+/* ---------- histórico de inspeções do veículo ---------- */
+window.openInspectionHistory = async (vid)=>{
+  let d; try{ d = await api(`/api/vehicles/${vid}/inspections`); }catch(err){ toast(err.message, true); return; }
+  const v = d.vehicle;
+  const resp = {confirmada:['ok','Confirmada pelo cliente'], contestada:['danger','Contestada pelo cliente']};
+  modalShell(`<h3>Inspeções — ${esc((v.marca? v.marca+' ':'')+v.name)} <span class="mono" style="font-size:13px;">${esc(v.plate)}</span></h3>
+    <div class="sub">${d.inspections.length} inspeção(ões) · ${d.with_damage} com danos registados · ${d.contested} contestada(s)${v.odometer_km?` · conta-quilómetros: ${money(v.odometer_km)} km`:''}</div>
+    ${d.inspections.length ? `<div class="insp-list">${d.inspections.map(i=>`<div class="insp-item">
+      <div class="insp-head"><b>${i.type==='entrega'?'Entrega':'Devolução'}</b> · reserva #${i.booking_id} (${fmtDate(i.start_date)} → ${fmtDate(i.end_date)})
+        <span class="sub" style="margin:0;">${esc(fmtDateTime(i.created_at))}</span></div>
+      <div class="insp-facts"><span>${i.odometer!=null?money(i.odometer)+' km':'— km'}</span><span>Combustível: ${esc(i.fuel||'—')}</span>
+        ${i.customer_response?`<span class="badge ${resp[i.customer_response]?.[0]||'neutral'}">${resp[i.customer_response]?.[1]||esc(i.customer_response)}</span>`:'<span class="badge neutral">Sem resposta do cliente</span>'}</div>
+      ${i.damages?`<div class="insp-damage"><b>Danos:</b> ${esc(i.damages)}</div>`:''}
+      ${i.notes?`<div style="font-size:12.5px;"><b>Notas:</b> ${esc(i.notes)}</div>`:''}
+      ${i.customer_note?`<div style="font-size:12.5px;"><b>Cliente:</b> ${esc(i.customer_note)}</div>`:''}
+      ${i.photos.length?`<div class="insp-photos">${i.photos.slice(0,8).map(u=>`<a href="${esc(u)}" target="_blank" rel="noopener"><img src="${esc(u)}" alt="Foto da inspeção" loading="lazy"></a>`).join('')}</div>`:''}
+    </div>`).join('')}</div>` : '<div class="empty">Ainda não há inspeções registadas para este veículo.</div>'}
+    <div style="margin-top:14px;"><button class="btn-ghost" style="width:100%" data-close>Fechar</button></div>`, true);
+};
+/* ---------- importação de veículos (CSV) ---------- */
+window.openImportVehicles = ()=>{
+  const b = modalShell(`<h3>Importar veículos (CSV)</h3>
+    <div class="sub">Para registar vários veículos de uma vez. 1) Descarregue o modelo e preencha uma linha por veículo (Excel: guardar como CSV). 2) Escolha o ficheiro: primeiro verificamos tudo e só depois confirma.</div>
+    <button class="btn-ghost" id="im_tpl" style="margin-top:8px;">Descarregar modelo CSV</button>
+    <label class="field-label">Ficheiro CSV</label><input class="input" type="file" id="im_file" accept=".csv,text/csv">
+    <div id="im_error" class="auth-error hidden" style="margin-top:10px;"></div>
+    <div id="im_result"></div>
+    <p class="sub">Os veículos importados ficam <b>por publicar</b> até enviar pelo menos 3 fotos de cada um (Veículos → O que falta).</p>
+    <div style="display:flex; gap:10px; margin-top:12px;"><button class="btn-ghost" style="flex:1" data-close>Fechar</button><button class="btn-primary" style="flex:1" id="im_check">Verificar ficheiro</button></div>`, true);
+  b.querySelector('#im_tpl').onclick = ()=> downloadFile('/api/vehicles/import-template.csv', 'modelo_importacao_veiculos.csv');
+  const send = async (confirm)=>{
+    const errBox = b.querySelector('#im_error'); errBox.classList.add('hidden');
+    const f = b.querySelector('#im_file').files[0];
+    if(firstError([[f ? null : 'Escolha o ficheiro CSV.', 'im_file']], errBox, b)) return;
+    const fd = new FormData(); fd.append('file', f); fd.append('confirm', confirm ? '1' : '0');
+    const btn = b.querySelector('#im_check'); btn.disabled = true;
+    try{
+      const res = await fetch('/api/vehicles/import', {method:'POST', headers:{'Authorization':'Bearer '+state.token}, body:fd});
+      const r = await res.json();
+      if(!res.ok) throw Object.assign(new Error(r.error||'Erro na importação.'), {field:r.field});
+      if(r.confirmed){ b.remove(); toast(`${r.created} veículo(s) importado(s). Falta enviar as fotos.`); setView('vehicles'); return; }
+      b.querySelector('#im_result').innerHTML = `<div class="card" style="margin-top:12px;"><b>${r.valid} veículo(s) prontos a importar</b>${r.invalid?` · <span style="color:var(--danger);">${r.invalid} com erros (não serão importados)</span>`:''}
+        <div class="table-scroll" style="margin-top:8px;"><table><thead><tr><th>Linha</th><th>Veículo</th><th>Matrícula</th><th>Resultado</th></tr></thead><tbody>
+        ${r.rows.map(x=>`<tr><td>${x.line}</td><td>${esc(x.name||'—')}</td><td class="mono">${esc(x.plate||'—')}</td>
+          <td>${x.ok?'<span class="badge ok">OK</span>':`<span class="badge danger">Erro</span> ${x.column?`<b>${esc(x.column)}:</b> `:''}${esc(x.error)}`}</td></tr>`).join('')}
+        </tbody></table></div></div>`;
+      btn.textContent = r.valid ? `Importar ${r.valid} veículo(s)` : 'Verificar ficheiro';
+      btn.onclick = r.valid ? ()=> send(true) : ()=> send(false);
+    }catch(err){ showFormError(errBox, err, {file:'im_file'}, b); }
+    finally{ btn.disabled = false; }
+  };
+  b.querySelector('#im_check').onclick = ()=> send(false);
+  b.querySelector('#im_file').onchange = ()=>{ const btn = b.querySelector('#im_check'); btn.textContent='Verificar ficheiro'; btn.onclick = ()=> send(false); b.querySelector('#im_result').innerHTML=''; };
+};
 /* ---------- documentos do veículo ---------- */
 window.openVehicleDocs = async (vid, vname)=>{
   const b = modalShell(`<h3>Documentos — ${esc(vname)}</h3>

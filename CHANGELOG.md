@@ -1,5 +1,18 @@
 # Changelog
 
+## Experiência avançada (Novembro 2026)
+
+- **Documento da reserva em PDF:** contrato aceite + inspeções de entrega e devolução (com fotos) + comparação
+  (km percorridos, combustível, acessórios em falta). Disponível para o cliente, o Dono e o Admin, no ecrã do
+  contrato. A nota sobre a validade jurídica vai no documento — gerar um PDF não lhe dá validade por si só.
+- **Histórico de inspeções por veículo** (todas as reservas): km, combustível, danos, fotos e resposta do cliente.
+- **Ajuda na publicação:** botão "✨ Escrever com IA" no formulário do veículo — descrição criada só com os dados
+  preenchidos (Gemini/Claude; sem IA, uma descrição base), sugestão de categoria e dicas do que falta.
+  Usa a quota de IA do plano.
+- **Importação de veículos por CSV** (modelo descarregável, cabeçalhos em português): verifica todas as linhas
+  antes de criar, mostra o erro por coluna e os valores aceites; os veículos importados ficam por publicar até
+  terem fotos.
+
 ## RideMatch AI — assistente de gestão (Novembro 2026)
 
 - Novo menu **RideMatch AI** para o Dono: resumo da semana, **recomendações de preço** (mediana de veículos

@@ -157,3 +157,92 @@ def bookings_pdf(owner_name, period_from, period_to, bookings, status_labels):
                         [18 * mm, 50 * mm, 26 * mm, 50 * mm, 45 * mm, 20 * mm, 26 * mm, 32 * mm], right_cols=(7,)))
     doc.build(story, onFirstPage=footer, onLaterPages=footer)
     return buf.getvalue()
+
+
+def _esc(s):
+    return (str(s or "")).replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+
+
+def _photo_grid(paths, cols=4, width=62 * mm):
+    """Fotos da inspeção em grelha (as que não abrirem são ignoradas)."""
+    from reportlab.lib.utils import ImageReader
+    cells = []
+    for p in paths:
+        try:
+            iw, ih = ImageReader(p).getSize()
+            h = min(width * ih / iw, 48 * mm)
+            img = Image(p, width=h * iw / ih, height=h)
+            cells.append(img)
+        except Exception:  # noqa: BLE001 — ficheiro em falta ou formato não suportado
+            continue
+    if not cells:
+        return None
+    rows = [cells[i:i + cols] + [""] * (cols - len(cells[i:i + cols])) for i in range(0, len(cells), cols)]
+    t = Table(rows, colWidths=[width + 4 * mm] * cols)
+    t.setStyle(TableStyle([("VALIGN", (0, 0), (-1, -1), "TOP"), ("BOTTOMPADDING", (0, 0), (-1, -1), 6)]))
+    return t
+
+
+def booking_document_pdf(number, owner_name, period_from, period_to, contract_title, contract_text, legal_note,
+                         accepted, operation, inspections):
+    """Documento da reserva: contrato aceite + inspeções de entrega/devolução (com fotos) + comparação.
+    inspections: [{label, created_at, odometer, fuel, accessories, damages, notes, customer_response, photo_paths}]"""
+    from reportlab.lib.pagesizes import A4 as PORTRAIT
+    buf = io.BytesIO()
+    st = _styles()
+    st["body"] = ParagraphStyle("b", parent=st["sub"], fontSize=9, textColor=colors.black, leading=12.5)
+    st["h2"] = ParagraphStyle("h2", parent=st["title"], fontSize=12.5, spaceBefore=8, spaceAfter=4)
+    title = f"Reserva {number}"
+
+    def footer(canvas, doc):
+        canvas.saveState()
+        canvas.setFont("Helvetica", 7)
+        canvas.setFillColor(SOFT)
+        canvas.drawString(15 * mm, 9 * mm, f"RideMatch · {title} · gerado a {datetime.date.today().strftime('%d/%m/%Y')}")
+        canvas.drawRightString(doc.pagesize[0] - 15 * mm, 9 * mm, f"Página {doc.page}")
+        canvas.restoreState()
+    doc = SimpleDocTemplate(buf, pagesize=PORTRAIT, leftMargin=15 * mm, rightMargin=15 * mm, topMargin=12 * mm,
+                            bottomMargin=16 * mm, title=title, author="RideMatch")
+    global_width = PORTRAIT[0] - 30 * mm
+    story = _header(st, f"{_esc(contract_title)} — {number}", owner_name, period_from, period_to)
+    story.append(Paragraph(_esc(accepted), st["sub"]))
+    story.append(Spacer(1, 4 * mm))
+    for para in (contract_text or "").split("\n"):
+        story.append(Paragraph(_esc(para) if para.strip() else "&nbsp;", st["body"]))
+    story.append(Spacer(1, 3 * mm))
+    story.append(Paragraph(_esc(legal_note), st["note"]))
+
+    story.append(Paragraph("Inspeções do veículo", st["h2"]))
+    if not inspections:
+        story.append(Paragraph("Ainda não há inspeções registadas para esta reserva.", st["body"]))
+    for ins in inspections:
+        story.append(Paragraph(f"<b>{_esc(ins['label'])}</b> · {_esc(ins['created_at'])}", st["body"]))
+        rows = [["Quilometragem", f"{ins['odometer']:,} km".replace(",", " ") if ins.get("odometer") is not None else "—"],
+                ["Combustível", ins.get("fuel") or "—"],
+                ["Acessórios presentes", ", ".join(ins.get("accessories") or []) or "—"],
+                ["Danos registados", ins.get("damages") or "Nenhum"],
+                ["Observações", ins.get("notes") or "—"],
+                ["Confirmação do cliente", ins.get("customer_response") or "Ainda sem resposta"]]
+        t = Table([[Paragraph(f"<b>{_esc(a)}</b>", st["cell"]), Paragraph(_esc(b), st["cell"])] for a, b in rows],
+                  colWidths=[45 * mm, global_width - 45 * mm])
+        t.setStyle(TableStyle([("LINEBELOW", (0, 0), (-1, -1), 0.3, LINE), ("VALIGN", (0, 0), (-1, -1), "TOP"),
+                               ("BACKGROUND", (0, 0), (0, -1), ZEBRA)]))
+        story.append(t)
+        grid = _photo_grid(ins.get("photo_paths") or [], cols=3, width=(global_width / 3) - 6 * mm)
+        if grid:
+            story.append(Spacer(1, 2 * mm))
+            story.append(grid)
+        story.append(Spacer(1, 4 * mm))
+    if operation and operation.get("delivery") and operation.get("return"):
+        story.append(Paragraph("Comparação entrega / devolução", st["h2"]))
+        fuel = operation.get("fuel_change")
+        fuel_txt = "igual" if fuel == 0 else ("—" if fuel is None else (f"{abs(fuel)} nível(is) {'acima' if fuel > 0 else 'abaixo'}"))
+        rows = [["Quilómetros percorridos", f"{operation['km_driven']:,} km".replace(",", " ") if operation.get("km_driven") is not None else "—"],
+                ["Combustível na devolução", fuel_txt],
+                ["Acessórios em falta", ", ".join(operation.get("missing_accessories") or []) or "Nenhum"]]
+        t = Table([[Paragraph(f"<b>{_esc(a)}</b>", st["cell"]), Paragraph(_esc(b), st["cell"])] for a, b in rows],
+                  colWidths=[45 * mm, global_width - 45 * mm])
+        t.setStyle(TableStyle([("LINEBELOW", (0, 0), (-1, -1), 0.3, LINE), ("BACKGROUND", (0, 0), (0, -1), ZEBRA)]))
+        story.append(t)
+    doc.build(story, onFirstPage=footer, onLaterPages=footer)
+    return buf.getvalue()

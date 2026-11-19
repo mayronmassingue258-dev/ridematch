@@ -1,5 +1,28 @@
 # Changelog
 
+## Gestão empresarial (Novembro 2026)
+
+**Calendário da frota**
+- Vistas **mês, semana e dia**. A semana mostra levantamentos e devoluções por veículo; o dia lista os
+  levantamentos, devoluções e veículos livres, com o cliente e o contacto.
+- **Conflitos** detetados no servidor: reservas sobrepostas, reserva em dias bloqueados e veículo em manutenção
+  com reserva ativa — aparecem como aviso no topo do calendário.
+
+**Painel com indicadores reais**
+- Ocupação dos últimos 30 dias (com a tendência face aos 30 dias anteriores), receita registada/bruta,
+  disponíveis hoje e em viagem, pedidos à espera.
+- **Alertas** calculados com dados reais: pedidos à espera há horas, veículo parado há 14+ dias, queda de
+  ocupação, cancelamentos pelo Dono ou pelos clientes, avaliações negativas sem resposta, documentos a expirar e
+  manutenção nos próximos 7 dias — cada um com um botão para resolver.
+
+**Relatórios em PDF**
+- "Relatório PDF" (rentabilidade) e "Reservas (PDF)" na página de rentabilidade, com os mesmos números do ecrã
+  e do CSV. A comissão aparece como estimativa enquanto a faturação estiver desligada.
+
+**Técnico:** novos `services/alerts.py` e `services/reports_pdf.py`; dependência `reportlab`; endpoints
+`/api/owner/alerts`, `/api/owner/reports/profitability.pdf` e `/bookings.pdf` com permissões verificadas no
+servidor (cada empresa só vê os seus dados). Sem alterações à base de dados.
+
 ## Fase de validação — sem cobranças e selo real (Novembro 2026)
 
 **Faturação global (desligada por defeito)**

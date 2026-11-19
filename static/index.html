@@ -193,7 +193,21 @@
   .cal-cell{width:22px; height:26px;}
   .cal-cell.busy{background:var(--azure-500);}
   .cal-cell.busy.concluida{background:var(--text-soft);}
-  .cal-nav{display:flex; align-items:center; gap:10px;}
+  .cal-nav{display:flex; align-items:center; gap:10px; flex-wrap:wrap;}
+  .cal-nav .seg{width:auto; display:inline-flex;} .cal-nav .seg button{white-space:nowrap; padding:6px 12px; flex:0 0 auto;}
+  .kpi .trend{font-style:normal; font-size:12px; font-weight:700; margin-left:4px; color:var(--text-soft);} .kpi .trend.up{color:var(--ok);} .kpi .trend.down{color:var(--danger);}
+  .alerts-card{margin-bottom:18px;} .alerts-card.ok{font-size:13.5px;} .alert-row{align-items:flex-start; gap:12px;} .alert-row .btn-mini{white-space:nowrap;}
+  .cal-day-head{cursor:pointer;} .cal-day-head.today{color:var(--azure-600); font-weight:800;}
+  .cal-week{min-width:760px; width:100%;} .cal-week td{vertical-align:top; padding:3px; min-width:92px;} .cal-week th span{font-weight:700; font-size:13px;}
+  .cal-slot{border-radius:6px; padding:5px 6px; font-size:11.5px; line-height:1.3; font-weight:600; background:var(--surface-2);}
+  .cal-slot span{font-weight:500; opacity:.85;} .cal-slot.busy{background:var(--azure-500); color:#fff;} .cal-slot.busy.pendente{background:var(--warn-bg); color:var(--warn);}
+  .cal-slot.busy.concluida{background:var(--surface-2); color:var(--text-soft);} .cal-slot.blocked{background:repeating-linear-gradient(45deg,var(--surface-2),var(--surface-2) 6px,var(--border) 6px,var(--border) 12px); color:var(--text-soft);}
+  .cal-slot.ret{background:transparent; border:1px dashed var(--border); color:var(--text-soft);}
+  .cal-conflicts{margin:6px 0 0 18px; font-size:13px;} .cal-day-events{font-size:13px; margin-top:4px; line-height:1.5;}
+  .cal-legend{margin-top:12px; font-size:12.5px; color:var(--text-soft); display:flex; flex-wrap:wrap; gap:6px 14px; align-items:center;}
+  .cal-dot{display:inline-block; width:10px; height:10px; border-radius:3px; margin-right:5px; vertical-align:-1px;}
+  .cal-dot.busy{background:var(--azure-500);} .cal-dot.busy.pendente{background:var(--warn);} .cal-dot.busy.concluida{background:var(--text-soft);}
+  .cal-dot.blocked{background:repeating-linear-gradient(45deg,var(--border),var(--border) 2px,var(--surface-2) 2px,var(--surface-2) 4px);}
   .cal-nav button{background:var(--surface-2); border-radius:8px; width:30px; height:30px; font-weight:700;}
   .maint-row{display:flex; justify-content:space-between; align-items:center; padding:12px 0; border-bottom:1px solid var(--border); gap:10px; flex-wrap:wrap;}
   .maint-row:last-child{border-bottom:none;}
@@ -1516,7 +1530,7 @@ async function setView(view){
   state.view = view;
   setActiveNav(view);
   if(window.__viewRefreshTimer){ clearInterval(window.__viewRefreshTimer); window.__viewRefreshTimer = null; }
-  const titles = {smartmatch:"Encontrar veículo", dashboard:"Painel", profitability:"Rentabilidade", overview:"Visão geral", vehicles:"Frota de veículos", bookings:"Reservas", calendar:"Calendário de ocupação", maintenance:"Manutenção da frota", customers:"Clientes", operators:"Donos", payouts:"Levantamentos", wallet:"A minha carteira", fines:"Multas & infrações", payments:"Pagamentos", coupons:"Cupões & descontos", messages:"Mensagens", emails:"Registo de emails", reviews:"Avaliações", location:"Localização da frota", security:"Segurança & auditoria", docrules:"Regras de documentos", team:"Equipa da empresa", billing:"Faturação e planos", verifications:"Verificação de documentos", appeals:"Contestações", contract:"Modelo de contrato", browse:"Veículos disponíveis", mybookings:"Minhas reservas", myfines:"Minhas multas", profile:"Perfil"};
+  const titles = {smartmatch:"Encontrar veículo", dashboard:"Painel", profitability:"Rentabilidade", overview:"Visão geral", vehicles:"Frota de veículos", bookings:"Reservas", calendar:"Calendário da frota", maintenance:"Manutenção da frota", customers:"Clientes", operators:"Donos", payouts:"Levantamentos", wallet:"A minha carteira", fines:"Multas & infrações", payments:"Pagamentos", coupons:"Cupões & descontos", messages:"Mensagens", emails:"Registo de emails", reviews:"Avaliações", location:"Localização da frota", security:"Segurança & auditoria", docrules:"Regras de documentos", team:"Equipa da empresa", billing:"Faturação e planos", verifications:"Verificação de documentos", appeals:"Contestações", contract:"Modelo de contrato", browse:"Veículos disponíveis", mybookings:"Minhas reservas", myfines:"Minhas multas", profile:"Perfil"};
   if(isDriver()) titles.bookings = "As minhas viagens";
   if(isTeamMember()) titles.profile = "O meu perfil";
   const pt = document.getElementById('pageTitle'); if(pt) pt.textContent = titles[view]||"";
@@ -2783,8 +2797,11 @@ RENDERERS.profile = async (el)=>{
 /* ================= ADMIN / OPERADOR ================= */
 /* ================= OWNER — Painel ================= */
 RENDERERS.dashboard = async (el)=>{
-  const dsh = await api('/api/owner/dashboard');
+  const [dsh, al] = await Promise.all([api('/api/owner/dashboard'), api('/api/owner/alerts').catch(()=>({alerts:[]}))]);
   const v = dsh.vehicles;
+  const k = dsh.last_30_days;
+  const trend = (cur, prev)=> cur==null || prev==null ? '' : cur>prev ? `<em class="trend up">▲ ${Math.round(cur-prev)} pts</em>` : cur<prev ? `<em class="trend down">▼ ${Math.round(prev-cur)} pts</em>` : '<em class="trend">=</em>';
+  const sevTone = {alta:'danger', media:'warn', info:'neutral'}, sevLabel = {alta:'Urgente', media:'Atenção', info:'Info'};
   const bookingRow = (b, when)=> `<div class="maint-row"><div><b>${esc(b.vehicle_name)}</b> <span class="sub" style="margin:0;">${esc(b.plate)}</span><br>
       <span style="font-size:13px;">${esc(b.customer_name)}${b.customer_phone? ' · '+esc(b.customer_phone) : ''}</span></div>
       <div style="text-align:right;"><b>${when}</b><br><span class="sub" style="margin:0;">${fmtPeriod(b.start_date, b.end_date).replace(/<br>.*/,'')}</span></div></div>`;
@@ -2792,11 +2809,17 @@ RENDERERS.dashboard = async (el)=>{
   <div class="sectionhead"><div><h2>Olá, ${esc(state.user.name.split(' ')[0])}</h2><p>Resumo da sua frota hoje.</p></div>
     ${can('vehicles.view') ? `<button class="btn-primary" onclick="setView('vehicles')">Gerir veículos</button>` : ''}</div>
   <div class="kpis">
-    <div class="kpi"><b>${v.available_today}</b><span>Disponíveis hoje · de ${v.total} veículos</span></div>
-    <div class="kpi"><b>${v.on_trip}</b><span>Em viagem agora</span></div>
+    ${k ? `<div class="kpi"><b>${k.utilization==null ? '—' : Math.round(k.utilization)+'%'} ${trend(k.utilization, k.previous_utilization)}</b><span>Ocupação nos últimos 30 dias${k.previous_utilization!=null ? ` (antes: ${Math.round(k.previous_utilization)}%)` : ''}</span></div>
+      <div class="kpi blue"><b>MT ${money(k.gross)}</b><span>${dsh.billing_active ? 'Receita bruta' : 'Receita registada'} nos últimos 30 dias · ${k.bookings} reserva${k.bookings===1?'':'s'}</span></div>` : ''}
+    <div class="kpi"><b>${v.available_today}</b><span>Disponíveis hoje · ${v.on_trip} em viagem · ${v.total} veículos</span></div>
     <div class="kpi"><b>${dsh.requests.length}</b><span>Pedidos à espera da sua resposta</span></div>
-    ${dsh.can_see_income ? `<div class="kpi blue"><b>MT ${money(dsh.income_month)}</b><span>${dsh.billing_active ? 'Recebido este mês (líquido)' : 'Receita registada este mês (paga diretamente a si)'}</span></div>` : ''}
   </div>
+  ${al.alerts.length ? `<div class="card alerts-card"><h3 class="card-title">Alertas <span class="badge ${al.alerts.some(a=>a.severity==='alta')?'danger':'warn'}">${al.alerts.length}</span></h3>
+    ${al.alerts.slice(0, 8).map(a=>`<div class="maint-row alert-row"><div><span class="badge ${sevTone[a.severity]}">${sevLabel[a.severity]}</span> <b>${esc(a.title)}</b>
+      <div style="font-size:13px; margin-top:3px;">${esc(a.message)}</div></div>
+      ${a.action && (a.action.view!=='profitability' || can('finance.reports')) ? `<button class="btn-mini" onclick="setView('${a.action.view}')">${esc(a.action.label)}</button>` : ''}</div>`).join('')}
+    ${al.alerts.length>8 ? `<p class="sub">E mais ${al.alerts.length-8} alertas.</p>` : ''}</div>`
+    : `<div class="card alerts-card ok"><b>${IC.check} Sem alertas.</b> <span class="sub" style="display:inline; margin:0;">Pedidos, documentos, manutenção e ocupação estão em dia.</span></div>`}
   ${v.pending_approval ? `<div class="card notice">${IC.alert} ${v.pending_approval} veículo${v.pending_approval===1?'':'s'} ainda não publicado${v.pending_approval===1?'':'s'} — veja o que falta em <a href="#" onclick="setView('vehicles'); return false;">Veículos</a>.</div>` : ''}
   <div class="dash-grid">
     <div class="card"><h3 class="card-title">Pedidos à espera de resposta</h3>
@@ -2851,7 +2874,9 @@ RENDERERS.profitability = async (el)=>{
   <div class="card">
     <div class="card-head"><h3 class="card-title">Por veículo</h3>
       <div style="display:flex; gap:6px; flex-wrap:wrap;"><button class="btn-mini" onclick="downloadCsv('profitability', '${qs}')">Exportar CSV</button>
-      <button class="btn-mini" onclick="downloadCsv('bookings', '${qs}')">Reservas (CSV)</button></div></div>
+      <button class="btn-mini" onclick="downloadCsv('bookings', '${qs}')">Reservas (CSV)</button>
+      <button class="btn-mini solid-primary" onclick="downloadCsv('profitability', '${qs}', 'pdf')">Relatório PDF</button>
+      <button class="btn-mini" onclick="downloadCsv('bookings', '${qs}', 'pdf')">Reservas (PDF)</button></div></div>
     ${p.vehicles.length ? `<table><thead><tr><th>Veículo</th><th>Utilização</th><th>Dias alugados</th><th>Reservas</th><th>Receita bruta</th><th>${p.billing_active ? 'Comissão' : 'Comissão estimada<br><span style="font-weight:500;">(não cobrada)</span>'}</th><th>Líquido</th><th>Despesas</th><th>Resultado</th></tr></thead><tbody>
       ${p.vehicles.map(r=>`<tr><td><b>${esc((r.marca?r.marca+' ':'')+r.name)}</b><br><span class="sub" style="margin:0;">${esc(r.plate)}${r.blocked_days?` · ${r.blocked_days} dia(s) bloqueado(s)`:''}</span></td>
         <td><div class="util"><div class="util-bar"><i style="width:${Math.min(100, r.utilization||0)}%"></i></div><span>${pct(r.utilization)}</span></div></td>
@@ -2906,12 +2931,12 @@ window.deleteExpense = async (id)=>{
   try{ await api(`/api/owner/expenses/${id}`, {method:'DELETE'}); toast('Despesa apagada.'); setView('profitability'); }
   catch(err){ toast(err.message, true); }
 };
-window.downloadCsv = async (kind, qs)=>{
+window.downloadCsv = async (kind, qs, ext='csv')=>{
   try{
-    const res = await fetch(`/api/owner/reports/${kind}.csv?${qs}`, {headers:{'Authorization':'Bearer '+state.token}});
+    const res = await fetch(`/api/owner/reports/${kind}.${ext}?${qs}`, {headers:{'Authorization':'Bearer '+state.token}});
     if(!res.ok){ const d = await res.json().catch(()=>({})); throw new Error(d.error||'Não foi possível gerar o relatório.'); }
     const blob = await res.blob();
-    const name = (res.headers.get('Content-Disposition')||'').match(/filename="([^"]+)"/)?.[1] || `${kind}.csv`;
+    const name = (res.headers.get('Content-Disposition')||'').match(/filename="([^"]+)"/)?.[1] || `${kind}.${ext}`;
     const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name; document.body.appendChild(a); a.click(); a.remove();
   }catch(err){ toast(err.message, true); }
 };
@@ -3352,57 +3377,130 @@ window.deleteVehiclePhoto = async (vid, pid)=>{
   catch(err){ toast(err.message, true); }
 };
 
-/* ================= CALENDÁRIO DE OCUPAÇÃO ================= */
+/* ================= CALENDÁRIO DA FROTA (mês · semana · dia) ================= */
 window.__calMonth = null;
+window.__calView = window.__calView || 'month';
+window.__calDate = window.__calDate || null;          // dia de referência para semana/dia (AAAA-MM-DD)
+const calIso = (dt)=> localIso(dt);
+const calParse = (iso)=>{ const [y,m,d] = iso.split('-').map(Number); return new Date(y, m-1, d); };
+const calAdd = (iso, n)=>{ const t = calParse(iso); t.setDate(t.getDate()+n); return calIso(t); };
+const calMonday = (iso)=>{ const t = calParse(iso); const wd = (t.getDay()+6)%7; t.setDate(t.getDate()-wd); return calIso(t); };
+// reserva ocupa de start_date (inclusive) até end_date (exclusive): o dia da devolução fica livre para outro levantamento
+const calBookingOn = (v, iso)=> (v.bookings||[]).find(b=> b.start_date <= iso && iso < b.end_date);
+const calBlockOn = (v, iso)=> (v.blocks||[]).find(x=> x.start_date <= iso && x.end_date >= iso);
+const CONFLICT_LABEL = {reservas_sobrepostas:'Reservas sobrepostas', reserva_em_bloqueio:'Reserva em dias bloqueados', manutencao_com_reserva:'Reserva confirmada com o veículo em manutenção'};
+function calCellClass(b){ return !b ? '' : b.status==='concluida' ? 'busy concluida' : b.status==='pendente' ? 'busy pendente' : 'busy'; }
+function calBookingLabel(b){ return b.status==='pendente' ? 'Pedido por confirmar' : (STATUS_LABEL[b.status]||b.status); }
+
 RENDERERS.calendar = async (el)=>{
-  const month = window.__calMonth || new Date().toISOString().slice(0,7);
-  window.__calMonth = month;
-  const data = await api(`/api/calendar?month=${month}`);
-  const [y,m] = month.split('-').map(Number);
-  const monthLabel = new Date(y, m-1, 1).toLocaleDateString('pt-PT', {month:'long', year:'numeric'});
-  const days = Array.from({length:data.days_in_month}, (_,i)=>i+1);
-
-  function occupiedBy(vehicleBookings, day){
-    const iso = `${month}-${String(day).padStart(2,'0')}`;
-    return vehicleBookings.find(b => b.start_date <= iso && b.end_date >= iso);
+  const view = window.__calView;
+  const today = calIso(new Date());
+  const ref = window.__calDate || today;
+  let url, title;
+  if(view==='month'){
+    const month = window.__calMonth || today.slice(0,7); window.__calMonth = month;
+    url = `/api/calendar?month=${month}`;
+    const [y,m] = month.split('-').map(Number);
+    title = new Date(y, m-1, 1).toLocaleDateString('pt-PT', {month:'long', year:'numeric'});
+  } else if(view==='week'){
+    const mon = calMonday(ref); url = `/api/calendar?from=${mon}&to=${calAdd(mon,6)}`;
+    title = `semana de ${fmtDate(mon)} a ${fmtDate(calAdd(mon,6))}`;
+  } else {
+    url = `/api/calendar?from=${ref}&to=${ref}`;
+    title = calParse(ref).toLocaleDateString('pt-PT', {weekday:'long', day:'numeric', month:'long', year:'numeric'});
   }
-
+  const data = await api(url);
+  const conflicts = data.conflicts || [];
   el.innerHTML = `
   <div class="sectionhead">
-    <div><h2>Calendário de ocupação</h2><p style="text-transform:capitalize;">${monthLabel}</p></div>
+    <div><h2>Calendário da frota</h2><p>${esc(title.charAt(0).toUpperCase() + title.slice(1))}</p></div>
     <div class="cal-nav">
-      <button id="calPrev">‹</button>
+      <div class="seg" id="calViews">${[['month','Mês'],['week','Semana'],['day','Dia']].map(([k,l])=>`<button type="button" data-v="${k}" class="${k===view?'active':''}">${l}</button>`).join('')}</div>
+      <button id="calPrev" aria-label="Anterior">‹</button>
       <button id="calToday" class="btn-ghost" style="width:auto;padding:6px 12px;">Hoje</button>
-      <button id="calNext">›</button>
+      <button id="calNext" aria-label="Seguinte">›</button>
     </div>
   </div>
-  <div class="card cal-wrap">
-    <table class="cal-table">
-      <thead><tr><th style="text-align:left; position:sticky; left:0; background:var(--surface-2);">Veículo</th>${days.map(d=>`<th>${d}</th>`).join('')}</tr></thead>
-      <tbody>${data.vehicles.map(v=>`<tr><td class="veh-name">${escapeHtml(v.name)}<br><span class="mono" style="font-weight:400; color:var(--text-soft); font-size:10.5px;">${esc(v.plate)}</span></td>
-        ${days.map(d=>{
-          const iso = `${month}-${String(d).padStart(2,'0')}`;
-          const bl = (v.blocks||[]).find(x=> x.start_date <= iso && x.end_date >= iso);
-          if(bl) return `<td><div class="cal-cell blocked" title="${esc('Bloqueado — '+(BLOCK_REASON_LABEL[bl.reason]||bl.reason)+(bl.notes?': '+bl.notes:''))}"></div></td>`;
-          const b = occupiedBy(v.bookings, d);
-          const cls = !b ? '' : b.status==='concluida' ? 'busy concluida' : b.status==='pendente' ? 'busy pendente' : 'busy';
-          const label = b ? (b.status==='pendente' && b.owner_decision==='aguarda' ? 'Pedido a aguardar a sua resposta' : (STATUS_LABEL[b.status]||b.status)) : '';
-          return `<td><div class="cal-cell ${cls}" title="${b? esc(b.customer_name+' — '+label) : ''}"></div></td>`;
-        }).join('')}
-      </tr>`).join('')}</tbody>
-    </table>
-  </div>
-  <p style="margin-top:12px; font-size:12.5px; color:var(--text-soft);"><span style="display:inline-block;width:10px;height:10px;background:var(--azure-500);border-radius:3px;margin-right:6px;"></span>Confirmada/Em curso &nbsp;&nbsp;<span style="display:inline-block;width:10px;height:10px;background:var(--text-soft);border-radius:3px;margin-right:6px;"></span>Concluída &nbsp;&nbsp;<span class="cal-cell pendente busy" style="display:inline-block;width:10px;height:10px;border-radius:3px;margin-right:6px;"></span>Por pagar / pedido &nbsp;&nbsp;<span class="cal-cell blocked" style="display:inline-block;width:10px;height:10px;border-radius:3px;margin-right:6px;"></span>Bloqueado</p>`;
-
-  function shiftMonth(delta){
-    const d = new Date(y, m-1+delta, 1);
-    window.__calMonth = d.toISOString().slice(0,7);
+  ${conflicts.length ? `<div class="card notice">${IC.alert} <b>${conflicts.length} conflito${conflicts.length===1?'':'s'} de disponibilidade</b>
+    <ul class="cal-conflicts">${conflicts.map(c=>`<li><b>${esc(c.vehicle)}</b> (${esc(c.plate)}) — ${esc(CONFLICT_LABEL[c.type]||c.type)}: ${fmtDate(c.start)}${c.end && c.end!==c.start ? ' a '+fmtDate(c.end) : ''} · reserva${c.booking_ids.length>1?'s':''} ${c.booking_ids.map(i=>'#'+i).join(', ')}</li>`).join('')}</ul></div>` : ''}
+  <div id="calBody"></div>
+  <p class="cal-legend"><span class="cal-dot busy"></span>Confirmada / em viagem <span class="cal-dot busy pendente"></span>Pedido por confirmar <span class="cal-dot busy concluida"></span>Concluída <span class="cal-dot blocked"></span>Bloqueado</p>`;
+  const body = el.querySelector('#calBody');
+  if(!data.vehicles.length){ body.innerHTML = '<div class="card"><div class="empty">Ainda não tem veículos.</div></div>'; }
+  else if(view==='month') body.innerHTML = calMonthHtml(data);
+  else if(view==='week') body.innerHTML = calWeekHtml(data, calMonday(ref), today);
+  else body.innerHTML = calDayHtml(data, ref);
+  el.querySelectorAll('#calViews button').forEach(b=> b.onclick = ()=>{ window.__calView = b.dataset.v; if(!window.__calDate) window.__calDate = today; setView('calendar'); });
+  const shift = (dir)=>{
+    if(view==='month'){ const [y,m] = window.__calMonth.split('-').map(Number); const d = new Date(y, m-1+dir, 1); window.__calMonth = calIso(d).slice(0,7); }
+    else window.__calDate = calAdd(ref, dir*(view==='week'?7:1));
     setView('calendar');
-  }
-  el.querySelector('#calPrev').onclick = ()=> shiftMonth(-1);
-  el.querySelector('#calNext').onclick = ()=> shiftMonth(1);
-  el.querySelector('#calToday').onclick = ()=>{ window.__calMonth = new Date().toISOString().slice(0,7); setView('calendar'); };
+  };
+  el.querySelector('#calPrev').onclick = ()=> shift(-1);
+  el.querySelector('#calNext').onclick = ()=> shift(1);
+  el.querySelector('#calToday').onclick = ()=>{ window.__calMonth = today.slice(0,7); window.__calDate = today; setView('calendar'); };
+  body.querySelectorAll('[data-day]').forEach(x=> x.onclick = ()=>{ window.__calView = 'day'; window.__calDate = x.dataset.day; setView('calendar'); });
 };
+
+function calMonthHtml(data){
+  const month = data.month, days = Array.from({length:data.days_in_month}, (_,i)=>i+1);
+  return `<div class="card cal-wrap"><table class="cal-table">
+    <thead><tr><th style="text-align:left; position:sticky; left:0; background:var(--surface-2);">Veículo</th>${days.map(d=>{ const iso = `${month}-${String(d).padStart(2,'0')}`;
+      return `<th class="cal-day-head ${iso===data.today?'today':''}" data-day="${iso}" title="Ver o dia">${d}</th>`; }).join('')}</tr></thead>
+    <tbody>${data.vehicles.map(v=>`<tr><td class="veh-name">${escapeHtml(v.name)}${v.conflicts?` <span class="badge danger" title="Conflitos">${v.conflicts}</span>`:''}<br><span class="mono" style="font-weight:400; color:var(--text-soft); font-size:10.5px;">${esc(v.plate)}</span></td>
+      ${days.map(d=>{
+        const iso = `${month}-${String(d).padStart(2,'0')}`;
+        const bl = calBlockOn(v, iso);
+        if(bl) return `<td><div class="cal-cell blocked" title="${esc('Bloqueado — '+(BLOCK_REASON_LABEL[bl.reason]||bl.reason)+(bl.notes?': '+bl.notes:''))}"></div></td>`;
+        const b = calBookingOn(v, iso);
+        return `<td><div class="cal-cell ${calCellClass(b)}" title="${b? esc(b.customer_name+' — '+calBookingLabel(b)) : ''}"></div></td>`;
+      }).join('')}</tr>`).join('')}</tbody></table></div>`;
+}
+
+function calWeekHtml(data, monday, today){
+  const days = Array.from({length:7}, (_,i)=> calAdd(monday, i));
+  const wd = ['Seg','Ter','Qua','Qui','Sex','Sáb','Dom'];
+  return `<div class="card cal-wrap"><table class="cal-table cal-week">
+    <thead><tr><th style="text-align:left;">Veículo</th>${days.map((iso,i)=>`<th class="cal-day-head ${iso===today?'today':''}" data-day="${iso}" title="Ver o dia">${wd[i]}<br><span>${calParse(iso).getDate()}</span></th>`).join('')}</tr></thead>
+    <tbody>${data.vehicles.map(v=>`<tr><td class="veh-name">${escapeHtml((v.marca? v.marca+' ' : '')+v.name)}<br><span class="mono" style="font-weight:400; color:var(--text-soft); font-size:10.5px;">${esc(v.plate)}</span>
+        ${v.status==='manutencao' ? '<br><span class="badge warn">Em manutenção</span>' : ''}</td>
+      ${days.map(iso=>{
+        const bl = calBlockOn(v, iso);
+        if(bl) return `<td><div class="cal-slot blocked">${esc(BLOCK_REASON_LABEL[bl.reason]||'Bloqueado')}</div></td>`;
+        const b = calBookingOn(v, iso);
+        const ret = (v.bookings||[]).find(x=> x.end_date===iso && ['confirmada','em_curso'].includes(x.status));
+        if(!b) return `<td>${ret ? `<div class="cal-slot ret">↩ Devolução<br><span>${esc(ret.customer_name.split(' ')[0])}</span></div>` : ''}</td>`;
+        const start = b.start_date===iso;
+        return `<td><div class="cal-slot ${calCellClass(b)}" title="${esc(b.customer_name+' — '+calBookingLabel(b)+' ('+b.start_date+' a '+b.end_date+')')}">
+          ${start ? '→ ' : ''}${esc(b.customer_name.split(' ')[0])}<br><span>${start ? 'Levantamento' : esc(calBookingLabel(b))}</span>${ret ? '<br><span>↩ outra devolução</span>' : ''}</div></td>`;
+      }).join('')}</tr>`).join('')}</tbody></table></div>`;
+}
+
+function calDayHtml(data, iso){
+  const rows = data.vehicles.map(v=>{
+    const bl = calBlockOn(v, iso);
+    const pickup = (v.bookings||[]).find(b=> b.start_date===iso && b.status!=='concluida');
+    const ret = (v.bookings||[]).find(b=> b.end_date===iso && ['confirmada','em_curso','concluida'].includes(b.status));
+    const on = calBookingOn(v, iso);
+    let state, tone;
+    if(bl){ state = `Bloqueado — ${BLOCK_REASON_LABEL[bl.reason]||bl.reason}${bl.notes?': '+bl.notes:''}`; tone = 'warn'; }
+    else if(v.status==='manutencao'){ state = 'Em manutenção'; tone = 'warn'; }
+    else if(on){ state = on.status==='pendente' ? 'Pedido por confirmar' : (on.start_date===iso ? 'Levantamento hoje' : 'Em viagem / alugado'); tone = on.status==='pendente' ? 'warn' : 'ok'; }
+    else { state = 'Livre'; tone = 'neutral'; }
+    const ev = [];
+    if(pickup) ev.push(`<div>→ <b>Levantamento</b>: ${esc(pickup.customer_name)}${pickup.customer_phone?' · '+esc(pickup.customer_phone):''} · até ${fmtDate(pickup.end_date)}${pickup.with_driver?' · com motorista':''} · ${esc(calBookingLabel(pickup))}</div>`);
+    if(ret) ev.push(`<div>↩ <b>Devolução</b>: ${esc(ret.customer_name)}${ret.customer_phone?' · '+esc(ret.customer_phone):''}</div>`);
+    if(on && !pickup) ev.push(`<div>Com ${esc(on.customer_name)} até ${fmtDate(on.end_date)}</div>`);
+    return `<div class="maint-row" style="align-items:flex-start;"><div><b>${esc((v.marca? v.marca+' ' : '')+v.name)}</b> <span class="mono" style="font-size:12px;color:var(--text-soft);">${esc(v.plate)}</span>
+      <div class="cal-day-events">${ev.join('') || '<span class="sub" style="margin:0;">Sem movimentos neste dia.</span>'}</div></div>
+      <span class="badge ${tone}">${esc(state)}</span></div>`;
+  });
+  const counts = {pickups: data.vehicles.filter(v=> (v.bookings||[]).some(b=> b.start_date===iso && b.status!=='concluida')).length,
+                  returns: data.vehicles.filter(v=> (v.bookings||[]).some(b=> b.end_date===iso && ['confirmada','em_curso','concluida'].includes(b.status))).length,
+                  free: data.vehicles.filter(v=> !calBlockOn(v, iso) && !calBookingOn(v, iso) && v.status!=='manutencao').length};
+  return `<div class="kpis"><div class="kpi"><b>${counts.pickups}</b><span>Levantamentos</span></div><div class="kpi"><b>${counts.returns}</b><span>Devoluções</span></div>
+    <div class="kpi"><b>${counts.free}</b><span>Veículos livres</span></div></div><div class="card">${rows.join('')}</div>`;
+}
 
 /* ================= MANUTENÇÃO ================= */
 const MAINT_TYPE_LABEL = {troca_oleo:"Troca de óleo", pneus:"Pneus", revisao:"Revisão geral", seguro:"Seguro", inspecao:"Inspeção", outro:"Outro"};

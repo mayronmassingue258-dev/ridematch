@@ -14,6 +14,12 @@ MIN_PREVIOUS_OCCUPANCY = 20
 SEVERITY_ORDER = {"alta": 0, "media": 1, "info": 2}
 
 
+def _pt(iso):
+    """'2026-06-20' -> '20/06/2026'."""
+    d = datetime.date.fromisoformat(str(iso)[:10])
+    return d.strftime("%d/%m/%Y")
+
+
 def _days_between(a, b):
     return (datetime.date.fromisoformat(str(b)[:10]) - datetime.date.fromisoformat(str(a)[:10])).days
 
@@ -50,7 +56,7 @@ def build_alerts(facts, today=None):
         idle = _days_between(since, today)
         if idle < IDLE_DAYS:
             continue
-        what = (f"não é alugado há {idle} dias (última devolução a {str(v['last_rental_end'])[:10]})"
+        what = (f"não é alugado há {idle} dias (última devolução a {_pt(v['last_rental_end'])})"
                 if v.get("last_rental_end") else f"está publicado há {idle} dias e ainda não teve nenhum aluguer")
         out.append({"type": "veiculo_parado", "severity": "media", "title": "Veículo parado",
                     "message": f"{v['name']} ({v['plate']}) {what} e não tem reservas futuras. "
@@ -89,7 +95,7 @@ def build_alerts(facts, today=None):
         out.append({"type": "documento_expira", "severity": "alta" if days <= 7 else "media",
                     "title": "Documento expirado" if expired else "Documento a expirar",
                     "message": f"{doc['type_label']} de {doc['vehicle']} ({doc['plate']}) "
-                               + (f"expirou a {doc['expires_at']}." if expired else f"expira a {doc['expires_at']} (daqui a {days} dias).")
+                               + (f"expirou a {_pt(doc['expires_at'])}." if expired else f"expira a {_pt(doc['expires_at'])} (daqui a {days} dias).")
                                + " Envie o documento renovado para manter o selo.",
                     "action": {"view": "vehicles", "label": "Enviar documento"}})
 
@@ -98,8 +104,8 @@ def build_alerts(facts, today=None):
         out.append({"type": "manutencao", "severity": "alta" if days < 0 else "media",
                     "title": "Manutenção em atraso" if days < 0 else "Manutenção próxima",
                     "message": f"{m['type_label']} de {m['vehicle']} ({m['plate']}) "
-                               + (f"devia ter sido feita a {m['next_due_at']} ({-days} dias de atraso)." if days < 0
-                                  else f"está prevista para {m['next_due_at']} (daqui a {days} dias)."),
+                               + (f"devia ter sido feita a {_pt(m['next_due_at'])} ({-days} dias de atraso)." if days < 0
+                                  else f"está prevista para {_pt(m['next_due_at'])} (daqui a {days} dias)."),
                     "action": {"view": "maintenance", "label": "Ver manutenção"}})
 
     return sorted(out, key=lambda a: SEVERITY_ORDER[a["severity"]])

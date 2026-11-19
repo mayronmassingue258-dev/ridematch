@@ -27,6 +27,10 @@ def _mt(v):
     return "MT " + f"{float(v or 0):,.2f}".replace(",", " ").replace(".", ",")
 
 
+def _pct(v):
+    return "—" if v is None else f"{v:.1f}%".replace(".", ",")
+
+
 def _styles():
     ss = getSampleStyleSheet()
     return {
@@ -58,7 +62,9 @@ def _doc(buf, title):
 def _header(st, title, owner_name, period_from, period_to):
     parts = []
     if os.path.exists(LOGO):
-        parts.append(Image(LOGO, width=46 * mm, height=13 * mm))
+        logo = Image(LOGO, width=46 * mm, height=13 * mm)
+        logo.hAlign = "LEFT"
+        parts.append(logo)
         parts.append(Spacer(1, 4 * mm))
     parts.append(Paragraph(title, st["title"]))
     parts.append(Paragraph(f"{owner_name} · período de {period_from.strftime('%d/%m/%Y')} a {period_to.strftime('%d/%m/%Y')}", st["sub"]))
@@ -99,7 +105,7 @@ def profitability_pdf(owner_name, period_from, period_to, rows, totals, note, bi
     buf = io.BytesIO()
     st = _styles()
     doc, footer = _doc(buf, "Relatório de rentabilidade")
-    util = f"{totals['utilization']:.1f}%" if totals.get("utilization") is not None else "—"
+    util = _pct(totals.get("utilization"))
     story = _header(st, "Relatório de rentabilidade da frota", owner_name, period_from, period_to)
     story.append(_kpis(st, [(util, f"Ocupação ({totals['rented_days']} de {totals['available_days']} dias disponíveis)"),
                             (_mt(totals["gross"]), "Receita bruta (aluguer + motorista)"),
@@ -112,14 +118,14 @@ def profitability_pdf(owner_name, period_from, period_to, rows, totals, note, bi
     body = []
     for r in rows:
         body.append([f"{r.get('marca') or ''} {r['name']}".strip(), r["plate"],
-                     f"{r['utilization']:.1f}%" if r["utilization"] is not None else "—",
+                     _pct(r["utilization"]),
                      f"{r['rented_days']} / {r['available_days']}", r["bookings"], _mt(r["gross"]),
                      _mt(r["commission"] if billing_active else r["commission_estimate"]), _mt(r["net"]), _mt(r["costs"]),
                      _mt(r["result"])])
     body.append(["<b>TOTAL</b>", "", util, f"{totals['rented_days']} / {totals['available_days']}", totals["bookings"],
                  f"<b>{_mt(totals['gross'])}</b>", _mt(totals["commission"] if billing_active else totals["commission_estimate"]),
                  f"<b>{_mt(totals['net'])}</b>", _mt(totals["costs"]), f"<b>{_mt(totals['result'])}</b>"])
-    story.append(_table(st, header, body, [52 * mm, 24 * mm, 18 * mm, 22 * mm, 16 * mm, 27 * mm, 30 * mm, 27 * mm,
+    story.append(_table(st, header, body, [48 * mm, 24 * mm, 18 * mm, 22 * mm, 19 * mm, 27 * mm, 31 * mm, 27 * mm,
                                            25 * mm, 26 * mm], right_cols=(2, 3, 4, 5, 6, 7, 8, 9), total_row=True))
     story.append(Spacer(1, 4 * mm))
     story.append(Paragraph(note, st["note"]))

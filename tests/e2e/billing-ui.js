@@ -37,7 +37,7 @@ const check = (ok, label) => { console.log(`${ok ? 'OK  ' : 'FALHA'} ${label}`);
   const nav = await o.$$eval('#sidebarNav .navitem', e => e.map(x => x.dataset.view));
   check(!nav.includes('wallet') && !nav.includes('payments'), 'menu do Dono sem "A minha carteira" e "Pagamentos"');
   await o.waitForSelector('.dash-grid');
-  check((await txt(o, '.kpis')).includes('Receita registada este mês'), 'painel: "Receita registada" (não "Recebido")');
+  check((await txt(o, '.kpis')).includes('Receita registada'), 'painel: "Receita registada" (não "Recebido")');
   await o.click('.dash-grid >> text=Confirmar'); await o.waitForSelector('#dc_ok');
   check((await txt(o, '#dc_ok')) === 'Confirmar reserva', 'janela de decisão diz "Confirmar reserva"');
   await o.click('#dc_ok'); await o.waitForTimeout(900);

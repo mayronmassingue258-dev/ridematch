@@ -4415,10 +4415,17 @@ RENDERERS.billing = async (el)=>{
   renderPlansAdmin(el.querySelector('#plansAdmin'));
   api('/api/admin/ai').then(a=>{ el.querySelector('#aiAdmin').innerHTML = `<div class="card"><h3 class="card-title">RideMatch AI: <span class="badge ${a.enabled?'ok':'neutral'}">${a.enabled ? esc(a.label)+' · '+esc(a.model) : 'Desligada'}</span></h3>
     <p class="sub">${a.enabled ? 'Configurada no servidor (variáveis de ambiente). Sem chave, o assistente responde com os indicadores calculados pelo sistema.' : 'Para ligar, defina GEMINI_API_KEY (ou ANTHROPIC_API_KEY) nas variáveis de ambiente do Render. A plataforma funciona normalmente sem IA.'}</p>
+    ${a.enabled ? `<div style="display:flex; gap:10px; align-items:center; flex-wrap:wrap; margin-bottom:10px;"><button class="btn-ghost" id="aiTestBtn">Testar ligação</button><span id="aiTestOut" class="sub" style="margin:0;"></span></div>` : ''}
+    ${a.last_error ? `<div class="card notice" style="margin:0 0 10px;"><b>Última falha</b> (${esc(fmtDateTime(a.last_error.created_at))}): ${esc(a.last_error.error || 'sem detalhe')}</div>` : ''}
     <div class="kpis" style="margin:0;"><div class="kpi"><b>${a.requests_today}</b><span>Pedidos hoje</span></div>
       <div class="kpi"><b>${a.requests_month}</b><span>Pedidos este mês</span></div>
       <div class="kpi"><b>${a.input_tokens_month.toLocaleString('pt-PT')} / ${a.output_tokens_month.toLocaleString('pt-PT')}</b><span>Tokens este mês (entrada / saída)</span></div>
-      <div class="kpi"><b>${a.errors_month}</b><span>Falhas este mês</span></div></div></div>`; }).catch(()=>{});
+      <div class="kpi"><b>${a.errors_month}</b><span>Falhas este mês</span></div></div></div>`;
+    const tb = el.querySelector('#aiTestBtn');
+    if(tb) tb.onclick = async ()=>{ const out = el.querySelector('#aiTestOut'); tb.disabled = true; out.textContent = 'A testar…';
+      try{ const r = await api('/api/admin/ai/test', {method:'POST'}); out.innerHTML = r.ok ? `<span class="badge ok">OK</span> ${esc(r.detail)}` : `<span class="badge danger">Falhou</span> ${esc(r.detail)}`; }
+      catch(err){ out.textContent = err.message; } finally{ tb.disabled = false; } };
+  }).catch(()=>{});
 };
 function planPrice(p){ return p.monthly_price===null || p.monthly_price===undefined ? 'A definir' : (+p.monthly_price===0 ? 'Sem mensalidade' : `MT ${money(p.monthly_price)}/mês`); }
 function planLimit(v, unit){ return v===null || v===undefined ? 'Sem limite' : (+v===0 ? 'Desligada' : `${v} ${unit}`); }

@@ -73,7 +73,7 @@ def test_gemini_json_e_quota_esgotada(fake_gemini):
     assert json.loads(r["text"]) == {"a": 1}
     assert fake_gemini.calls[0]["body"]["generationConfig"]["responseMimeType"] == "application/json"
     fake_gemini.code = 429
-    with pytest.raises(ai_provider.AIUnavailable, match="quota"):
+    with pytest.raises(ai_provider.AIUnavailable, match="limite gratuito"):
         ai_provider.generate("s", "u")
 
 
@@ -116,7 +116,7 @@ def test_resumo_semanal_so_com_numeros_reais():
     s = assistant.weekly_summary(facts)
     text = " ".join(s["points"])
     assert s["headline"] == "Boa semana: a receita subiu."
-    assert "30 000 MT (+50%" in text and "Hilux" in text and "Vitz (10%)" in text and "2 levantamento" in text
+    assert "confirmada(s), 30 000 MT (+50%" in text and "Hilux" in text and "Vitz (10%)" in text and "2 levantamento" in text
     assert "1 pedido(s)" in text and "Pedido à espera" in text
 
 
@@ -199,5 +199,78 @@ def test_falha_do_fornecedor_volta_as_regras(ctx, monkeypatch):
     d = ctx["c"].post("/api/owner/ai/ask", headers=ctx["owner"], json={"question": "Como estou?"}).get_json()
     assert d["source"] == "regras" and "não respondeu" in d["notice"] and d["answer"]
     db = app_module._raw_connect()
+    db.executescript("DELETE FROM ai_usage")
+    db.close()
+
+
+class _GeminiErrors(BaseHTTPRequestHandler):
+    """Responde 404 para modelos "retirados" e um erro configurável para os outros."""
+    retired = set()
+    error = None
+    seen = []
+
+    def do_POST(self):  # noqa: N802
+        self.rfile.read(int(self.headers["Content-Length"]))
+        model = self.path.split("/models/")[1].split(":")[0]
+        _GeminiErrors.seen.append(model)
+        if model in _GeminiErrors.retired:
+            code, body = 404, {"error": {"code": 404, "message": f"models/{model} is not found for API version v1beta"}}
+        elif _GeminiErrors.error:
+            code, body = _GeminiErrors.error
+        else:
+            code, body = 200, {"candidates": [{"content": {"parts": [{"text": "OK"}]}, "finishReason": "STOP"}]}
+        self.send_response(code)
+        self.send_header("Content-Type", "application/json")
+        self.end_headers()
+        self.wfile.write(json.dumps(body).encode())
+
+    def log_message(self, *a):
+        pass
+
+
+@pytest.fixture()
+def gemini_errors(monkeypatch):
+    srv = HTTPServer(("127.0.0.1", 0), _GeminiErrors)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    monkeypatch.setattr(ai_provider, "GEMINI_API_URL", f"http://127.0.0.1:{srv.server_port}/v1beta")
+    monkeypatch.setattr(ai_provider, "_working_gemini_model", None)
+    monkeypatch.setenv("GEMINI_API_KEY", "chave-de-teste")
+    for k in ("AI_PROVIDER", "AI_DISABLED", "GEMINI_MODEL"):
+        monkeypatch.delenv(k, raising=False)
+    _GeminiErrors.retired, _GeminiErrors.error, _GeminiErrors.seen = set(), None, []
+    yield _GeminiErrors
+    srv.shutdown()
+
+
+def test_modelo_retirado_passa_ao_seguinte(gemini_errors):
+    gemini_errors.retired = {"gemini-2.5-flash"}
+    r = ai_provider.generate("s", "u")
+    assert r["model"] == "gemini-flash-latest" and gemini_errors.seen == ["gemini-2.5-flash", "gemini-flash-latest"]
+    ai_provider.generate("s", "u")                                   # lembra-se do modelo que funcionou
+    assert gemini_errors.seen[-1] == "gemini-flash-latest" and ai_provider.model() == "gemini-flash-latest"
+
+
+@pytest.mark.parametrize("code,message,expected", [
+    (400, "API key not valid. Please pass a valid API key.", "chave do Gemini não é válida"),
+    (429, "Resource has been exhausted (e.g. check quota).", "limite gratuito"),
+    (403, "Generative Language API has not been used in project 123 before or it is disabled.", "não está ativada"),
+    (400, "User location is not supported for the API use.", "região do servidor"),
+])
+def test_erros_do_gemini_explicados(gemini_errors, code, message, expected):
+    gemini_errors.error = (code, {"error": {"code": code, "message": message}})
+    res = ai_provider.test_connection()
+    assert res["ok"] is False and expected in res["detail"] and "chave-de-teste" not in res["detail"]
+
+
+def test_admin_testa_ligacao_e_ve_a_ultima_falha(ctx, gemini_errors):
+    gemini_errors.error = (400, {"error": {"code": 400, "message": "API key not valid. Please pass a valid API key."}})
+    r = ctx["c"].post("/api/admin/ai/test", headers=ctx["admin"]).get_json()
+    assert r["ok"] is False and "não é válida" in r["detail"]
+    st = ctx["c"].get("/api/admin/ai", headers=ctx["admin"]).get_json()
+    assert "não é válida" in st["last_error"]["error"]
+    assert ctx["c"].post("/api/admin/ai/test", headers=ctx["owner"]).status_code == 403
+    gemini_errors.error = None
+    assert ctx["c"].post("/api/admin/ai/test", headers=ctx["admin"]).get_json()["ok"] is True
+    db = ctx["c"].app_module._raw_connect()
     db.executescript("DELETE FROM ai_usage")
     db.close()

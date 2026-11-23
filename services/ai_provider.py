@@ -17,6 +17,9 @@ import urllib.error
 import urllib.request
 
 GEMINI_DEFAULT_MODEL = "gemini-2.5-flash"
+# se o modelo indicado deixar de existir (a Google retira modelos antigos), tenta-se o seguinte
+GEMINI_FALLBACK_MODELS = ("gemini-flash-latest", "gemini-2.5-flash", "gemini-2.0-flash")
+_working_gemini_model = None
 GEMINI_API_URL = os.environ.get("GEMINI_API_URL", "https://generativelanguage.googleapis.com/v1beta").rstrip("/")
 TIMEOUT = float(os.environ.get("AI_TIMEOUT_SECONDS", "25"))
 
@@ -40,7 +43,7 @@ def provider():
 def model():
     p = provider()
     if p == "gemini":
-        return os.environ.get("GEMINI_MODEL") or GEMINI_DEFAULT_MODEL
+        return _working_gemini_model or os.environ.get("GEMINI_MODEL") or GEMINI_DEFAULT_MODEL
     if p == "anthropic":
         return os.environ.get("AI_MODEL", "claude-opus-5-5")
     return None
@@ -69,7 +72,33 @@ def generate(system, user, json_schema=None, max_tokens=1500, temperature=0.3):
 
 
 def _gemini(system, user, json_schema, max_tokens, temperature):
-    m = model()
+    global _working_gemini_model
+    first = _working_gemini_model or model()
+    candidates = [first] + [x for x in GEMINI_FALLBACK_MODELS if x != first]
+    last = None
+    for m in candidates:
+        try:
+            out = _gemini_call(m, system, user, json_schema, max_tokens, temperature)
+            _working_gemini_model = m
+            return out
+        except _ModelNotFound as exc:
+            last = exc
+            continue
+    raise AIUnavailable(f"nenhum modelo do Gemini disponível ({last})")
+
+
+class _ModelNotFound(Exception):
+    pass
+
+
+def _google_message(exc):
+    try:
+        return (json.loads(exc.read().decode("utf-8")).get("error") or {}).get("message") or ""
+    except Exception:  # noqa: BLE001
+        return ""
+
+
+def _gemini_call(m, system, user, json_schema, max_tokens, temperature):
     sys_text = system
     cfg = {"maxOutputTokens": max_tokens, "temperature": temperature}
     if json_schema is not None:
@@ -79,6 +108,8 @@ def _gemini(system, user, json_schema, max_tokens, temperature):
                      + json.dumps(json_schema, ensure_ascii=False))
     if "2.5-flash" in m:
         cfg["thinkingConfig"] = {"thinkingBudget": 0}       # respostas rápidas e mais baratas na quota gratuita
+    else:
+        cfg["maxOutputTokens"] = max(max_tokens, 2048)      # modelos que "pensam" gastam tokens antes de responder
     body = {"systemInstruction": {"parts": [{"text": sys_text}]},
             "contents": [{"role": "user", "parts": [{"text": user}]}],
             "generationConfig": cfg}
@@ -89,10 +120,11 @@ def _gemini(system, user, json_schema, max_tokens, temperature):
         with urllib.request.urlopen(req, timeout=TIMEOUT) as resp:
             data = json.loads(resp.read().decode("utf-8"))
     except urllib.error.HTTPError as exc:
-        code = exc.code
-        reason = {429: "quota do Gemini esgotada (limite gratuito)", 400: "pedido recusado pelo Gemini",
-                  403: "chave do Gemini inválida ou sem acesso"}.get(code, f"erro HTTP {code} do Gemini")
-        raise AIUnavailable(reason) from exc
+        raise _http_error(exc.code, _google_message(exc), m) from exc
+    except urllib.error.URLError as exc:
+        raise AIUnavailable(f"sem ligação ao Gemini ({exc.reason})") from exc
+    except TimeoutError as exc:
+        raise AIUnavailable("o Gemini demorou demasiado a responder") from exc
     cands = data.get("candidates") or []
     if not cands:
         raise AIUnavailable("Gemini sem resposta (" + str((data.get("promptFeedback") or {}).get("blockReason")) + ")")
@@ -122,3 +154,35 @@ def _anthropic(system, user, json_schema, max_tokens):
         raise AIUnavailable("Claude sem texto")
     return {"text": text.strip(), "input_tokens": getattr(resp.usage, "input_tokens", None),
             "output_tokens": getattr(resp.usage, "output_tokens", None), "provider": "anthropic", "model": model()}
+
+
+def _http_error(code, google_msg, m):
+    """Traduz o erro da Google numa mensagem que o Admin consegue resolver (nunca inclui a chave)."""
+    low = google_msg.lower()
+    if code == 404 or "is not found" in low or "not supported for generatecontent" in low:
+        return _ModelNotFound(f"{m}: {google_msg[:120]}")
+    if "api key not valid" in low or "api_key_invalid" in low or "api key expired" in low:
+        reason = "a chave do Gemini não é válida — copie-a de novo do AI Studio, sem espaços"
+    elif "location is not supported" in low:
+        reason = "o Gemini não está disponível na região do servidor"
+    elif code == 429 or "quota" in low or "resource_exhausted" in low:
+        reason = "limite gratuito do Gemini atingido — tente mais tarde"
+    elif code == 403 and ("has not been used" in low or "disabled" in low):
+        reason = "a Generative Language API não está ativada no projeto Google desta chave"
+    elif code == 403:
+        reason = "a chave do Gemini não tem acesso (verifique o projeto e as restrições da chave)"
+    else:
+        reason = f"erro {code} do Gemini"
+    return AIUnavailable(reason + (f" — {google_msg[:160]}" if google_msg else ""))
+
+
+def test_connection():
+    """Pedido mínimo para o Admin confirmar que a chave funciona. Devolve {ok, provider, model, detail}."""
+    st = status()
+    if not st["enabled"]:
+        return {"ok": False, **st, "detail": "Nenhuma chave de IA configurada no servidor (GEMINI_API_KEY)."}
+    try:
+        r = generate("Responde apenas com a palavra OK.", "Teste de ligação da RideMatch.", max_tokens=20, temperature=0)
+        return {"ok": True, **st, "model": r["model"], "detail": f"Ligação OK com {r['model']}."}
+    except AIUnavailable as exc:
+        return {"ok": False, **st, "detail": str(exc)}

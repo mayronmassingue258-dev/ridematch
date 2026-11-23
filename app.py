@@ -335,9 +335,10 @@ def ai_usage_status(db, owner_id):
 
 
 def record_ai_usage(db, owner_id, user_id, feature, provider=None, model=None, input_tokens=None, output_tokens=None,
-                    status="ok"):
-    db.execute("INSERT INTO ai_usage (owner_id,user_id,feature,provider,model,input_tokens,output_tokens,status) "
-               "VALUES (?,?,?,?,?,?,?,?)", (owner_id, user_id, feature, provider, model, input_tokens, output_tokens, status))
+                    status="ok", error=None):
+    db.execute("INSERT INTO ai_usage (owner_id,user_id,feature,provider,model,input_tokens,output_tokens,status,error) "
+               "VALUES (?,?,?,?,?,?,?,?,?)", (owner_id, user_id, feature, provider, model, input_tokens, output_tokens, status,
+                                             (str(error)[:300] if error else None)))
     db.commit()
 
 
@@ -1579,6 +1580,7 @@ def migrate_db_postgres():
         "ALTER TABLE users ADD COLUMN IF NOT EXISTS google_sub TEXT",
         "CREATE UNIQUE INDEX IF NOT EXISTS idx_users_google_sub ON users(google_sub) WHERE google_sub IS NOT NULL",
         "CREATE INDEX IF NOT EXISTS idx_ai_usage_owner ON ai_usage(owner_id, created_at)",
+        "ALTER TABLE ai_usage ADD COLUMN IF NOT EXISTS error TEXT",               # tabela criada acima (EXTRA)
         "CREATE INDEX IF NOT EXISTS idx_plan_changes_owner ON plan_changes(owner_id)",
     )))
 
@@ -2898,7 +2900,8 @@ def smartmatch_interpret():
     if use_ai:   # registo de custos (visitantes não têm empresa: owner_id vazio)
         viewer = current_user()
         record_ai_usage(get_db(), None, viewer["id"] if viewer is not None else None, "smartmatch_texto",
-                        ai_provider.provider(), ai_provider.model(), status="ok" if result["source"] == "ia" else "erro")
+                        ai_provider.provider(), ai_provider.model(), status="ok" if result["source"] == "ia" else "erro",
+                        error=result["ai_error"])
     return jsonify({"fields": result["fields"], "missing": result["missing"],
                     "missing_labels": [NL_FIELD_LABELS[f] for f in result["missing"]],
                     "assumptions": result["assumptions"], "understood": result["understood"],
@@ -5761,7 +5764,7 @@ def owner_ai_ask():
                                    max_tokens=900, temperature=0.3)
     except ai_provider.AIUnavailable as exc:
         log.warning("RideMatch AI indisponível (%s) — resposta de regras", exc)
-        record_ai_usage(db, oid, uid, "assistente", ai_provider.provider(), ai_provider.model(), status="erro")
+        record_ai_usage(db, oid, uid, "assistente", ai_provider.provider(), ai_provider.model(), status="erro", error=exc)
         return jsonify({"answer": fallback, "source": "regras", "quota": ai_usage_status(db, oid),
                         "notice": "A IA não respondeu agora; mostramos os indicadores calculados pelo sistema."})
     record_ai_usage(db, oid, uid, "assistente", res["provider"], res["model"], res["input_tokens"], res["output_tokens"])
@@ -5781,9 +5784,23 @@ def admin_ai_status():
     day = db.execute("SELECT COUNT(*) c FROM ai_usage WHERE created_at >= ?", (today.isoformat(),)).fetchone()["c"]
     top = db.execute("SELECT a.owner_id, u.name, COUNT(*) c FROM ai_usage a LEFT JOIN users u ON u.id=a.owner_id "
                      "WHERE a.created_at >= ? GROUP BY a.owner_id, u.name ORDER BY c DESC LIMIT 10", (month,)).fetchall()
+    last_err = db.execute("SELECT created_at, feature, error FROM ai_usage WHERE status<>'ok' ORDER BY id DESC LIMIT 1").fetchone()
     return jsonify({**ai_provider.status(), "requests_today": day, "requests_month": tot["c"],
+                    "last_error": row_to_dict(last_err) if last_err else None,
                     "input_tokens_month": int(tot["i"] or 0), "output_tokens_month": int(tot["o"] or 0),
                     "errors_month": int(tot["e"] or 0), "top_owners": [row_to_dict(r) for r in top]})
+
+
+@app.post("/api/admin/ai/test")
+@require_roles("admin")
+def admin_ai_test():
+    """Testa a chave configurada no servidor com um pedido mínimo e regista o resultado."""
+    res = ai_provider.test_connection()
+    if res["enabled"]:
+        record_ai_usage(get_db(), None, g.current_user["id"], "teste", res.get("provider"), res.get("model"),
+                        status="ok" if res["ok"] else "erro", error=None if res["ok"] else res["detail"])
+    log_action(g.current_user["id"], "ia_teste", ("ok " if res["ok"] else "falhou: ") + res["detail"][:200])
+    return jsonify(res)
 
 
 def _csv_response(filename, header, rows):
@@ -6763,7 +6780,8 @@ def listing_help_endpoint():
                                 "quota": ai_usage_status(db, oid) if oid else None})
         except ai_provider.AIUnavailable as exc:
             log.warning("Ajuda na publicação sem IA (%s)", exc)
-            record_ai_usage(db, oid, user["id"], "anuncio", ai_provider.provider(), ai_provider.model(), status="erro")
+            record_ai_usage(db, oid, user["id"], "anuncio", ai_provider.provider(), ai_provider.model(), status="erro",
+                            error=exc)
     notice = None
     if AI_ENABLED and not quota["allowed"]:
         notice = quota["reason"]

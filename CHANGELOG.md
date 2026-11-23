@@ -1,5 +1,13 @@
 # Changelog
 
+## Correção — diagnóstico da RideMatch AI (Novembro 2026)
+
+- Admin → *Faturação e planos*: botão **"Testar ligação"** e a **última falha** da IA com o motivo explicado
+  (chave inválida, API não ativada, limite gratuito atingido, modelo indisponível…), sem nunca mostrar a chave.
+- Se o modelo do Gemini configurado deixar de existir, a plataforma tenta automaticamente outro modelo Flash.
+- O resumo da semana deixou de juntar o número de reservas e o valor sem vírgula.
+- Base de dados (aditiva): coluna `ai_usage.error`.
+
 ## Experiência avançada (Novembro 2026)
 
 - **Documento da reserva em PDF:** contrato aceite + inspeções de entrega e devolução (com fotos) + comparação

@@ -22,6 +22,10 @@ SUGGESTED_QUESTIONS = [
 ]
 
 
+def _mt(v):
+    return f"{float(v or 0):,.0f}".replace(",", " ")
+
+
 def _round50(v):
     return int(round(v / 50.0) * 50)
 
@@ -79,8 +83,8 @@ def weekly_summary(facts):
     wk, pw, k = facts["week"], facts["previous_week"], facts["kpis"]
     points = []
     t = _trend(wk["value"], pw["value"])
-    points.append((f"Últimos 7 dias: {wk['bookings']} reserva(s) confirmada(s), {wk['value']:,.0f} MT"
-                   + (f" ({'+' if t > 0 else ''}{t:.0f}% face à semana anterior)." if t is not None else ".")).replace(",", " "))
+    points.append(f"Últimos 7 dias: {wk['bookings']} reserva(s) confirmada(s), {_mt(wk['value'])} MT"
+                  + (f" ({'+' if t > 0 else ''}{t:.0f}% face à semana anterior)." if t is not None else "."))
     if k.get("utilization") is not None:
         pu = k.get("previous_utilization")
         points.append(f"Ocupação nos últimos 30 dias: {k['utilization']:.0f}%"
@@ -89,7 +93,7 @@ def weekly_summary(facts):
     if vs:
         best = max(vs, key=lambda v: (v["gross"], v["utilization"]))
         if best["gross"] > 0:
-            points.append(f"Veículo que mais rendeu: {best['name']} ({best['plate']}), {best['gross']:,.0f} MT em 30 dias.".replace(",", " "))
+            points.append(f"Veículo que mais rendeu: {best['name']} ({best['plate']}), {_mt(best['gross'])} MT em 30 dias.")
         worst = [v for v in vs if v["utilization"] < LOW_OCCUPANCY]
         if worst:
             names = ", ".join(f"{v['name']} ({v['utilization']:.0f}%)" for v in sorted(worst, key=lambda v: v["utilization"])[:3])
@@ -157,7 +161,7 @@ def fallback_answer(summary, prices):
         lines.append("Recomendações:")
         for r in acts:
             if r["action"] in ("subir", "descer"):
-                lines.append(f"- {r['name']}: passar de {r['current']:,.0f} para {r['suggested']:,.0f} MT/dia. {r['reason']}".replace(",", " "))
+                lines.append(f"- {r['name']}: passar de {_mt(r['current'])} para {_mt(r['suggested'])} MT/dia. {r['reason']}")
             else:
                 lines.append(f"- {r['name']}: {r['reason']}")
     return "\n".join(lines)

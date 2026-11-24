@@ -21,7 +21,8 @@ GEMINI_DEFAULT_MODEL = "gemini-2.5-flash"
 GEMINI_FALLBACK_MODELS = ("gemini-flash-latest", "gemini-2.5-flash", "gemini-2.0-flash")
 _working_gemini_model = None
 GEMINI_API_URL = os.environ.get("GEMINI_API_URL", "https://generativelanguage.googleapis.com/v1beta").rstrip("/")
-TIMEOUT = float(os.environ.get("AI_TIMEOUT_SECONDS", "25"))
+TIMEOUT = float(os.environ.get("AI_TIMEOUT_SECONDS", "25"))           # espera pela resposta
+CONNECT_TIMEOUT = float(os.environ.get("AI_CONNECT_TIMEOUT_SECONDS", "6"))  # por endereço, ao ligar
 
 
 class AIUnavailable(Exception):
@@ -91,11 +92,75 @@ class _ModelNotFound(Exception):
     pass
 
 
-def _google_message(exc):
+def _post_json(url, body, headers):
+    """POST com diagnóstico por etapa (DNS, ligação, resposta). Liga primeiro por IPv4: em alguns servidores
+    o IPv6 não tem saída e a ligação ficava presa até ao limite de tempo. Devolve (código HTTP, bytes)."""
+    import http.client
+    import socket
+    import ssl
+    import time
+    from urllib.parse import urlsplit
+    u = urlsplit(url)
+    host, https = u.hostname, u.scheme == "https"
+    port = u.port or (443 if https else 80)
+    path = u.path + (f"?{u.query}" if u.query else "")
+    data = json.dumps(body).encode("utf-8")
+    if urllib.request.getproxies().get(u.scheme) and not urllib.request.proxy_bypass(host):
+        # atrás de um proxy (ex: ambiente de desenvolvimento): deixa o urllib tratar do túnel
+        req = urllib.request.Request(url, data=data, headers=headers, method="POST")
+        try:
+            with urllib.request.urlopen(req, timeout=TIMEOUT) as resp:
+                return resp.status, resp.read()
+        except urllib.error.HTTPError as exc:
+            return exc.code, exc.read()
+        except (urllib.error.URLError, TimeoutError) as exc:
+            raise AIUnavailable(f"sem ligação ao Gemini ({getattr(exc, 'reason', exc)})") from exc
+    t0 = time.monotonic()
     try:
-        return (json.loads(exc.read().decode("utf-8")).get("error") or {}).get("message") or ""
-    except Exception:  # noqa: BLE001
-        return ""
+        infos = socket.getaddrinfo(host, port, 0, socket.SOCK_STREAM)
+    except OSError as exc:
+        raise AIUnavailable(f"o servidor não encontrou o endereço do Gemini (DNS: {exc})") from exc
+    infos.sort(key=lambda i: 0 if i[0] == socket.AF_INET else 1)            # IPv4 primeiro
+    sock, tried = None, []
+    for fam, typ, proto, _cn, addr in infos[:6]:
+        s = socket.socket(fam, typ, proto)
+        s.settimeout(CONNECT_TIMEOUT)
+        try:
+            s.connect(addr)
+            sock = s
+            break
+        except OSError as exc:
+            s.close()
+            tried.append(f"{'IPv4' if fam == socket.AF_INET else 'IPv6'}: {type(exc).__name__}")
+    if sock is None:
+        raise AIUnavailable("o servidor não consegue ligar ao Gemini (" + "; ".join(tried) + ")")
+    fam_used = "IPv4" if sock.family == socket.AF_INET else "IPv6"
+    t_conn = time.monotonic() - t0
+    sock.settimeout(TIMEOUT)
+    try:
+        if https:
+            sock = ssl.create_default_context().wrap_socket(sock, server_hostname=host)
+            conn = http.client.HTTPSConnection(host, port, timeout=TIMEOUT)
+        else:
+            conn = http.client.HTTPConnection(host, port, timeout=TIMEOUT)
+        conn.sock = sock
+        conn.request("POST", path, body=data, headers={**headers, "Content-Length": str(len(data))})
+        resp = conn.getresponse()
+        out = resp.status, resp.read()
+        conn.close()
+        return out
+    except (TimeoutError, socket.timeout) as exc:
+        raise AIUnavailable(f"o Gemini não respondeu em {TIMEOUT:.0f} s (ligação por {fam_used} feita em "
+                            f"{t_conn * 1000:.0f} ms; o atraso é do lado da Google)") from exc
+    except ssl.SSLError as exc:
+        raise AIUnavailable(f"falha na ligação segura ao Gemini ({exc.reason})") from exc
+    except OSError as exc:
+        raise AIUnavailable(f"ligação ao Gemini interrompida ({type(exc).__name__})") from exc
+    finally:
+        try:
+            sock.close()
+        except Exception:  # noqa: BLE001
+            pass
 
 
 def _gemini_call(m, system, user, json_schema, max_tokens, temperature):
@@ -113,18 +178,15 @@ def _gemini_call(m, system, user, json_schema, max_tokens, temperature):
     body = {"systemInstruction": {"parts": [{"text": sys_text}]},
             "contents": [{"role": "user", "parts": [{"text": user}]}],
             "generationConfig": cfg}
-    req = urllib.request.Request(f"{GEMINI_API_URL}/models/{m}:generateContent", data=json.dumps(body).encode("utf-8"),
-                                 headers={"Content-Type": "application/json",
-                                          "x-goog-api-key": os.environ.get("GEMINI_API_KEY", "")}, method="POST")
-    try:
-        with urllib.request.urlopen(req, timeout=TIMEOUT) as resp:
-            data = json.loads(resp.read().decode("utf-8"))
-    except urllib.error.HTTPError as exc:
-        raise _http_error(exc.code, _google_message(exc), m) from exc
-    except urllib.error.URLError as exc:
-        raise AIUnavailable(f"sem ligação ao Gemini ({exc.reason})") from exc
-    except TimeoutError as exc:
-        raise AIUnavailable("o Gemini demorou demasiado a responder") from exc
+    status, raw = _post_json(f"{GEMINI_API_URL}/models/{m}:generateContent", body,
+                             {"Content-Type": "application/json", "x-goog-api-key": os.environ.get("GEMINI_API_KEY", "")})
+    if status >= 400:
+        try:
+            google_msg = (json.loads(raw.decode("utf-8")).get("error") or {}).get("message") or ""
+        except Exception:  # noqa: BLE001
+            google_msg = ""
+        raise _http_error(status, google_msg, m)
+    data = json.loads(raw.decode("utf-8"))
     cands = data.get("candidates") or []
     if not cands:
         raise AIUnavailable("Gemini sem resposta (" + str((data.get("promptFeedback") or {}).get("blockReason")) + ")")

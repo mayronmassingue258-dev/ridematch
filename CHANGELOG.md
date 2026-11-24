@@ -5,6 +5,8 @@
 - Admin → *Faturação e planos*: botão **"Testar ligação"** e a **última falha** da IA com o motivo explicado
   (chave inválida, API não ativada, limite gratuito atingido, modelo indisponível…), sem nunca mostrar a chave.
 - Se o modelo do Gemini configurado deixar de existir, a plataforma tenta automaticamente outro modelo Flash.
+- Ligação ao Gemini por IPv4 primeiro (6 s por endereço) e diagnóstico por etapa: o teste diz se falhou o DNS, a
+  ligação ou a resposta da Google, em vez de apenas "demorou demasiado".
 - O resumo da semana deixou de juntar o número de reservas e o valor sem vírgula.
 - Base de dados (aditiva): coluna `ai_usage.error`.
 

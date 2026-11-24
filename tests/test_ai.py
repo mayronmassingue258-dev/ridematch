@@ -48,6 +48,7 @@ def fake_gemini(monkeypatch):
     srv = HTTPServer(("127.0.0.1", 0), _FakeGemini)
     threading.Thread(target=srv.serve_forever, daemon=True).start()
     monkeypatch.setattr(ai_provider, "GEMINI_API_URL", f"http://127.0.0.1:{srv.server_port}/v1beta")
+    monkeypatch.setattr(ai_provider.urllib.request, "getproxies", lambda: {})     # ligação direta, como no Render
     monkeypatch.setenv("GEMINI_API_KEY", "chave-de-teste")
     monkeypatch.delenv("AI_PROVIDER", raising=False)
     monkeypatch.delenv("AI_DISABLED", raising=False)
@@ -234,6 +235,7 @@ def gemini_errors(monkeypatch):
     threading.Thread(target=srv.serve_forever, daemon=True).start()
     monkeypatch.setattr(ai_provider, "GEMINI_API_URL", f"http://127.0.0.1:{srv.server_port}/v1beta")
     monkeypatch.setattr(ai_provider, "_working_gemini_model", None)
+    monkeypatch.setattr(ai_provider.urllib.request, "getproxies", lambda: {})
     monkeypatch.setenv("GEMINI_API_KEY", "chave-de-teste")
     for k in ("AI_PROVIDER", "AI_DISABLED", "GEMINI_MODEL"):
         monkeypatch.delenv(k, raising=False)
@@ -274,3 +276,43 @@ def test_admin_testa_ligacao_e_ve_a_ultima_falha(ctx, gemini_errors):
     db = ctx["c"].app_module._raw_connect()
     db.executescript("DELETE FROM ai_usage")
     db.close()
+
+
+def test_gemini_lento_explica_onde_parou(monkeypatch):
+    import time
+
+    class Slow(BaseHTTPRequestHandler):
+        def do_POST(self):  # noqa: N802
+            self.rfile.read(int(self.headers["Content-Length"]))
+            time.sleep(2)
+
+        def log_message(self, *a):
+            pass
+    srv = HTTPServer(("127.0.0.1", 0), Slow)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    monkeypatch.setattr(ai_provider, "GEMINI_API_URL", f"http://localhost:{srv.server_port}/v1beta")
+    monkeypatch.setattr(ai_provider.urllib.request, "getproxies", lambda: {})
+    monkeypatch.setattr(ai_provider, "TIMEOUT", 0.5)
+    monkeypatch.setattr(ai_provider, "_working_gemini_model", None)
+    monkeypatch.setenv("GEMINI_API_KEY", "x")
+    for k in ("AI_PROVIDER", "AI_DISABLED", "GEMINI_MODEL"):
+        monkeypatch.delenv(k, raising=False)
+    res = ai_provider.test_connection()
+    srv.shutdown()
+    assert res["ok"] is False and "não respondeu em 0 s" in res["detail"] and "ligação por IPv4" in res["detail"]
+
+
+def test_sem_ligacao_explica(monkeypatch):
+    import socket
+    s = socket.socket()
+    s.bind(("127.0.0.1", 0))
+    port = s.getsockname()[1]
+    s.close()                                                        # porta fechada: ligação recusada
+    monkeypatch.setattr(ai_provider, "GEMINI_API_URL", f"http://127.0.0.1:{port}/v1beta")
+    monkeypatch.setattr(ai_provider.urllib.request, "getproxies", lambda: {})
+    monkeypatch.setattr(ai_provider, "_working_gemini_model", None)
+    monkeypatch.setenv("GEMINI_API_KEY", "x")
+    for k in ("AI_PROVIDER", "AI_DISABLED", "GEMINI_MODEL"):
+        monkeypatch.delenv(k, raising=False)
+    res = ai_provider.test_connection()
+    assert res["ok"] is False and "não consegue ligar ao Gemini (IPv4: ConnectionRefusedError" in res["detail"]

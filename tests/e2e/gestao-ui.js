@@ -29,7 +29,8 @@ const sql = q => execSync(`psql -qtA ${process.env.E2E_DATABASE_URL} -c "${q}"`)
   check(alerts.includes('Veículo parado') && alerts.includes('40 dias'), 'painel: alerta "Veículo parado" com os dias reais');
   await p.screenshot({ path: `${OUT}/gestao-dashboard.png` });
 
-  await p.evaluate(() => { window.__calView = 'month'; window.__calMonth = null; setView('calendar'); });
+  // abre o calendário nas datas da reserva (amanhã pode já ser outra semana ou outro mês)
+  await p.evaluate(([m, day]) => { window.__calView = 'month'; window.__calMonth = m; window.__calDate = day; setView('calendar'); }, [iso(2).slice(0, 7), iso(1)]);
   await p.waitForSelector('.cal-table');
   check((await txt(p, '#content')).includes('conflito'), 'calendário: aviso de conflito (reserva em dias bloqueados)');
   await p.click('#calViews button[data-v="week"]'); await p.waitForSelector('.cal-week');

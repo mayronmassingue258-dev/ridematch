@@ -273,21 +273,54 @@ def plan_dict(row):
     except ValueError:
         d["features"] = []
     d["active"] = bool(d.get("active"))
+    d.pop("monthly_price", None)      # coluna antiga (preço único): substituída pelos escalões price_tiers
+    d["billing_model"] = d.get("billing_model") or "percentagem"
+    d["audience"] = d.get("audience") or "todos"
+    try:
+        d["price_tiers"] = json.loads(d["price_tiers"]) if d.get("price_tiers") else None
+    except ValueError:
+        d["price_tiers"] = None
+    if d["billing_model"] != "mensalidade":
+        d["price_tiers"] = None
+    d["billing_model_label"] = plan_svc.BILLING_MODELS.get(d["billing_model"], d["billing_model"])
+    d["audience_label"] = plan_svc.AUDIENCES.get(d["audience"], d["audience"])
     return d
 
 
-def get_plan(db, code):
-    row = db.execute("SELECT * FROM plans WHERE code=?", (code or plan_svc.DEFAULT_PLAN,)).fetchone()
-    if row is None and code != plan_svc.DEFAULT_PLAN:
+def get_plan(db, code, owner_type=None):
+    fallback = plan_svc.default_plan_for(owner_type)
+    row = db.execute("SELECT * FROM plans WHERE code=?", (code or fallback,)).fetchone()
+    if row is None:
         row = db.execute("SELECT * FROM plans WHERE code=?", (plan_svc.DEFAULT_PLAN,)).fetchone()
     return plan_dict(row) if row else None
 
 
+def owner_plan_code(owner):
+    """Plano efetivo: o escolhido, ou o por defeito do tipo de conta (empresa → Empresa; particular → Básico)."""
+    return owner["plan_code"] or plan_svc.default_plan_for(owner["owner_type"])
+
+
 def owner_plan(db, owner_id):
-    u = db.execute("SELECT plan_code, founding_partner, founding_partner_since, plan_started_at, plan_renews_at, "
-                   "subscription_status, commission_rate FROM users WHERE id=?", (owner_id,)).fetchone()
-    plan = get_plan(db, u["plan_code"] if u else None)
+    u = db.execute("SELECT plan_code, owner_type, founding_partner, founding_partner_since, plan_started_at, commission_rate "
+                   "FROM users WHERE id=?", (owner_id,)).fetchone()
+    plan = get_plan(db, u["plan_code"] if u else None, u["owner_type"] if u else None)
     return u, plan
+
+
+def particular_max_vehicles():
+    try:
+        return int(meta_get("particular_max_vehicles", plan_svc.DEFAULT_PARTICULAR_MAX_VEHICLES))
+    except (TypeError, ValueError):
+        return plan_svc.DEFAULT_PARTICULAR_MAX_VEHICLES
+
+
+def plan_monthly_for(plan, fleet_size):
+    """Mensalidade futura de um plano para uma frota (None se o plano for só percentagem ou o valor estiver por definir)."""
+    tiers = plan.get("price_tiers") if plan else None
+    if not tiers:
+        return None, None
+    t = plan_svc.tier_for(tiers, fleet_size)
+    return (t["price"] if t else None), plan_svc.tier_label(tiers, t)
 
 
 def owner_commission_rate(db, owner_id):
@@ -1179,6 +1212,9 @@ CREATE TABLE IF NOT EXISTS plans (
     vehicle_limit INTEGER,
     active INTEGER NOT NULL DEFAULT 1,
     sort_order INTEGER NOT NULL DEFAULT 0,
+    billing_model TEXT NOT NULL DEFAULT 'percentagem',
+    audience TEXT NOT NULL DEFAULT 'todos',
+    price_tiers TEXT,
     created_at TEXT NOT NULL DEFAULT (datetime('now')),
     updated_at TEXT
 );
@@ -1581,6 +1617,9 @@ def migrate_db_postgres():
         "CREATE UNIQUE INDEX IF NOT EXISTS idx_users_google_sub ON users(google_sub) WHERE google_sub IS NOT NULL",
         "CREATE INDEX IF NOT EXISTS idx_ai_usage_owner ON ai_usage(owner_id, created_at)",
         "ALTER TABLE ai_usage ADD COLUMN IF NOT EXISTS error TEXT",               # tabela criada acima (EXTRA)
+        "ALTER TABLE plans ADD COLUMN IF NOT EXISTS billing_model TEXT NOT NULL DEFAULT 'percentagem'",
+        "ALTER TABLE plans ADD COLUMN IF NOT EXISTS audience TEXT NOT NULL DEFAULT 'todos'",
+        "ALTER TABLE plans ADD COLUMN IF NOT EXISTS price_tiers TEXT",
         "CREATE INDEX IF NOT EXISTS idx_plan_changes_owner ON plan_changes(owner_id)",
     )))
 
@@ -1617,11 +1656,24 @@ def migrate_db_postgres():
                        (min_len, max_len, pattern, existing_rules[doc_type]["id"]))
 
     existing_plans = {row["code"] for row in db.execute("SELECT code FROM plans").fetchall()}
-    for code, name, desc, price, rate, feats, ai_d, ai_m, vlimit, order in plan_svc.DEFAULT_PLANS:
+    hybrid_done = db.execute("SELECT 1 FROM app_meta WHERE key='plans_hybrid_model'").fetchone()
+    for (code, name, desc, rate, feats, ai_d, ai_m, vlimit, order, model_, audience, tiers) in plan_svc.DEFAULT_PLANS:
+        tiers_json = json.dumps(tiers) if tiers else None
         if code not in existing_plans:
-            db.execute("INSERT INTO plans (code,name,description,monthly_price,commission_rate,features,ai_daily_limit,"
-                       "ai_monthly_limit,vehicle_limit,sort_order) VALUES (?,?,?,?,?,?,?,?,?,?)",
-                       (code, name, desc, price, rate, json.dumps(feats), ai_d, ai_m, vlimit, order))
+            db.execute("INSERT INTO plans (code,name,description,commission_rate,features,ai_daily_limit,ai_monthly_limit,"
+                       "vehicle_limit,sort_order,billing_model,audience,price_tiers) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
+                       (code, name, desc, rate, json.dumps(feats), ai_d, ai_m, vlimit, order, model_, audience, tiers_json))
+        elif not hybrid_done:
+            # modelo híbrido (particulares: percentagem; empresas: mensalidade por frota + percentagem pequena).
+            # Só muda textos que o Admin não alterou; a comissão só se ainda estiver vazia.
+            db.execute("UPDATE plans SET billing_model=?, audience=?, price_tiers=COALESCE(price_tiers, ?), "
+                       "commission_rate=COALESCE(commission_rate, ?) WHERE code=?", (model_, audience, tiers_json, rate, code))
+            for old in plan_svc.OLD_DESCRIPTIONS.get(code, ()):
+                db.execute("UPDATE plans SET description=? WHERE code=? AND description=?", (desc, code, old))
+            if code in plan_svc.OLD_NAMES:
+                db.execute("UPDATE plans SET name=? WHERE code=? AND name=?", (name, code, plan_svc.OLD_NAMES[code]))
+    if not hybrid_done:
+        db.execute("INSERT INTO app_meta (key, value) VALUES ('plans_hybrid_model', '1') RETURNING key AS id")
 
     db.commit()
     db.close()
@@ -1962,7 +2014,7 @@ ENDPOINT_PERMISSIONS = {
     "create_customer_review": "bookings.manage", "get_customer_reputation": "bookings.view",
     "create_appeal": None, "list_appeals": None,   # o próprio endpoint verifica quem pode contestar o quê
     "booking_contract": "bookings.view", "vehicle_publish_status": "vehicles.view",
-    "owner_alerts": "dashboard", "owner_plan_get": "dashboard", "owner_ai_insights": "finance.reports",
+    "owner_alerts": "dashboard", "owner_plan_get": "dashboard", "owner_plan_set": None, "owner_ai_insights": "finance.reports",
     "owner_ai_ask": "finance.reports", "booking_document_pdf": "bookings.view",
     "vehicle_inspection_history": "vehicles.view", "listing_help_endpoint": "vehicles.manage",
     "vehicle_import_template": "vehicles.manage", "vehicle_import": "vehicles.manage", "report_profitability_pdf": "finance.reports", "report_bookings_pdf": "finance.reports",
@@ -4360,6 +4412,7 @@ def list_owners():
     owners = db.execute("SELECT * FROM users WHERE role='operador' "
                         "AND id NOT IN (SELECT user_id FROM business_members) ORDER BY name").fetchall()
     plans_by_code = {p["code"]: p for p in db.execute("SELECT code, name, commission_rate FROM plans").fetchall()}
+    particular_limit = particular_max_vehicles()
     result = []
     for o in owners:
         d = row_to_dict(o)
@@ -4367,9 +4420,10 @@ def list_owners():
             d.pop(k, None)
         d["balance"] = get_owner_balance(db, o["id"])
         d["vehicle_count"] = db.execute("SELECT COUNT(*) c FROM vehicles WHERE owner_id=?", (o["id"],)).fetchone()["c"]
-        plan = plans_by_code.get(o["plan_code"] or plan_svc.DEFAULT_PLAN) or plans_by_code.get(plan_svc.DEFAULT_PLAN)
+        plan = plans_by_code.get(owner_plan_code(o)) or plans_by_code.get(plan_svc.DEFAULT_PLAN)
         d["plan"] = {"code": plan["code"], "name": plan["name"]} if plan else None
         d["founding_partner"] = bool(o["founding_partner"])
+        d["over_particular_limit"] = (o["owner_type"] or "individual") != "company" and d["vehicle_count"] > particular_limit
         d["effective_commission_rate"] = plan_svc.effective_commission(o["commission_rate"], plan and plan["commission_rate"],
                                                                        DEFAULT_COMMISSION_RATE)
         if o["owner_type"] == "company":
@@ -4448,7 +4502,6 @@ def _plan_payload(data, existing=None):
         if not lo <= v <= hi:
             raise ValidationError(f"{label} deve estar entre {lo} e {hi}.", field)
         out[field] = v
-    num("monthly_price", 0, 1_000_000, label="Preço mensal")
     num("commission_rate", 0, plan_svc.MAX_PLAN_COMMISSION, label="Comissão")
     num("ai_daily_limit", 0, 10_000, True, "Limite diário de IA")
     num("ai_monthly_limit", 0, 300_000, True, "Limite mensal de IA")
@@ -4461,6 +4514,23 @@ def _plan_payload(data, existing=None):
         out["active"] = 1 if data.get("active") else 0
     if "sort_order" in data:
         num("sort_order", 0, 1000, True, "Ordem")
+    if "billing_model" in data:
+        if data["billing_model"] not in plan_svc.BILLING_MODELS:
+            raise ValidationError("Modelo de cobrança inválido.", "billing_model")
+        out["billing_model"] = data["billing_model"]
+    if "audience" in data:
+        if data["audience"] not in plan_svc.AUDIENCES:
+            raise ValidationError("Público do plano inválido.", "audience")
+        out["audience"] = data["audience"]
+    model_ = out.get("billing_model") or (existing["billing_model"] if existing is not None else "percentagem")
+    if "price_tiers" in data or (model_ == "mensalidade" and existing is None):
+        if model_ == "mensalidade":
+            try:
+                out["price_tiers"] = json.dumps(plan_svc.clean_tiers(data.get("price_tiers") or plan_svc.DEFAULT_TIERS))
+            except (ValueError, TypeError) as exc:
+                raise ValidationError(str(exc), "price_tiers")
+        else:
+            out["price_tiers"] = None
     return out
 
 
@@ -4469,7 +4539,8 @@ def _plan_payload(data, existing=None):
 def admin_plans_list():
     db = get_db()
     counts = {r["code"]: r["c"] for r in db.execute(
-        f"SELECT COALESCE(plan_code, '{plan_svc.DEFAULT_PLAN}') AS code, COUNT(*) c FROM users WHERE role='operador' "
+        f"SELECT COALESCE(plan_code, CASE WHEN owner_type='company' THEN '{plan_svc.COMPANY_PLAN}' "
+        f"ELSE '{plan_svc.DEFAULT_PLAN}' END) AS code, COUNT(*) c FROM users WHERE role='operador' "
         "AND id NOT IN (SELECT user_id FROM business_members) GROUP BY 1").fetchall()}
     founders = db.execute("SELECT COUNT(*) c FROM users WHERE role='operador' AND founding_partner=1").fetchone()["c"]
     plans = []
@@ -4482,6 +4553,8 @@ def admin_plans_list():
                     "enforcement": meta_get("plan_enforcement", "desligada"), "enforcement_labels": PLAN_ENFORCEMENT,
                     "enforced": plans_enforced(), "billing_active": billing_active(),
                     "default_commission_rate": DEFAULT_COMMISSION_RATE, "default_plan": plan_svc.DEFAULT_PLAN,
+                    "company_plan": plan_svc.COMPANY_PLAN, "billing_models": plan_svc.BILLING_MODELS,
+                    "audiences": plan_svc.AUDIENCES, "particular_max_vehicles": particular_max_vehicles(),
                     "founder_benefit": plan_svc.FOUNDER_BENEFIT})
 
 
@@ -4514,8 +4587,11 @@ def admin_plan_update(code):
         return jsonify({"error": "Plano não encontrado."}), 404
     data = request.get_json(force=True, silent=True) or {}
     fields = _plan_payload(data, existing=row)
-    if code == plan_svc.DEFAULT_PLAN and fields.get("active") == 0:
-        raise ValidationError("O plano por defeito (Básico) não pode ser desativado.", "active")
+    if code in (plan_svc.DEFAULT_PLAN, plan_svc.COMPANY_PLAN) and fields.get("active") == 0:
+        raise ValidationError("Os planos por defeito (Básico e Empresa) não podem ser desativados.", "active")
+    if code == plan_svc.DEFAULT_PLAN and (fields.get("billing_model") == "mensalidade" or fields.get("audience") == "empresa"):
+        raise ValidationError("O Básico é o plano dos particulares: tem de ser só percentagem e aberto a particulares.",
+                              "billing_model")
     if not fields:
         return jsonify(plan_dict(row))
     changes = []
@@ -4567,32 +4643,73 @@ def admin_owner_plan(oid):
     data = request.get_json(force=True, silent=True) or {}
     founder = bool(data.get("founding_partner")) if "founding_partner" in data else bool(owner["founding_partner"])
     code = data.get("plan_code") or (plan_svc.FOUNDER_PLAN if founder and not owner["founding_partner"]
-                                     else owner["plan_code"] or plan_svc.DEFAULT_PLAN)
-    plan = db.execute("SELECT * FROM plans WHERE code=?", (code,)).fetchone()
-    if not plan:
-        raise ValidationError("Plano inexistente.", "plan_code")
-    if not plan["active"] and code != (owner["plan_code"] or plan_svc.DEFAULT_PLAN):
-        raise ValidationError("Esse plano está desativado.", "plan_code")
+                                     else owner_plan_code(owner))
     note = (str(data.get("note") or "").strip() or None)
     if note and len(note) > 300:
         raise ValidationError("A nota tem no máximo 300 caracteres.", "note")
-    previous = owner["plan_code"] or plan_svc.DEFAULT_PLAN
+    return _change_owner_plan(db, owner, code, founder, note, by_owner=False)
+
+
+def _change_owner_plan(db, owner, code, founder, note, by_owner):
+    """Regras comuns para mudar o plano (Admin ou o próprio Dono). Nunca cria cobranças."""
+    oid = owner["id"]
+    plan = db.execute("SELECT * FROM plans WHERE code=?", (code,)).fetchone()
+    if not plan:
+        raise ValidationError("Plano inexistente.", "plan_code")
+    previous = owner_plan_code(owner)
+    if not plan["active"] and code != previous:
+        raise ValidationError("Esse plano está desativado.", "plan_code")
+    if not plan_svc.audience_allows(plan["audience"], owner["owner_type"]):
+        raise ValidationError("Esse plano é só para empresas." if plan["audience"] == "empresa"
+                              else "Esse plano é só para particulares.", "plan_code")
     if previous == code and founder == bool(owner["founding_partner"]):
-        return jsonify({"ok": True, "unchanged": True})
+        return jsonify({"ok": True, "unchanged": True, "plan_code": code})
     now = datetime.datetime.utcnow().strftime("%Y-%m-%d %H:%M:%S")
-    db.execute("UPDATE users SET plan_code=?, plan_started_at=CASE WHEN COALESCE(plan_code, ?) <> ? OR plan_started_at IS NULL "
+    db.execute("UPDATE users SET plan_code=?, plan_started_at=CASE WHEN ? <> ? OR plan_started_at IS NULL "
                "THEN ? ELSE plan_started_at END, founding_partner=?, founding_partner_since=? WHERE id=?",
-               (code, plan_svc.DEFAULT_PLAN, code, now, 1 if founder else 0,
+               (code, previous, code, now, 1 if founder else 0,
                 (owner["founding_partner_since"] or now) if founder else None, oid))
     db.execute("INSERT INTO plan_changes (owner_id, actor_id, previous_plan, new_plan, founding_partner, note) "
-               "VALUES (?,?,?,?,?,?)", (oid, g.current_user["id"], previous, code, 1 if founder else 0, note))
+               "VALUES (?,?,?,?,?,?)", (oid, g.current_user["id"], previous, code, 1 if founder else 0,
+                                        note or ("escolhido pelo próprio Dono" if by_owner else None)))
     db.commit()
-    log_action(g.current_user["id"], "plano_dono", f"dono id={oid} {previous} -> {code}" + (" (fundador)" if founder else ""))
-    msg = f"A sua conta passou para o plano {plan['name']}."
-    if founder and not owner["founding_partner"]:
-        msg = f"Bem-vindo aos Parceiros Fundadores da RideMatch! {plan_svc.FOUNDER_BENEFIT}"
-    notify(oid, "Plano atualizado", msg + " Durante a fase de validação não há qualquer cobrança.", "sucesso")
+    log_action(g.current_user["id"], "plano_dono", f"dono id={oid} {previous} -> {code}" + (" (fundador)" if founder else "")
+               + (" (pelo Dono)" if by_owner else ""))
+    if not by_owner:
+        msg = f"A sua conta passou para o plano {plan['name']}."
+        if founder and not owner["founding_partner"]:
+            msg = f"Bem-vindo aos Parceiros Fundadores da RideMatch! {plan_svc.FOUNDER_BENEFIT}"
+        notify(oid, "Plano atualizado", msg + " Durante a fase de validação não há qualquer cobrança.", "sucesso")
     return jsonify({"ok": True, "plan_code": code, "founding_partner": founder})
+
+
+@app.put("/api/owner/plan")
+@require_roles("operador")
+def owner_plan_set():
+    """O Dono escolhe o plano entre os permitidos ao seu tipo de conta (ex: empresa pequena → só percentagem)."""
+    if team_context()["member"]:
+        return jsonify({"error": "Só o responsável da conta pode mudar o plano."}), 403
+    db = get_db()
+    owner = db.execute("SELECT * FROM users WHERE id=?", (g.current_user["id"],)).fetchone()
+    code = str((request.get_json(force=True, silent=True) or {}).get("plan_code") or "")
+    return _change_owner_plan(db, owner, code, bool(owner["founding_partner"]), None, by_owner=True)
+
+
+@app.put("/api/admin/plans-settings")
+@require_roles("admin")
+def admin_plans_settings():
+    data = request.get_json(force=True, silent=True) or {}
+    try:
+        limit = int(data.get("particular_max_vehicles"))
+    except (TypeError, ValueError):
+        raise ValidationError("Indique um número de veículos.", "particular_max_vehicles")
+    if not 1 <= limit <= 100:
+        raise ValidationError("O limite deve estar entre 1 e 100 veículos.", "particular_max_vehicles")
+    previous = particular_max_vehicles()
+    meta_set("particular_max_vehicles", str(limit))
+    get_db().commit()
+    log_action(g.current_user["id"], "planos_limite_particular", f"{previous} -> {limit}")
+    return jsonify({"ok": True, "particular_max_vehicles": limit})
 
 
 @app.get("/api/admin/owners/<int:oid>/plan-history")
@@ -4611,17 +4728,22 @@ def owner_plan_get():
     oid = fleet_owner_id()
     u, plan = owner_plan(db, oid)
     enforced = plans_enforced()
-    catalog = [plan_dict(r) for r in db.execute("SELECT * FROM plans WHERE active=1 ORDER BY sort_order, id").fetchall()]
+    fleet = db.execute("SELECT COUNT(*) c FROM vehicles WHERE owner_id=?", (oid,)).fetchone()["c"]
+    owner_type = u["owner_type"] or "individual"
+    catalog = [p for p in (plan_dict(r) for r in db.execute("SELECT * FROM plans WHERE active=1 ORDER BY sort_order, id").fetchall())
+               if plan_svc.audience_allows(p["audience"], owner_type)]
     if plan and not any(p["code"] == plan["code"] for p in catalog):
         catalog.append(plan)
     for p in catalog:
         p["effective_commission_rate"] = plan_svc.effective_commission(None, p.get("commission_rate"), DEFAULT_COMMISSION_RATE)
+        p["monthly_for_fleet"], p["tier_label"] = plan_monthly_for(p, fleet)
+    limit = particular_max_vehicles()
     return jsonify({
+        "owner_type": owner_type, "fleet_size": fleet, "can_change": not team_context()["member"],
+        "particular_max_vehicles": limit, "over_particular_limit": owner_type != "company" and fleet > limit,
         "plan": plan, "founding_partner": bool(u["founding_partner"]), "founding_partner_since": u["founding_partner_since"],
         "founder_benefit": plan_svc.FOUNDER_BENEFIT if u["founding_partner"] else None,
         "plan_started_at": u["plan_started_at"],
-        "subscription_status": u["subscription_status"] or "sem_subscricao",
-        "subscription_label": plan_svc.SUBSCRIPTION_STATUSES.get(u["subscription_status"] or "sem_subscricao"),
         "billing_active": billing_active(), "enforced": enforced, "all_features_unlocked": not enforced,
         "commission_rate": owner_commission_rate(db, oid), "features": plan_svc.FEATURES,
         "feature_list": [[k, v] for k, v in plan_svc.FEATURES.items()], "catalog": catalog,
@@ -5455,7 +5577,8 @@ def _fleet_profitability(db, p_from, p_to, vehicle_id=None):
     scope, params = fleet_scope()
     q = (f"SELECT v.id, v.name, v.marca, v.plate, v.category, v.status, "
          f"(SELECT COALESCE(u.commission_rate, (SELECT p.commission_rate FROM plans p WHERE p.code=COALESCE(u.plan_code, "
-         f"'{plan_svc.DEFAULT_PLAN}'))) FROM users u WHERE u.id=v.owner_id) AS commission_rate FROM vehicles v WHERE 1=1 {scope}")
+         f"CASE WHEN u.owner_type='company' THEN '{plan_svc.COMPANY_PLAN}' ELSE '{plan_svc.DEFAULT_PLAN}' END))) "
+         f"FROM users u WHERE u.id=v.owner_id) AS commission_rate FROM vehicles v WHERE 1=1 {scope}")
     if vehicle_id:
         q += " AND v.id=?"
         params = params + [vehicle_id]

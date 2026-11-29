@@ -1,5 +1,22 @@
 # Changelog
 
+## Modelo comercial híbrido: particulares por percentagem, empresas por mensalidade (Novembro 2026)
+
+- **Particulares:** só percentagem por reserva concluída (plano Básico), sem mensalidade.
+- **Empresas:** plano **Empresa** (antigo "Profissional") — mensalidade conforme o tamanho da frota (escalões
+  configuráveis: por defeito 1–5, 6–20 e 21+ veículos, preços "a definir") + uma percentagem pequena só nas
+  reservas que vêm da RideMatch (4% por defeito, se ainda não estava definida).
+- **Uma empresa pequena pode escolher** ficar só com a percentagem (Básico), em "O meu plano". Um particular não
+  pode ter o plano de empresas.
+- **Particular com muitos veículos** (mais de 4, configurável) é assinalado na lista de Donos e vê um aviso para
+  passar a conta de empresa — nada é bloqueado.
+- Contas de empresa sem plano escolhido passam a usar o plano Empresa por defeito.
+- Continua tudo **sem cobranças** na fase de validação.
+
+**Base de dados (aditiva):** colunas `plans.billing_model`, `plans.audience`, `plans.price_tiers`; chaves
+`plans_hybrid_model` e `particular_max_vehicles` em `app_meta`. A coluna antiga `plans.monthly_price` fica, sem uso.
+Textos e nomes dos planos só são atualizados se o Admin não os tiver alterado.
+
 ## Correção — diagnóstico da RideMatch AI (Novembro 2026)
 
 - Admin → *Faturação e planos*: botão **"Testar ligação"** e a **última falha** da IA com o motivo explicado

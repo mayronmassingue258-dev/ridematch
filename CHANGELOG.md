@@ -1,5 +1,19 @@
 # Changelog
 
+## Preparação para o lançamento (Novembro 2026)
+
+- **Reservas em simultâneo:** bloqueio por veículo na base de dados (PostgreSQL) à volta de "verificar datas →
+  gravar" — em reservas, mudança de datas, confirmação pelo Dono e bloqueios de datas. Se duas pessoas pedirem o
+  mesmo carro para as mesmas datas ao mesmo tempo, só uma fica com ele; a outra recebe "já está reservado".
+  Também evita que dois membros da equipa confirmem o mesmo pedido em duplicado.
+- **Telemóvel:** as tabelas (veículos, reservas, Donos, clientes, pagamentos…) passam a cartões legíveis;
+  os botões Mês/Semana/Dia do calendário deixaram de ficar cortados.
+- **Textos coerentes com a fase sem cobranças:** página inicial, Reservas e Multas já não prometem pagamento pela
+  plataforma enquanto a faturação estiver desligada (os textos antigos voltam sozinhos quando for ativada).
+- Plurais corretos ("1 reserva", "1 Dono registado").
+- Revisão de todos os ecrãs dos três perfis (80 ecrãs, computador e telemóvel): sem erros de JavaScript, sem
+  erros do servidor e sem páginas mais largas do que o ecrã.
+
 ## Modelo comercial híbrido: particulares por percentagem, empresas por mensalidade (Novembro 2026)
 
 - **Particulares:** só percentagem por reserva concluída (plano Básico), sem mensalidade.

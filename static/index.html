@@ -209,6 +209,7 @@
   .cal-dot.busy{background:var(--azure-500);} .cal-dot.busy.pendente{background:var(--warn);} .cal-dot.busy.concluida{background:var(--text-soft);}
   .cal-dot.blocked{background:repeating-linear-gradient(45deg,var(--border),var(--border) 2px,var(--surface-2) 2px,var(--surface-2) 4px);}
   .cal-nav button{background:var(--surface-2); border-radius:8px; width:30px; height:30px; font-weight:700;}
+  .cal-nav .seg button{width:auto; height:auto; min-height:30px;}
   .maint-row{display:flex; justify-content:space-between; align-items:center; padding:12px 0; border-bottom:1px solid var(--border); gap:10px; flex-wrap:wrap;}
   .maint-row:last-child{border-bottom:none;}
   .chat-thread{max-height:320px; overflow-y:auto; display:flex; flex-direction:column; gap:8px; padding:4px 2px;}
@@ -627,6 +628,23 @@
   .insp-notes{ font-size:13px; margin-top:6px; }
   .cal-cell.busy.pendente{ background:repeating-linear-gradient(45deg, var(--azure-500), var(--azure-500) 3px, #9DB8FF 3px, #9DB8FF 6px); }
   .cal-cell.blocked{ background:repeating-linear-gradient(45deg, var(--text-soft), var(--text-soft) 2px, var(--surface-2) 2px, var(--surface-2) 6px); }
+/* tabelas como cartões no telemóvel */
+@media (max-width:640px){
+  table.rt thead{ display:none; }
+  table.rt, table.rt tbody, table.rt tr, table.rt td{ display:block; width:100%; box-sizing:border-box; min-width:0 !important; }
+  table.rt{ table-layout:auto; }
+  table.rt td > *{ max-width:100%; }
+  table.rt td{ overflow-wrap:anywhere; }
+  table.rt tr{ border:1px solid var(--border); border-radius:12px; padding:10px 12px; margin:0 0 10px; background:var(--surface); }
+  table.rt tbody tr:nth-child(even), table.rt tbody tr:hover{ background:var(--surface); }
+  table.rt td, table.rt tbody tr:nth-child(even) td, table.rt tbody tr:hover td{ background:transparent !important; }
+  table.rt td{ position:relative; padding:5px 0 5px 40% !important; border:none !important; text-align:left !important; white-space:normal !important; min-height:22px; max-width:none !important; }
+  table.rt td::before{ content:attr(data-label); position:absolute; left:0; top:5px; width:37%; font-size:11.5px; font-weight:600; color:var(--text-soft); text-transform:uppercase; letter-spacing:.03em; }
+  table.rt td[data-label=""]{ padding-left:0 !important; }
+  table.rt td[data-label=""]::before{ display:none; }
+  table.rt td:first-child{ font-size:14.5px; }
+  .table-scroll{ overflow-x:visible; }
+}
 /* experiência avançada */
 .desc-label-row{ display:flex; justify-content:space-between; align-items:flex-end; gap:8px; }
 .ai-hint{ margin-top:8px; background:var(--surface-2); border-radius:10px; padding:10px 12px; font-size:12.5px; }
@@ -705,7 +723,7 @@
     <div class="land-hero-inner">
       <div class="land-eyebrow"><span class="live-dot"></span>A plataforma de aluguer de carros de Moçambique</div>
       <h1>Alugue o carro certo, <span class="hl">onde quer que vá</span> em Moçambique</h1>
-      <p class="sub">Reserve em minutos, pague com M-Pesa, e-Mola ou cartão, e acompanhe tudo — do levantamento à devolução — num único lugar, com total segurança e transparência.</p>
+      <p class="sub" data-billing-off="Encontre o carro certo em minutos, peça a reserva ao Dono e acompanhe tudo — do levantamento à devolução — num único lugar, com segurança e transparência.">Reserve em minutos, pague com M-Pesa, e-Mola ou cartão, e acompanhe tudo — do levantamento à devolução — num único lugar, com total segurança e transparência.</p>
       <div class="land-hero-ctas">
         <button class="btn-primary btn-lg" id="heroSmartBtn" onclick="enterGuest('smartmatch')">Encontrar o meu veículo</button>
         <button class="btn-ghost btn-lg" id="heroBrowseBtn" style="width:auto;" onclick="enterGuest('browse')">Ver todos os veículos</button>
@@ -730,7 +748,7 @@
     </div>
     <div class="steps-grid">
       <div class="step-card reveal"><div class="step-num">1</div><h3>Escolha o carro</h3><p>Filtre por cidade, categoria e preço, e veja specs e fotos reais de cada veículo.</p></div>
-      <div class="step-card reveal"><div class="step-num">2</div><h3>Reserve e pague</h3><p>M-Pesa, e-Mola ou cartão — confirmação automática assim que o pagamento é validado.</p></div>
+      <div class="step-card reveal"><div class="step-num">2</div><h3 data-billing-off="Peça a reserva">Reserve e pague</h3><p data-billing-off="O Dono confirma o pedido e combinam o pagamento diretamente — sem intermediários nem taxas para o cliente.">M-Pesa, e-Mola ou cartão — confirmação automática assim que o pagamento é validado.</p></div>
       <div class="step-card reveal"><div class="step-num">3</div><h3>Levante o veículo</h3><p>Escolha o local de levantamento, ou peça entrega ao seu endereço.</p></div>
       <div class="step-card reveal"><div class="step-num">4</div><h3>Devolva e avalie</h3><p>Inspeção digital na devolução, caução libertada, e uma avaliação rápida no fim.</p></div>
     </div>
@@ -745,7 +763,7 @@
     <div class="feat-grid">
       <div class="feat-card reveal"><div class="feat-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 2l8 4v6c0 5-3.4 8.4-8 10-4.6-1.6-8-5-8-10V6z"/></svg></div><h3>Segurança em cada reserva</h3><p>Autenticação por níveis de acesso, auditoria completa e caução digital protegem clientes e frota.</p></div>
       <div class="feat-card reveal"><div class="feat-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 21s7-6.5 7-12a7 7 0 1 0-14 0c0 5.5 7 12 7 12z"/><circle cx="12" cy="9" r="2.5"/></svg></div><h3>Localização em tempo real</h3><p>Acompanhe o seu veículo reservado num mapa real, do levantamento à devolução.</p></div>
-      <div class="feat-card reveal"><div class="feat-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="5" width="20" height="14" rx="2"/><path d="M2 10h20"/></svg></div><h3>M-Pesa, e-Mola e cartão</h3><p>Pague como preferir, com confirmação instantânea e recibo digital de cada transação.</p></div>
+      <div class="feat-card reveal"><div class="feat-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="5" width="20" height="14" rx="2"/><path d="M2 10h20"/></svg></div><h3 data-billing-off="Donos verificados e contrato digital">M-Pesa, e-Mola e cartão</h3><p data-billing-off="Identidade confirmada pela equipa RideMatch, contrato digital e inspeção com fotos na entrega e na devolução.">Pague como preferir, com confirmação instantânea e recibo digital de cada transação.</p></div>
       <div class="feat-card reveal"><div class="feat-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg></div><h3>Chat direto com o operador</h3><p>Tire dúvidas sobre a sua reserva sem sair da plataforma, com notificações em tempo real.</p></div>
       <div class="feat-card reveal"><div class="feat-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 13l1.2-4.4A2 2 0 0 1 6.1 7h9.3a2 2 0 0 1 1.8 1.1L19 13v5a1 1 0 0 1-1 1h-1a1 1 0 0 1-1-1v-1H8v1a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1v-5z"/><circle cx="7.5" cy="16.5" r="1.5"/><circle cx="16.5" cy="16.5" r="1.5"/></svg></div><h3>Frota verificada</h3><p>Especificações completas, galeria de fotos e manutenção em dia para cada veículo.</p></div>
       <div class="feat-card reveal"><div class="feat-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 3l2.6 5.6 6 .8-4.4 4.2 1.1 6-5.3-3-5.3 3 1.1-6-4.4-4.2 6-.8z"/></svg></div><h3>Avaliações reais</h3><p>Veja a nota de cada carro antes de reservar, com base em experiências de outros clientes.</p></div>
@@ -764,7 +782,7 @@
   <section class="land-section">
     <div class="stats-band reveal">
       <div><div class="stat-num" data-target="11">0</div><span>Províncias de Moçambique</span></div>
-      <div><div class="stat-num" data-target="3">0</div><span>Formas de pagar: M-Pesa, e-Mola, cartão</span></div>
+      <div><div class="stat-num" data-target="3">0</div><span data-billing-off="Passos para reservar: escolher, pedir, levantar">Formas de pagar: M-Pesa, e-Mola, cartão</span></div>
       <div><div class="stat-num" data-target="100" data-suffix="%">0</div><span>Anúncios revistos pela equipa</span></div>
       <div><div class="stat-num" data-target="3">0</div><span>Níveis de acesso seguros</span></div>
     </div>
@@ -971,6 +989,7 @@ const IC = (()=>{ const w = d => `<svg class="ic" viewBox="0 0 24 24" fill="none
   check: w('<path d="M20 6L9 17l-5-5"/>'),
   live: '<span class="live-dot"></span>',
 }; })();
+const plural = (n, one, many)=> `${n} ${n===1 ? one : many}`;
 const money = (n)=> Number(n||0).toLocaleString('pt-PT', {maximumFractionDigits:2});
 // datas do servidor vêm em UTC "AAAA-MM-DD HH:MM:SS" (bases antigas podem ter ".123+00")
 function parseServerDate(s){
@@ -994,7 +1013,15 @@ function fmtDateTime(s){ const d = parseServerDate(s); return d && !isNaN(d) ? d
 let APP_CONFIG = {payment_mode:'simulado', billing_active:false};
 // Fase de validação: sem pagamentos/comissões pela RideMatch enquanto a faturação estiver desligada
 const billingOn = ()=> !!(APP_CONFIG && APP_CONFIG.billing_active);
-fetch('/api/config').then(r=>r.json()).then(c=>{ APP_CONFIG = c; if(typeof syncAuthUI==='function') syncAuthUI(); }).catch(()=>{});
+// textos públicos que dependem da faturação: sem cobranças pela plataforma, nada de prometer M-Pesa/e-Mola/cartão
+function applyBillingCopy(){
+  document.querySelectorAll('[data-billing-off]').forEach(el=>{
+    if(!el.dataset.billingOn) el.dataset.billingOn = el.textContent;
+    el.textContent = APP_CONFIG.billing_active ? el.dataset.billingOn : el.dataset.billingOff;
+  });
+}
+applyBillingCopy();
+fetch('/api/config').then(r=>r.json()).then(c=>{ APP_CONFIG = c; applyBillingCopy(); if(typeof syncAuthUI==='function') syncAuthUI(); }).catch(()=>{});
 
 // -------------------------------------------------------------------------
 // Validação em tempo real de campos de documento (BI, carta, NUIT): impede
@@ -1577,6 +1604,19 @@ function setActiveNav(view){
 
 const RENDERERS = {}; // view -> async function
 
+function labelTables(root){
+  root.querySelectorAll('table:not(.cal-table):not(.cal-week):not(.tiers-table)').forEach(t=>{
+    const heads = [...t.querySelectorAll('thead th')].map(th=>th.textContent.replace(/\s+/g,' ').trim());
+    if(!heads.length) return;
+    t.classList.add('rt');
+    t.querySelectorAll('tbody tr').forEach(tr=>{ let i = 0; [...tr.children].forEach(td=>{
+      if(!td.hasAttribute('data-label')) td.setAttribute('data-label', td.colSpan > 1 ? '' : (heads[i]||''));
+      i += td.colSpan || 1; }); });
+  });
+}
+(()=>{ let pending = false;
+  new MutationObserver(()=>{ if(pending) return; pending = true; requestAnimationFrame(()=>{ pending = false; labelTables(document); }); })
+    .observe(document.body, {childList:true, subtree:true}); })();
 async function setView(view){
   state.view = view;
   setActiveNav(view);
@@ -3032,7 +3072,7 @@ RENDERERS.vehicles = async (el)=>{
   };
   el.innerHTML = `
   <div class="sectionhead">
-    <div><h2>Frota de veículos</h2><p>${vehicles.length} veículos registados.</p></div>
+    <div><h2>Frota de veículos</h2><p>${plural(vehicles.length,'veículo registado','veículos registados')}.</p></div>
     ${can('vehicles.manage') ? `<div style="display:flex; gap:8px; flex-wrap:wrap;"><button class="btn-ghost" onclick="openImportVehicles()">Importar CSV</button><button class="btn-primary" id="addVehicleBtn">+ Adicionar veículo</button></div>` : ''}
   </div>
   ${!isAdmin && vehicles.some(v=>v.approval_status!=='approved' || !v.cover_photo) ? `<div class="card notice">${IC.alert}
@@ -3739,7 +3779,7 @@ RENDERERS.bookings = async (el)=>{
   };
   el.innerHTML = `<div class="sectionhead"><div><h2>${driver ? 'As minhas viagens' : 'Reservas'}</h2><p>${driver
       ? 'Viagens que lhe foram atribuídas. Faça a inspeção na entrega e na devolução.'
-      : `${rows.length} reservas no total. Uma reserva só fica <b>confirmada</b> depois de paga.`}</p></div></div>
+      : `${plural(rows.length,'reserva','reservas')} no total. ${billingOn() ? 'Uma reserva só fica <b>confirmada</b> depois de paga.' : 'Os pedidos ficam <b>confirmados</b> quando o Dono aceita; o pagamento é combinado diretamente com o cliente.'}`}</p></div></div>
   <div class="card">${rows.length? `<table><thead><tr><th>Cliente</th><th>Veículo</th><th>Período</th><th>Modalidade</th><th>Total</th><th>Estado</th><th></th></tr></thead><tbody>
   ${rows.map(b=>`<tr><td>${esc(b.customer_name)}${b.customer_phone?`<br><span class="nowrap" style="color:var(--text-soft);font-size:12px;">${esc(b.customer_phone)}</span>`:''}</td><td>${esc(b.vehicle_name)}<br><span class="nowrap" style="color:var(--text-soft);font-size:12px;">${esc(b.plate)}</span></td>
   <td>${fmtPeriod(b.start_date, b.end_date)}${b.delivery_requested?`<br><span class="badge warn" style="margin-top:4px;">${IC.truck}Entregar em: ${esc(b.delivery_address)}</span>`:''}${b.coupon_code?`<br><span class="badge ok" style="margin-top:4px;">Cupão ${esc(b.coupon_code)}</span>`:''}</td>
@@ -4371,7 +4411,7 @@ RENDERERS.contract = async (el)=>{
 
 RENDERERS.customers = async (el)=>{
   const rows = await api('/api/admin/users?role=cliente');
-  el.innerHTML = `<div class="sectionhead"><div><h2>Clientes</h2><p>${rows.length} clientes registados.</p></div></div>
+  el.innerHTML = `<div class="sectionhead"><div><h2>Clientes</h2><p>${plural(rows.length,'cliente registado','clientes registados')}.</p></div></div>
   <div class="card"><table><thead><tr><th>Nome</th><th>Email</th><th>Carta de condução</th><th>Cidade</th><th>Estado</th><th></th></tr></thead><tbody>
   ${rows.map(u=>`<tr><td>${escapeHtml(u.name)}</td><td>${escapeHtml(u.email)}</td><td class="mono">${escapeHtml(u.license_number)||'—'}</td><td>${esc(u.city||'—')}</td><td>${badge(u.status)}</td>
   <td><button class="btn-mini ${u.status==='ativo'?'danger':''}" onclick="toggleUserStatus(${u.id}, '${u.status==='ativo'?'suspenso':'ativo'}')">${u.status==='ativo'?'Suspender':'Reativar'}</button></td></tr>`).join('')}
@@ -4379,7 +4419,7 @@ RENDERERS.customers = async (el)=>{
 };
 RENDERERS.operators = async (el)=>{
   const rows = await api('/api/admin/owners');
-  el.innerHTML = `<div class="sectionhead"><div><h2>Donos</h2><p>${rows.length} donos registados.</p></div></div>
+  el.innerHTML = `<div class="sectionhead"><div><h2>Donos</h2><p>${plural(rows.length,'Dono registado','Donos registados')}.</p></div></div>
   <div class="card">${rows.length? `<table><thead><tr><th>Nome</th><th>Email</th><th>Tipo</th><th>Veículos</th><th>Plano</th><th>Comissão</th><th>Saldo</th><th>Verificação</th><th>Selo</th><th></th></tr></thead><tbody>
   ${rows.map(u=>`<tr><td>${escapeHtml(u.name)}${u.owner_type==='company' && u.company? `<br><span style="font-size:11.5px;color:var(--text-soft);">${escapeHtml(u.company.legal_name)}</span>`:''}</td><td>${escapeHtml(u.email)}</td>
   <td>${u.owner_type==='company'?'Empresa':'Particular'}</td><td>${u.vehicle_count}</td>
@@ -4729,7 +4769,7 @@ window.toggleUserStatus = async (id, status)=>{
 /* ================= LEVANTAMENTOS (Admin) ================= */
 RENDERERS.payouts = async (el)=>{
   const rows = await api('/api/payouts');
-  el.innerHTML = `<div class="sectionhead"><div><h2>Levantamentos</h2><p>${rows.length} pedidos no total.</p></div></div>
+  el.innerHTML = `<div class="sectionhead"><div><h2>Levantamentos</h2><p>${plural(rows.length,'pedido','pedidos')} no total.</p></div></div>
   <div class="card">${rows.length? `<table><thead><tr><th>Dono</th><th>Valor</th><th>Método</th><th>Estado</th><th>Pedido em</th><th></th></tr></thead><tbody>
   ${rows.map(p=>`<tr><td>${esc(p.owner_name||'—')}${p.owner_email?`<br><span style="font-size:11.5px;color:var(--text-soft);">${esc(p.owner_email)}</span>`:''}</td><td class="mono">MT ${money(p.amount)}</td><td>${({mpesa:'M-Pesa',emola:'e-Mola',transferencia_bancaria:'Transferência'})[p.method]}</td>
   <td>${badge(p.status==='pago'?'ativo':(p.status==='rejeitado'?'suspenso':'pendente'))}</td>
@@ -4813,7 +4853,7 @@ function openRequestPayout(available){
 RENDERERS.fines = async (el)=>{
   const [rows, bookings] = await Promise.all([api('/api/fines'), api('/api/bookings')]);
   const finable = bookings.filter(b=> ['confirmada','em_curso','concluida'].includes(b.status));
-  el.innerHTML = `<div class="sectionhead"><div><h2>Multas & infrações</h2><p>Cada multa fica ligada a uma reserva paga — o cliente é notificado e paga na plataforma.</p></div>
+  el.innerHTML = `<div class="sectionhead"><div><h2>Multas & infrações</h2><p>${billingOn() ? 'Cada multa fica ligada a uma reserva paga — o cliente é notificado e paga na plataforma.' : 'Cada multa fica ligada a uma reserva — o cliente é notificado e o pagamento é combinado diretamente com o Dono.'}</p></div>
   <button class="btn-primary" id="addFineBtn">+ Registar multa</button></div>
   <div class="card">${rows.length? `<table><thead><tr><th>Cliente</th><th>Veículo</th><th>Motivo</th><th>Local</th><th>Valor</th><th>Estado</th><th></th></tr></thead><tbody>
   ${rows.map(f=>`<tr><td>${esc(f.customer_name)||'—'}</td><td>${esc(f.vehicle_name)} <span class="mono" style="color:var(--text-soft);font-size:12px;">${esc(f.plate)}</span>${f.booking_id?`<br><span style="font-size:11px;color:var(--text-soft);">Reserva #${f.booking_id}</span>`:''}</td><td>${esc(f.reason)}</td><td>${esc(f.location||'—')}</td><td class="mono">MT ${money(f.amount)}</td><td>${badge(f.status)}</td>

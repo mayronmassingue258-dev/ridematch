@@ -632,6 +632,16 @@ class PGConnection:
         cur.execute(sql2, params)
         return _PGCursor(cur, is_insert)
 
+    def lock(self, namespace, key):
+        """Bloqueio exclusivo até ao fim da transação (commit/rollback), partilhado por TODOS os processos do
+        servidor — ex: um veículo de cada vez a verificar e gravar datas, para duas pessoas não ficarem com o
+        mesmo carro nas mesmas datas."""
+        sql = "SELECT pg_advisory_xact_lock(%s, %s)"
+        if not self.in_tx:
+            sql = "BEGIN; " + sql
+            self.in_tx = True
+        self.conn.cursor().execute(sql, (int(namespace), int(key)))
+
     def executescript(self, script):
         if self.in_tx:
             self.commit()
@@ -3581,6 +3591,16 @@ BUSY_VEHICLES_SQL = (
 )
 
 
+VEHICLE_LOCK = 7101   # espaço dos bloqueios por veículo (pg_advisory_xact_lock)
+
+
+def lock_vehicle_dates(db, vehicle_id):
+    """Serializa, por veículo, "verificar se as datas estão livres → gravar". Sem isto, dois pedidos ao mesmo tempo
+    podiam ambos ver as datas livres e ficar com o mesmo carro. Liberta-se no commit/rollback (ou no fim do pedido)."""
+    if hasattr(db, "lock"):
+        db.lock(VEHICLE_LOCK, vehicle_id)
+
+
 def vehicle_has_overlap(db, vehicle_id, start_date, end_date, exclude_booking_id=None):
     """True se o período pedido colide com uma reserva ativa (pendente/confirmada/em curso) ou com
     dias bloqueados pelo Dono. Um dia de devolução pode ser o dia de levantamento da reserva seguinte."""
@@ -3698,6 +3718,7 @@ def create_booking():
     vehicle = db.execute("SELECT v.* FROM vehicles v WHERE v.id=?" + PUBLIC_VEHICLE_SQL, (int(vehicle_id),)).fetchone()
     if not vehicle:
         return jsonify({"error": "Este veículo não está disponível para reserva."}), 404
+    lock_vehicle_dates(db, vehicle["id"])
     if vehicle_has_overlap(db, vehicle["id"], start_date, end_date):
         return jsonify({"error": "O veículo já está reservado (total ou parcialmente) nessas datas. "
                                   "Escolha outras datas ou outro veículo."}), 409
@@ -3805,6 +3826,7 @@ def update_booking_dates(bid):
                                   "cancele e faça um novo pedido."}), 409
     if db.execute("SELECT 1 FROM payments WHERE booking_id=? AND status='pendente'", (bid,)).fetchone():
         return jsonify({"error": "Há um pagamento desta reserva em verificação — não é possível alterar as datas agora."}), 409
+    lock_vehicle_dates(db, booking["vehicle_id"])
     if vehicle_has_overlap(db, booking["vehicle_id"], start_date, end_date, exclude_booking_id=bid):
         return jsonify({"error": "O veículo já está reservado nessas datas."}), 409
     vehicle = db.execute("SELECT * FROM vehicles WHERE id=?", (booking["vehicle_id"],)).fetchone()
@@ -3895,6 +3917,10 @@ def booking_decision(bid):
         return jsonify({"error": "Este pedido já foi respondido ou já não está pendente."}), 409
     now_str = datetime.datetime.utcnow().strftime("%Y-%m-%d %H:%M:%S")
     if decision == "aceite" and not billing_active():
+        lock_vehicle_dates(db, booking["vehicle_id"])
+        fresh = db.execute("SELECT status, owner_decision FROM bookings WHERE id=?", (bid,)).fetchone()
+        if fresh["status"] != "pendente" or fresh["owner_decision"] not in pending_states:
+            return jsonify({"error": "Este pedido já foi respondido ou já não está pendente."}), 409
         if vehicle_has_overlap(db, booking["vehicle_id"], booking["start_date"], booking["end_date"], exclude_booking_id=bid):
             return jsonify({"error": "O veículo já tem outra reserva confirmada nessas datas."}), 409
         db.execute("UPDATE bookings SET status='confirmada', owner_decision='aceite', owner_decided_at=?, owner_decision_note=? "
@@ -5483,6 +5509,7 @@ def create_vehicle_block(vid):
     if (end - start).days > 366:
         raise ValidationError("Um bloqueio pode ter no máximo 1 ano.", "end_date")
     reason = data.get("reason") if data.get("reason") in BLOCK_REASONS else "outro"
+    lock_vehicle_dates(db, vid)
     clash = db.execute(
         "SELECT id, start_date, end_date FROM bookings WHERE vehicle_id=? AND status IN ('pendente','confirmada','em_curso') "
         "AND start_date <= ? AND end_date > ? LIMIT 1", (vid, end.isoformat(), start.isoformat())).fetchone()

@@ -1,5 +1,12 @@
 # Changelog
 
+## Página inicial com fotografia de fundo (Dezembro 2026)
+
+- Título da página inicial sobre uma fotografia real (cliente à janela de um carro): no computador a foto ocupa o lado
+  direito e funde-se num fundo azul-escuro onde fica o texto em branco; no telemóvel a foto fica em cima (cara visível)
+  e o texto por baixo. Versões leves da foto (~100 KB no telemóvel, ~175 KB no computador).
+- Barra do topo da página inicial sempre sólida (legível por cima da foto).
+
 ## Simplificação para o lançamento (Dezembro 2026)
 
 - **Menu do Dono mais simples:** Painel, Veículos, Reservas e Calendário à vista; o resto (rentabilidade, IA,

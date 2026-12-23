@@ -534,6 +534,33 @@
   .search-bar{ border-radius:14px; box-shadow:var(--shadow-sm); align-items:center; }
   .search-select{ min-width:170px; }
   #searchProvincia{ min-width:220px; }
+  /* página inicial: fotografia de fundo atrás do título */
+  .land-nav{ background:var(--surface); border-bottom:1px solid var(--border); box-shadow:var(--shadow-sm); }
+  .land-hero.photo{ background:#0A1430; color:#fff; min-height:min(100vh, 860px); }
+  .land-hero.photo .hero-photo{ position:absolute; top:0; right:0; bottom:0; width:62%; z-index:0; }
+  .land-hero.photo .hero-photo img{ width:100%; height:100%; object-fit:cover; object-position:50% 34%; display:block; }
+  .land-hero.photo .hero-shade{ position:absolute; inset:0; z-index:1; pointer-events:none;
+    background:linear-gradient(90deg, #0A1430 0%, #0A1430 36%, rgba(10,20,48,.82) 46%, rgba(10,20,48,.25) 64%, rgba(10,20,48,0) 80%),
+               linear-gradient(0deg, rgba(10,20,48,.55) 0%, rgba(10,20,48,0) 30%); }
+  .land-hero.photo .hero-showcase{ display:none !important; }
+  .land-hero.photo .land-hero-inner{ z-index:2; }
+  .land-hero.photo .land-eyebrow{ background:rgba(255,255,255,.12); border-color:rgba(255,255,255,.28); color:#fff; box-shadow:none; backdrop-filter:blur(6px); }
+  .land-hero.photo h1{ color:#fff; text-shadow:0 2px 24px rgba(0,0,0,.25); }
+  .land-hero.photo h1 .hl{ background:linear-gradient(100deg,#A9C1FF,#6E96FF); -webkit-background-clip:text; background-clip:text; color:transparent; }
+  .land-hero.photo p.sub{ color:rgba(255,255,255,.86); }
+  .land-hero.photo .btn-ghost{ background:#fff; color:#0B1530; border-color:#fff; }
+  .land-hero.photo .btn-ghost:hover{ background:#EEF3FF; }
+  .land-hero.photo .land-hero-stats .stat-num{ color:#fff; }
+  .land-hero.photo .land-hero-stats span{ color:rgba(255,255,255,.72); }
+  @media (max-width:700px){
+    /* telemóvel: a foto em cima (cara visível) e o texto por baixo, sobre a parte escura */
+    .land-hero.photo{ min-height:auto; display:block; padding:calc(62px + 44svh) 18px 40px; }
+    .land-hero.photo .hero-photo{ width:100%; bottom:auto; height:calc(62px + 54svh); }
+    .land-hero.photo .hero-photo img{ object-position:50% 30%; }
+    .land-hero.photo .hero-shade{ background:linear-gradient(180deg, rgba(10,20,48,0) 0%, rgba(10,20,48,0) calc(62px + 26svh), rgba(10,20,48,.75) calc(62px + 42svh), #0A1430 calc(62px + 54svh)); }
+    .land-hero.photo .land-eyebrow{ font-size:12px; }
+  }
+
 
   /* página inicial */
   .land-eyebrow{ font-weight:600; box-shadow:var(--shadow-sm); }
@@ -850,9 +877,10 @@ tr:has(.row-menu[open]){ position:relative; z-index:31; }
     </div>
   </nav>
 
-  <section class="land-hero">
-    <div class="land-orb o1"></div>
-    <div class="land-orb o2"></div>
+  <section class="land-hero photo">
+    <picture class="hero-photo"><source media="(max-width:700px)" srcset="/brand/hero-900.jpg">
+      <img src="/brand/hero-1200.jpg" alt="Cliente sorridente à janela de um carro alugado" fetchpriority="high" decoding="async"></picture>
+    <div class="hero-shade"></div>
     
     <div class="land-hero-inner">
       <div class="land-eyebrow"><span class="live-dot"></span>A plataforma de aluguer de carros de Moçambique</div>

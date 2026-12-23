@@ -1,6 +1,8 @@
 // Teste de interface (Playwright). Ver tests/e2e/README.md.
 const { chromium } = require('playwright');
 const OUT = process.env.E2E_OUT || require('path').join(__dirname, 'shots'), B = (process.env.E2E_BASE || 'http://localhost:5055'), errs = [];
+const showMore = pg => pg.evaluate(() => document.querySelector('#sidebarNav .nav-more')?.classList.remove('collapsed'));
+const openRowMenu = async (pg, row) => { const d = await pg.$(`${row} details.row-menu`); if (d && !(await d.evaluate(x => x.open))) await pg.click(`${row} details.row-menu > summary`); };
 const d = n => { const x = new Date(); x.setDate(x.getDate()+n); return x.toISOString().slice(0,10); };
 const PNG = Buffer.concat([Buffer.from([0x89,0x50,0x4e,0x47,0x0d,0x0a,0x1a,0x0a]), Buffer.alloc(12000, 48)]);
 const txt = async (p, sel) => (await p.textContent(sel)).replace(/\s+/g,' ').trim();
@@ -25,7 +27,7 @@ const txt = async (p, sel) => (await p.textContent(sel)).replace(/\s+/g,' ').tri
   await o.screenshot({path:`${OUT}/trust-docs.png`}); await o.click('.modal [data-close]');
   // 2. Admin verifica na fila
   const a = await mk(); await login(a, 'admin@ridematch.co.mz', 'admin123', 'admin', '/admin');
-  await a.click('#sidebarNav .navitem[data-view="verifications"]'); await a.waitForSelector('#content tbody tr');
+  await showMore(a); await a.click('#sidebarNav .navitem[data-view="verifications"]'); await a.waitForSelector('#content tbody tr');
   console.log('2) fila do Admin:', (await a.$$('#content tbody tr')).length, 'documentos');
   while(await a.$('#content tbody tr button:has-text("Verificar")')){ await a.click('#content tbody tr button:has-text("Verificar")'); await a.waitForTimeout(700); }
   await a.screenshot({path:`${OUT}/trust-admin-docs.png`});
@@ -52,11 +54,11 @@ const txt = async (p, sel) => (await p.textContent(sel)).replace(/\s+/g,' ').tri
   await o.evaluate(()=>setView('bookings')); await o.waitForSelector('#content tbody tr');
   const row = `#content tbody tr:has-text("${d(40).slice(8,10).replace(/^0/,'')}")`;
   const myRow = '#content tbody tr:first-child';
-  await o.click(`${myRow} >> text=Contrato`); await o.waitForSelector('.contract-text');
+  await openRowMenu(o, `${myRow}`); await o.click(`${myRow} >> text=Contrato`); await o.waitForSelector('.contract-text');
   console.log('5) contrato no Dono:', (await txt(o, '.modal .sub')).slice(0, 70), '| tem a matrícula:', /[A-Z]{3}-\d{3}-[A-Z]{2}/.test(await o.textContent('.contract-text')));
   await o.screenshot({path:`${OUT}/trust-contract.png`}); await o.click('.modal [data-close]');
-  await o.click(`${myRow} >> text=Iniciar viagem`); await o.waitForTimeout(900);
-  await o.click(`${myRow} >> text=Inspeção`); await o.waitForSelector('#in_save');
+  await openRowMenu(o, `${myRow}`); await o.click(`${myRow} >> text=Iniciar viagem`); await o.waitForTimeout(900);
+  await openRowMenu(o, `${myRow}`); await o.click(`${myRow} >> text=Inspeção`); await o.waitForSelector('#in_save');
   await o.fill('#in_km','40100'); await o.selectOption('#in_fuel','cheio');
   for(const k of ['pneu_sobressalente','macaco','triangulo','colete']) await o.check(`#in_acc input[value="${k}"]`);
   await o.fill('#in_damages','Risco na porta traseira'); await o.click('#in_save'); await o.waitForTimeout(900);
@@ -65,12 +67,12 @@ const txt = async (p, sel) => (await p.textContent(sel)).replace(/\s+/g,' ').tri
   await o.click('#in_save'); await o.waitForTimeout(900);
   console.log('   inspeções:', (await txt(o, '#insp_list')).slice(0, 160));
   await o.click('#in_close');
-  await o.click(`${myRow} >> text=Concluir`); await o.waitForTimeout(900);
-  await o.click(`${myRow} >> text=Avaliar cliente`); await o.waitForSelector('#cr_send');
+  await openRowMenu(o, `${myRow}`); await o.click(`${myRow} >> text=Concluir`); await o.waitForTimeout(900);
+  await openRowMenu(o, `${myRow}`); await o.click(`${myRow} >> text=Avaliar cliente`); await o.waitForSelector('#cr_send');
   await o.click('#cr_stars button[data-n="2"]'); await o.click('#cr_send'); await o.waitForTimeout(300);
   console.log('6) 2★ sem comentário:', await txt(o, '#cr_error'));
   await o.fill('#cr_comment', 'Devolveu com meio depósito e sem o triângulo'); await o.click('#cr_send'); await o.waitForTimeout(900);
-  await o.click(`${myRow} >> text=Historial do cliente`); await o.waitForSelector('.modal .rep-box');
+  await openRowMenu(o, `${myRow}`); await o.click(`${myRow} >> text=Historial do cliente`); await o.waitForSelector('.modal .rep-box');
   console.log('   historial do cliente:', (await txt(o, '.modal .rep-box')).slice(0, 120)); await o.click('.modal [data-close]');
   // 6. Cliente contesta a inspeção de devolução e a avaliação
   await c.evaluate(()=>setView('mybookings')); await c.waitForSelector('#content tbody tr');
@@ -99,12 +101,12 @@ const txt = async (p, sel) => (await p.textContent(sel)).replace(/\s+/g,' ').tri
   console.log('9) resposta do Dono na tabela:', (await txt(o, '#content tbody tr:first-child')).includes('reforçámos'));
   await o.screenshot({path:`${OUT}/trust-reviews.png`});
   // 8. Admin decide a contestação e abre o modelo de contrato
-  await a.click('#sidebarNav .navitem[data-view="appeals"]'); await a.waitForSelector('#content .maint-row');
+  await showMore(a); await a.click('#sidebarNav .navitem[data-view="appeals"]'); await a.waitForSelector('#content .maint-row');
   await a.click('#content button:has-text("Aceitar")'); await a.waitForSelector('#ra_send');
   await a.fill('#ra_text', 'As fotos da devolução mostram o triângulo.'); await a.click('#ra_send'); await a.waitForTimeout(900);
   console.log('10) contestação decidida:', (await txt(a, '#content .maint-row')).includes('Aceite'));
   await a.screenshot({path:`${OUT}/trust-appeals.png`});
-  await a.click('#sidebarNav .navitem[data-view="contract"]'); await a.waitForSelector('#ct_body');
+  await showMore(a); await a.click('#sidebarNav .navitem[data-view="contract"]'); await a.waitForSelector('#ct_body');
   await a.fill('#ct_body', (await a.inputValue('#ct_body')) + ' {{inexistente}}'); await a.click('#ct_save'); await a.waitForTimeout(500);
   console.log('    modelo com campo falso:', await txt(a, '#ct_error'));
   // 9. Dono: perfil com reputação e avaliações

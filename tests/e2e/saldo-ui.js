@@ -4,6 +4,7 @@ const { chromium } = require('playwright');
 const { execSync } = require('child_process');
 const OUT = process.env.E2E_OUT || require('path').join(__dirname, 'shots');
 const B = process.env.E2E_BASE || 'http://localhost:5055';
+const showMore = pg => pg.evaluate(() => document.querySelector('#sidebarNav .nav-more')?.classList.remove('collapsed'));
 const errs = [];
 let failed = 0;
 const check = (ok, label) => { console.log(`${ok ? 'OK  ' : 'FALHA'} ${label}`); if (!ok) failed++; };
@@ -18,7 +19,7 @@ const sql = q => execSync(`psql -qtA ${process.env.E2E_DATABASE_URL} -c "${q}"`)
   await a.goto(B + '/admin'); await a.waitForSelector('#f_email');
   await a.fill('#f_email', 'admin@ridematch.co.mz'); await a.fill('#f_password', 'admin123'); await a.click('#authSubmit');
   await a.waitForSelector('#screen-app:not(.hidden)');
-  await a.click('#sidebarNav .navitem[data-view="billing"]'); await a.waitForSelector('#creditAdmin .card');
+  await showMore(a); await a.click('#sidebarNav .navitem[data-view="billing"]'); await a.waitForSelector('#creditAdmin .card');
   await a.click('text=Ligar saldo pré-pago'); await a.waitForSelector('#creditAdmin .badge.ok');
   await a.fill('#cp_mpn', '84 000 1111'); await a.fill('#cp_mpt', 'RideMatch Lda'); await a.click('#cp_save');
   await a.waitForTimeout(600);
@@ -38,7 +39,7 @@ const sql = q => execSync(`psql -qtA ${process.env.E2E_DATABASE_URL} -c "${q}"`)
   check(!(await o.evaluate(() => document.documentElement.scrollWidth > window.innerWidth + 1)), 'Dono (telemóvel): sem deslocamento horizontal');
   await o.screenshot({ path: `${OUT}/saldo-dono.png`, fullPage: true });
 
-  await a.click('#sidebarNav .navitem[data-view="billing"]'); await a.waitForSelector('#creditAdmin .card');
+  await showMore(a); await a.click('#sidebarNav .navitem[data-view="billing"]'); await a.waitForSelector('#creditAdmin .card');
   await a.click('#creditAdmin tr:has-text("MPX55TEST") >> text=Confirmar'); await a.waitForTimeout(900);
   await a.waitForSelector('#creditAdmin tr:has-text("MPX55TEST") .badge.ok');
   check(true, 'admin: carregamento confirmado');

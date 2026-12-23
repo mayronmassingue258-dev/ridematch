@@ -3,6 +3,7 @@
 const { chromium } = require('playwright');
 const OUT = process.env.E2E_OUT || require('path').join(__dirname, 'shots');
 const B = process.env.E2E_BASE || 'http://localhost:5055';
+const showMore = pg => pg.evaluate(() => document.querySelector('#sidebarNav .nav-more')?.classList.remove('collapsed'));
 const errs = [];
 let failed = 0;
 const check = (ok, label) => { console.log(`${ok ? 'OK  ' : 'FALHA'} ${label}`); if (!ok) failed++; };
@@ -48,7 +49,7 @@ const txt = async (p, sel) => (await p.textContent(sel)).replace(/\s+/g, ' ').tr
   await a.goto(B + '/admin'); await a.waitForSelector('#f_email');
   await a.fill('#f_email', 'admin@ridematch.co.mz'); await a.fill('#f_password', 'admin123'); await a.click('#authSubmit');
   await a.waitForSelector('#screen-app:not(.hidden)');
-  await a.click('#sidebarNav .navitem[data-view="billing"]'); await a.waitForSelector('#aiAdmin .kpis');
+  await showMore(a); await a.click('#sidebarNav .navitem[data-view="billing"]'); await a.waitForSelector('#aiAdmin .kpis');
   const adm = await txt(a, '#aiAdmin');
   check(adm.includes('Google Gemini') && adm.includes('Pedidos hoje'), 'admin: estado da IA e consumo');
 

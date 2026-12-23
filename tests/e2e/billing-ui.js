@@ -2,6 +2,7 @@
 const { chromium } = require('playwright');
 const OUT = process.env.E2E_OUT || require('path').join(__dirname, 'shots');
 const B = process.env.E2E_BASE || 'http://localhost:5055';
+const showMore = pg => pg.evaluate(() => document.querySelector('#sidebarNav .nav-more')?.classList.remove('collapsed'));
 const errs = [];
 const d = n => { const x = new Date(); x.setDate(x.getDate() + n); return x.toISOString().slice(0, 10); };
 const txt = async (p, sel) => (await p.textContent(sel)).replace(/\s+/g, ' ').trim();
@@ -49,11 +50,11 @@ const check = (ok, label) => { console.log(`${ok ? 'OK  ' : 'FALHA'} ${label}`);
 
   // Admin: ecrã de faturação e ativação bloqueada
   const a = await mk(); await login(a, 'admin@ridematch.co.mz', 'admin123', 'admin', '/admin');
-  await a.click('#sidebarNav .navitem[data-view="billing"]'); await a.waitForSelector('#content .card');
+  await showMore(a); await a.click('#sidebarNav .navitem[data-view="billing"]'); await a.waitForSelector('#content .card');
   const adm = await txt(a, '#content');
   check(adm.includes('Não ativada') && adm.includes('bloqueada no servidor'), 'admin: faturação "Não ativada" e ativação bloqueada');
   await a.screenshot({ path: `${OUT}/billing-admin.png` });
-  await a.click('#sidebarNav .navitem[data-view="operators"]'); await a.waitForSelector('#content tbody tr');
+  await showMore(a); await a.click('#sidebarNav .navitem[data-view="operators"]'); await a.waitForSelector('#content tbody tr');
   check((await txt(a, '#content thead')).includes('Selo'), 'admin: coluna "Selo" na lista de Donos');
 
   await b.close();

@@ -2,6 +2,7 @@
 const { chromium } = require('playwright');
 const OUT = process.env.E2E_OUT || require('path').join(__dirname, 'shots');
 const B = (process.env.E2E_BASE || 'http://localhost:5055');
+const openRowMenu = async (pg, row) => { const d = await pg.$(`${row} details.row-menu`); if (d && !(await d.evaluate(x => x.open))) await pg.click(`${row} details.row-menu > summary`); };
 const errs = [];
 const d = n => { const x = new Date(); x.setDate(x.getDate()+n); return x.toISOString().slice(0,10); };
 (async()=>{
@@ -49,7 +50,7 @@ const d = n => { const x = new Date(); x.setDate(x.getDate()+n); return x.toISOS
   console.log('6) reserva paga:', (await c.textContent('#content tbody tr:first-child')).includes('Confirmada'));
   // 7. Dono regista inspeção de entrega
   await o.evaluate(()=>setView('bookings')); await o.waitForSelector('#content tbody tr');
-  await o.click('#content tbody tr:first-child >> text=Inspeção'); await o.waitForSelector('#in_save');
+  await openRowMenu(o, '#content tbody tr:first-child'); await o.click('#content tbody tr:first-child >> text=Inspeção'); await o.waitForSelector('#in_save');
   await o.fill('#in_km','85240'); await o.selectOption('#in_fuel','cheio'); await o.fill('#in_notes','Risco ligeiro na porta traseira');
   await o.click('#in_save'); await o.waitForTimeout(1000);
   console.log('   erro inspeção:', (await o.textContent('#in_error')).trim());

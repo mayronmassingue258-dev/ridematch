@@ -3,6 +3,7 @@
 const { chromium } = require('playwright');
 const OUT = process.env.E2E_OUT || require('path').join(__dirname, 'shots');
 const B = process.env.E2E_BASE || 'http://localhost:5055';
+const showMore = pg => pg.evaluate(() => document.querySelector('#sidebarNav .nav-more')?.classList.remove('collapsed'));
 const errs = [];
 let failed = 0;
 const check = (ok, label) => { console.log(`${ok ? 'OK  ' : 'FALHA'} ${label}`); if (!ok) failed++; };
@@ -28,7 +29,7 @@ const COMPANY = { name: 'Helena Frotas', email: 'helena@frotasplanos.co.mz', pas
   await a.goto(B + '/admin'); await a.waitForSelector('#f_email');
   await a.fill('#f_email', 'admin@ridematch.co.mz'); await a.fill('#f_password', 'admin123'); await a.click('#authSubmit');
   await a.waitForSelector('#screen-app:not(.hidden)');
-  await a.click('#sidebarNav .navitem[data-view="billing"]'); await a.waitForSelector('#plansAdmin table');
+  await showMore(a); await a.click('#sidebarNav .navitem[data-view="billing"]'); await a.waitForSelector('#plansAdmin table');
   const plans = await txt(a, '#plansAdmin');
   check(plans.includes('Básico') && plans.includes('por reserva concluída · sem mensalidade'), 'admin: Básico só com percentagem');
   check(plans.includes('Empresa') && plans.includes('Mensalidade por frota') && plans.includes('1–5 veículos'), 'admin: Empresa com mensalidade por escalões de frota');
@@ -42,7 +43,7 @@ const COMPANY = { name: 'Helena Frotas', email: 'helena@frotasplanos.co.mz', pas
   await a.screenshot({ path: `${OUT}/planos-admin.png`, fullPage: true });
 
   // Admin: lista de Donos — particular com muitos carros e Fundador na empresa
-  await a.click('#sidebarNav .navitem[data-view="operators"]'); await a.waitForSelector('#content tbody tr');
+  await showMore(a); await a.click('#sidebarNav .navitem[data-view="operators"]'); await a.waitForSelector('#content tbody tr');
   check((await txt(a, '#content tr:has-text("operador@ridematch.co.mz")')).includes('Particular com 7 veículos'), 'admin: particular com 7 veículos assinalado');
   await a.click('#content tr:has-text("helena@frotasplanos.co.mz") >> text=Mudar'); await a.waitForSelector('#op_founder');
   check(await a.$eval('#op_plan', s => s.value) === 'profissional', 'admin: empresa começa no plano Empresa');

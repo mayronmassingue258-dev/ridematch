@@ -1,6 +1,7 @@
 // Teste de interface (Playwright). Ver tests/e2e/README.md.
 const { chromium } = require('playwright');
 const fs = require('fs');
+const showMore = pg => pg.evaluate(() => document.querySelector('#sidebarNav .nav-more')?.classList.remove('collapsed'));
 const LEAF = process.env.LEAFLET_DIR || '';   // pasta dist do leaflet@1.9.4 (opcional: sem ela o mapa não carrega offline)
 const OUT = process.env.E2E_OUT || require('path').join(__dirname, 'shots'), B = (process.env.E2E_BASE || 'http://localhost:5055'), errs = [];
 const SECRET = 'segredo-traccar-ui-123';
@@ -21,7 +22,7 @@ const traccar = (uid, lat, lng, m) => api('/api/integrations/traccar/positions?t
   const login = async (p, email, pwd, role, path='')=>{ await p.goto(B+path); if(!path){ await p.click('#landLoginBtn'); await p.click(`#roleTabs .role-tab[data-role="${role}"]`); } else await p.waitForSelector('#f_email');
     await p.fill('#f_email', email); await p.fill('#f_password', pwd); await p.click('#authSubmit'); await p.waitForSelector('#screen-app:not(.hidden)'); await p.waitForTimeout(400); };
   const o = await mk(); await login(o, 'operador@ridematch.co.mz', 'operador123', 'operador');
-  await o.click('#sidebarNav .navitem[data-view="location"]'); await o.waitForSelector('#gpsDevices .maint-row, #gpsDevices p');
+  await showMore(o); await o.click('#sidebarNav .navitem[data-view="location"]'); await o.waitForSelector('#gpsDevices .maint-row, #gpsDevices p');
   console.log('1) ecrã:', await txt(o, '.sectionhead h2'), '| mapa Leaflet:', !!(await o.$('#vehicleMap.leaflet-container')), '| linhas:', (await o.$$('#locBody tr')).length);
   // associar rastreador ao 1.º veículo
   await o.click('#gpsDevices + details summary'); await o.selectOption('#dv_provider', 'traccar'); await o.fill('#dv_identifier', 'ab'); await o.click('#dv_save');
@@ -66,7 +67,7 @@ const traccar = (uid, lat, lng, m) => api('/api/integrations/traccar/positions?t
   await o.screenshot({path:`${OUT}/gps-phone-setup.png`}); await o.click('.modal [data-close]');
   // admin: instruções do Traccar sem o segredo
   const a = await mk(); await login(a, 'admin@ridematch.co.mz', 'admin123', 'admin', '/admin');
-  await a.click('#sidebarNav .navitem[data-view="location"]'); await a.waitForSelector('#gpsSetup h3');
+  await showMore(a); await a.click('#sidebarNav .navitem[data-view="location"]'); await a.waitForSelector('#gpsSetup h3');
   const setup = await txt(a, '#gpsSetup');
   console.log('6) admin Traccar:', setup.slice(0, 120), '| segredo exposto:', setup.includes(SECRET));
   // telemóvel (versão estreita)

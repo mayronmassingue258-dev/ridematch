@@ -1,5 +1,16 @@
 # Changelog
 
+## Simplificação para o lançamento (Dezembro 2026)
+
+- **Menu do Dono mais simples:** Painel, Veículos, Reservas e Calendário à vista; o resto (rentabilidade, IA,
+  manutenção, multas, mensagens, equipa, saldo, plano…) num grupo **"Mais"** que abre sozinho quando se está num
+  desses ecrãs e se lembra se ficou aberto.
+- **Reservas sem excesso de botões:** à vista só a ação do momento (Confirmar/Recusar, Entregar carro, Receber carro)
+  e o WhatsApp; o resto num menu **"Mais ⋯"** (ações perigosas a vermelho). Motoristas da equipa mantêm tudo à vista.
+- **Cliente no telemóvel:** navegação **em baixo**, com ícones, como numa app; topo numa só linha.
+- O aviso "Instalar a app" fica acima da barra e desaparece sozinho; secções da página inicial nunca ficam invisíveis.
+- Ecrãs vazios de reservas dizem o que fazer a seguir, com botão.
+
 ## WhatsApp simples — mensagens prontas (Dezembro 2026)
 
 - Botão **WhatsApp** que abre a conversa no telemóvel/computador com a mensagem já escrita (sem custos, sem API):

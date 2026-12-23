@@ -1,6 +1,7 @@
 // Teste de interface (Playwright). Ver tests/e2e/README.md.
 const { chromium } = require('playwright');
 const { execSync } = require('child_process');
+const showMore = pg => pg.evaluate(() => document.querySelector('#sidebarNav .nav-more')?.classList.remove('collapsed'));
 const OUT = process.env.E2E_OUT || require('path').join(__dirname, 'shots'), B = (process.env.E2E_BASE || 'http://localhost:5055'), errs = [];
 const d = n => { const x = new Date(); x.setDate(x.getDate()+n); return x.toISOString().slice(0,10); };
 const api = async (path, body, tok, method) => { const r = await fetch(B+path, {method: method || (body?'POST':'GET'),
@@ -22,7 +23,7 @@ const sql = q => execSync(`psql -qtA ${process.env.E2E_DATABASE_URL} -c "${q}"`)
   const navs = p => p.$$eval('#sidebarNav .navitem', e=>e.map(x=>x.textContent.trim()));
   const o = await mk(); await login(o, 'sara@frotasul.co.mz', 'segredo123', 'operador');
   console.log('1) Dono (empresa) menu:', (await navs(o)).join(', '));
-  await o.click('#sidebarNav .navitem[data-view="team"]'); await o.waitForSelector('#addMemberBtn');
+  await showMore(o); await o.click('#sidebarNav .navitem[data-view="team"]'); await o.waitForSelector('#addMemberBtn');
   const add = async (name, email, role)=>{ await o.click('#addMemberBtn'); await o.waitForSelector('#tm_save');
     await o.fill('#tm_name', name); await o.fill('#tm_email', email); await o.fill('#tm_phone_num', '847771111');
     await o.selectOption('#tm_role', role); const pwd = await o.inputValue('#tm_pwd'); await o.click('#tm_save');

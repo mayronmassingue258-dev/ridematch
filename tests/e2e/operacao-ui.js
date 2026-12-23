@@ -4,6 +4,7 @@ const { chromium } = require('playwright');
 const { execSync } = require('child_process');
 const OUT = process.env.E2E_OUT || require('path').join(__dirname, 'shots');
 const B = process.env.E2E_BASE || 'http://localhost:5055';
+const openRowMenu = async (pg, row) => { const d = await pg.$(`${row} details.row-menu`); if (d && !(await d.evaluate(x => x.open))) await pg.click(`${row} details.row-menu > summary`); };
 const errs = [];
 let failed = 0;
 const check = (ok, label) => { console.log(`${ok ? 'OK  ' : 'FALHA'} ${label}`); if (!ok) failed++; };
@@ -45,16 +46,16 @@ const sql = q => execSync(`psql -qtA ${process.env.E2E_DATABASE_URL} -c "${q}"`)
   const row = await txt(p, '#content tr:has-text("Cliente do Balcão")');
   check(row.includes('WhatsApp') && row.includes('Confirmada'), 'reservas: reserva manual confirmada, com a origem WhatsApp');
   // alterar datas (prolongar) e trocar o carro
-  await p.click('#content tr:has-text("Cliente do Balcão") >> text=Alterar datas'); await p.waitForSelector('#cp_end');
+  await openRowMenu(p, '#content tr:has-text("Cliente do Balcão")'); await p.click('#content tr:has-text("Cliente do Balcão") >> text=Alterar datas'); await p.waitForSelector('#cp_end');
   await p.fill('#cp_end', iso(35)); await p.click('#cp_save'); await p.waitForFunction(() => !document.querySelector('#cp_save'));
   await p.waitForSelector('#content tr:has-text("Cliente do Balcão")');
   check((await txt(p, '#content tr:has-text("Cliente do Balcão")')).includes('5 dias'), 'alterar datas: prolongado para 5 dias');
-  await p.click('#content tr:has-text("Cliente do Balcão") >> text=Trocar carro'); await p.waitForSelector('#cv_save');
+  await openRowMenu(p, '#content tr:has-text("Cliente do Balcão")'); await p.click('#content tr:has-text("Cliente do Balcão") >> text=Trocar carro'); await p.waitForSelector('#cv_save');
   await p.selectOption('#cv_vehicle', { label: await p.$eval('#cv_vehicle option:has-text("AAB-404-MP")', o => o.textContent) });
   await p.click('#cv_save'); await p.waitForFunction(() => !document.querySelector('#cv_save'));
   await p.waitForSelector('#content tr:has-text("Cliente do Balcão")');
   check((await txt(p, '#content tr:has-text("Cliente do Balcão")')).includes('AAB-404-MP'), 'trocar carro: reserva passou para AAB-404-MP');
-  await p.click('#content tr:has-text("Cliente do Balcão") >> text=Histórico'); await p.waitForSelector('.modal');
+  await openRowMenu(p, '#content tr:has-text("Cliente do Balcão")'); await p.click('#content tr:has-text("Cliente do Balcão") >> text=Histórico'); await p.waitForSelector('.modal');
   const hist = await txt(p, '.modal');
   check(hist.includes('Carro trocado') && hist.includes('Datas alteradas') && hist.includes('Reserva criada pela equipa'), 'histórico da reserva');
   await p.screenshot({ path: `${OUT}/operacao-reservas.png` });

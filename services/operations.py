@@ -47,7 +47,9 @@ def today_board(bookings, vehicles, blocks, today, now_hm):
     item = lambda b, when, hm: {"booking_id": b["id"], "when": when, "time": hm, "status": b["status"],
                                 "customer_name": b.get("customer_name"), "customer_phone": b.get("customer_phone"),
                                 "vehicle_id": b["vehicle_id"], "vehicle_name": b.get("vehicle_name"),
-                                "plate": b.get("plate"), "source": b.get("source")}
+                                "plate": b.get("plate"), "source": b.get("source"),
+                                "start_date": str(b["start_date"])[:10], "end_date": str(b["end_date"])[:10],
+                                "pickup_time": b.get("pickup_time"), "return_time": b.get("return_time")}
     pickups, returns, overdue, missed = [], [], [], []
     for b in bookings:
         st, s, e = b["status"], _d(b["start_date"]), _d(b["end_date"])

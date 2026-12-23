@@ -3644,6 +3644,10 @@ def list_bookings():
     if user["role"] == "cliente":
         rows = db.execute(
             """SELECT b.*, v.name AS vehicle_name, v.plate,
+                      CASE WHEN b.status IN ('confirmada','em_curso','concluida')
+                           THEN (SELECT o.phone FROM users o WHERE o.id=v.owner_id) END AS owner_phone,
+                      (SELECT COALESCE(c.trade_name, c.legal_name, o.name) FROM users o LEFT JOIN companies c ON c.owner_id=o.id
+                        WHERE o.id=v.owner_id) AS owner_display_name,
                       EXISTS(SELECT 1 FROM reviews r WHERE r.booking_id=b.id) AS has_review,
                       (SELECT COUNT(*) FROM inspections i WHERE i.booking_id=b.id AND i.customer_response IS NULL) AS inspections_to_confirm,
                       (SELECT a.status FROM appeals a WHERE a.kind='caucao' AND a.target_id=b.id ORDER BY a.id DESC LIMIT 1) AS deposit_appeal,

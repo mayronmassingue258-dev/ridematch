@@ -1,5 +1,14 @@
 # Changelog
 
+## WhatsApp simples — mensagens prontas (Dezembro 2026)
+
+- Botão **WhatsApp** que abre a conversa no telemóvel/computador com a mensagem já escrita (sem custos, sem API):
+  - **Dono → cliente**, em cada reserva e no painel de hoje: confirmação e lembrete do levantamento (data, hora,
+    local, "traga o BI e a carta"), lembrete da devolução, aviso de atraso e agradecimento com pedido de avaliação.
+  - **Cliente → Dono**, em "Minhas reservas": "WhatsApp do Dono" com o número da reserva.
+- O contacto só aparece **depois de a reserva estar confirmada** (dos dois lados), para o negócio não sair da
+  plataforma antes de tempo. O envio automático (API do WhatsApp Business, paga) fica para mais tarde.
+
 ## Preparação para o lançamento — desempenho e segurança (Dezembro 2026)
 
 - **Fotos reduzidas ao enviar:** cada foto fica com uma versão até 1600 px (ficha do carro) e uma miniatura de 640 px

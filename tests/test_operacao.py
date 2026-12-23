@@ -154,11 +154,15 @@ def test_contacto_do_cliente_so_depois_de_confirmar(ctx):
         bid = r.get_json()["id"]
         b = next(x for x in c.get("/api/bookings", headers=ctx["owner"]).get_json() if x["id"] == bid)
         assert b["status"] == "pendente" and b["customer_phone"] is None and b["customer_name"]
+        mine = next(x for x in c.get("/api/bookings", headers=ctx["cli"]).get_json() if x["id"] == bid)
+        assert mine["owner_phone"] is None                                  # o cliente também só vê depois
         k = c.get(f"/api/bookings/{bid}/contract", headers=ctx["owner"]).get_json()
         assert "+258" not in k["text"] and "visível depois de confirmar" in k["text"]
         assert c.put(f"/api/bookings/{bid}/decision", headers=ctx["owner"], json={"decision": "aceite"}).status_code == 200
         b = next(x for x in c.get("/api/bookings", headers=ctx["owner"]).get_json() if x["id"] == bid)
         assert b["customer_phone"] and b["customer_phone"].startswith("+258")
+        mine = next(x for x in c.get("/api/bookings", headers=ctx["cli"]).get_json() if x["id"] == bid)
+        assert mine["owner_phone"] and mine["owner_phone"].startswith("+258") and mine["owner_display_name"]
         assert "+258" in c.get(f"/api/bookings/{bid}/contract", headers=ctx["owner"]).get_json()["text"]
     finally:
         set_billing(c.app_module, "ativa")

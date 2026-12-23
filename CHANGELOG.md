@@ -1,5 +1,25 @@
 # Changelog
 
+## Saldo pré-pago RideMatch — comissão sem gateway de pagamentos (Dezembro 2026)
+
+- **Como funciona:** o Dono transfere (M-Pesa, e-Mola ou banco) para as contas da RideMatch e regista a referência;
+  um Admin confirma no extrato e o valor entra no saldo; quando uma reserva **vinda da RideMatch** é concluída, a
+  comissão do plano sai do saldo. Saldo baixo → aviso; saldo esgotado → os carros deixam de aparecer e de receber
+  pedidos **novos** pela RideMatch até carregar (reservas já feitas e a gestão da frota continuam).
+- **Só paga o que a RideMatch trouxe:** reservas online e, durante 1 ano, reservas diretas (balcão/telefone/WhatsApp)
+  de um cliente que chegou pela RideMatch. Clientes próprios do Dono não pagam comissão.
+- **Segurança:** o saldo é sempre a soma de um livro de movimentos que só cresce (nunca um número editável);
+  carregamentos só contam depois de confirmados por um Admin; a mesma referência não pode ser usada duas vezes;
+  cada reserva só gera uma comissão (garantido pela base de dados); bónus e ajustes do Admin exigem motivo e ficam
+  no registo de auditoria; reservas já pagas pela plataforma não voltam a pagar.
+- **Desligado por defeito:** só atua com a faturação **ativa** (que exige autorização no servidor) **e** o saldo
+  pré-pago ligado pelo Admin. Até lá, o Dono vê apenas a explicação de como vai funcionar.
+- Admin: dados de pagamento da RideMatch, aviso de saldo baixo, carregamentos por confirmar/rejeitar e, na lista de
+  Donos, botão "Saldo" para ver o histórico e lançar bónus/ajustes.
+
+**Base de dados (aditiva):** tabelas `credit_ledger` e `credit_topups`; chaves `prepaid_credit`,
+`ridematch_payment_details` e `credit_low_balance` em `app_meta`.
+
 ## Fotos dos carros — galeria deslizável (Dezembro 2026)
 
 - Cartões dos carros com foto maior (4:3) que ocupa todo o topo e **desliza com o dedo** para ver as outras fotos

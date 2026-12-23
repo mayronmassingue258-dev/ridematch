@@ -681,6 +681,15 @@
   table.rt td:first-child{ font-size:14.5px; }
   .table-scroll{ overflow-x:visible; }
 }
+/* saldo pré-pago */
+.credit-hero{ display:flex; align-items:center; gap:16px; }
+.credit-amount{ font-size:34px; font-weight:800; color:var(--azure-700); margin:2px 0 6px; font-variant-numeric:tabular-nums; }
+.credit-hero.esgotado .credit-amount{ color:var(--danger); }
+.pay-box{ background:var(--surface-2); border-radius:12px; padding:8px 12px; margin-bottom:12px; }
+.pay-row{ display:flex; gap:12px; padding:6px 0; border-top:1px solid var(--border); font-size:14px; flex-wrap:wrap; }
+.pay-row:first-child{ border-top:none; }
+.pay-row b{ min-width:70px; }
+.how-list{ margin:0; padding-left:20px; line-height:1.7; font-size:14px; }
 /* entrega e devolução (balcão / tablet) */
 .ck-head{ background:var(--surface-2); border-radius:12px; padding:10px 12px; margin:8px 0 10px; font-size:14px; }
 .ck-step{ display:flex; gap:12px; padding:12px 0; border-top:1px solid var(--border); }
@@ -1597,6 +1606,7 @@ const NAV = {
     ["reviews","Avaliações", `<path d="M12 3l2.6 5.6 6 .8-4.4 4.2 1.1 6-5.3-3-5.3 3 1.1-6-4.4-4.2 6-.8z"/>`],
     ["location","Localização", `<path d="M12 21s7-6.5 7-12a7 7 0 1 0-14 0c0 5.5 7 12 7 12z"/><circle cx="12" cy="9" r="2.5"/>`],
     ["team","Equipa", `<circle cx="9" cy="8" r="3.2"/><path d="M2.5 20c0-3.6 3-6 6.5-6s6.5 2.4 6.5 6M16 8.5a3 3 0 1 1 4 2.8M21.5 20c0-2.7-1.8-4.7-4-5.5"/>`],
+    ["credit","Saldo RideMatch", `<rect x="2" y="6" width="20" height="13" rx="2"/><path d="M2 10h20M16 15h2"/>`],
     ["plan","O meu plano", `<path d="M12 2l3 6.5 7 .9-5.1 4.8 1.3 7L12 17.8 5.8 21.2l1.3-7L2 9.4l7-.9z"/>`],
     ["profile","Perfil / Cadastro", `<circle cx="12" cy="8" r="4"/><path d="M4 21c0-4 3.5-7 8-7s8 3 8 7"/>`],
   ],
@@ -1621,7 +1631,7 @@ function navItemsFor(role){
   const t = teamInfo();
   if(t && !t.active) return NAV.operador.filter(([id])=> id==='profile').map(it=> ['profile','O meu perfil',it[2]]);
   return NAV.operador.filter(([id])=> !billingOn() && (id==='wallet' || id==='payments') ? false
-      : id==='profile' ? true : id==='plan' ? !isTeamMember() : id==='team' ? !!(t && t.is_company) && can('members') : can(NAV_PERM[id]))
+      : id==='profile' ? true : (id==='plan' || id==='credit') ? !isTeamMember() : id==='team' ? !!(t && t.is_company) && can('members') : can(NAV_PERM[id]))
     .map(it=> it[0]==='profile' && isTeamMember() ? ['profile','O meu perfil',it[2]]
             : it[0]==='bookings' && isDriver() ? ['bookings','As minhas viagens',it[2]] : it);
 }
@@ -1703,7 +1713,7 @@ async function setView(view){
   state.view = view;
   setActiveNav(view);
   if(window.__viewRefreshTimer){ clearInterval(window.__viewRefreshTimer); window.__viewRefreshTimer = null; }
-  const titles = {smartmatch:"Encontrar veículo", dashboard:"Painel", profitability:"Rentabilidade", overview:"Visão geral", vehicles:"Frota de veículos", bookings:"Reservas", calendar:"Calendário da frota", maintenance:"Manutenção da frota", customers:"Clientes", operators:"Donos", payouts:"Levantamentos", wallet:"A minha carteira", fines:"Multas & infrações", payments:"Pagamentos", coupons:"Cupões & descontos", messages:"Mensagens", emails:"Registo de emails", reviews:"Avaliações", location:"Localização da frota", security:"Segurança & auditoria", docrules:"Regras de documentos", team:"Equipa da empresa", billing:"Faturação e planos", plan:"O meu plano", assistant:"RideMatch AI", verifications:"Verificação de documentos", appeals:"Contestações", contract:"Modelo de contrato", browse:"Veículos disponíveis", mybookings:"Minhas reservas", myfines:"Minhas multas", profile:"Perfil"};
+  const titles = {smartmatch:"Encontrar veículo", dashboard:"Painel", profitability:"Rentabilidade", overview:"Visão geral", vehicles:"Frota de veículos", bookings:"Reservas", calendar:"Calendário da frota", maintenance:"Manutenção da frota", customers:"Clientes", operators:"Donos", payouts:"Levantamentos", wallet:"A minha carteira", fines:"Multas & infrações", payments:"Pagamentos", coupons:"Cupões & descontos", messages:"Mensagens", emails:"Registo de emails", reviews:"Avaliações", location:"Localização da frota", security:"Segurança & auditoria", docrules:"Regras de documentos", team:"Equipa da empresa", billing:"Faturação e planos", plan:"O meu plano", credit:"Saldo RideMatch", assistant:"RideMatch AI", verifications:"Verificação de documentos", appeals:"Contestações", contract:"Modelo de contrato", browse:"Veículos disponíveis", mybookings:"Minhas reservas", myfines:"Minhas multas", profile:"Perfil"};
   if(isDriver()) titles.bookings = "As minhas viagens";
   if(isTeamMember()) titles.profile = "O meu perfil";
   const pt = document.getElementById('pageTitle'); if(pt) pt.textContent = titles[view]||"";
@@ -3020,7 +3030,8 @@ RENDERERS.profile = async (el)=>{
 /* ================= ADMIN / OPERADOR ================= */
 /* ================= OWNER — Painel ================= */
 RENDERERS.dashboard = async (el)=>{
-  const [dsh, al, td] = await Promise.all([api('/api/owner/dashboard'), api('/api/owner/alerts').catch(()=>({alerts:[]})), api('/api/owner/today').catch(()=>null)]);
+  const [dsh, al, td, cred] = await Promise.all([api('/api/owner/dashboard'), api('/api/owner/alerts').catch(()=>({alerts:[]})), api('/api/owner/today').catch(()=>null),
+    APP_CONFIG.prepaid_active && !isTeamMember() ? api('/api/owner/credit').catch(()=>null) : Promise.resolve(null)]);
   const v = dsh.vehicles;
   const k = dsh.last_30_days;
   const trend = (cur, prev)=> cur==null || prev==null ? '' : cur>prev ? `<em class="trend up">▲ ${Math.round(cur-prev)} pts</em>` : cur<prev ? `<em class="trend down">▼ ${Math.round(prev-cur)} pts</em>` : '<em class="trend">=</em>';
@@ -3031,6 +3042,7 @@ RENDERERS.dashboard = async (el)=>{
   el.innerHTML = `
   <div class="sectionhead"><div><h2>Olá, ${esc(state.user.name.split(' ')[0])}</h2><p>O que tem hoje${td ? ` · ${fmtDate(td.today)}, ${esc(td.now)}` : ''}.</p></div>
     ${can('bookings.manage') ? `<button class="btn-primary" onclick="openNewBooking()">+ Nova reserva</button>` : (can('vehicles.view') ? `<button class="btn-primary" onclick="setView('vehicles')">Gerir veículos</button>` : '')}</div>
+  ${cred && cred.active && cred.state!=='ok' ? `<div class="card ${cred.state==='esgotado'?'tb-alert':'tb-warn'}"><b>${cred.state==='esgotado' ? 'Saldo RideMatch esgotado: os seus carros não estão a receber pedidos novos.' : 'Saldo RideMatch baixo'}</b> (MT ${money(cred.balance)}). <a href="#" onclick="setView('credit'); return false;">Carregar saldo</a></div>` : ''}
   ${td ? todayBoardHtml(td) : ''}
   <div class="kpis">
     ${!td && k ? `<div class="kpi"><b>${k.utilization==null ? '—' : Math.round(k.utilization)+'%'}</b><span>Ocupação nos últimos 30 dias</span></div>` : ''}
@@ -4860,7 +4872,7 @@ RENDERERS.operators = async (el)=>{
   <div class="card">${rows.length? `<table><thead><tr><th>Nome</th><th>Email</th><th>Tipo</th><th>Veículos</th><th>Plano</th><th>Comissão</th><th>Saldo</th><th>Verificação</th><th>Selo</th><th></th></tr></thead><tbody>
   ${rows.map(u=>`<tr><td>${escapeHtml(u.name)}${u.owner_type==='company' && u.company? `<br><span style="font-size:11.5px;color:var(--text-soft);">${escapeHtml(u.company.legal_name)}</span>`:''}</td><td>${escapeHtml(u.email)}</td>
   <td>${u.owner_type==='company'?'Empresa':'Particular'}</td><td>${u.vehicle_count}</td>
-  <td style="white-space:nowrap;">${planChip(u)} <button class="btn-mini" onclick="ownerPlanModal(${u.id}, '${jsAttrEscape(u.name)}')">Mudar</button></td>
+  <td style="white-space:nowrap;">${planChip(u)} <button class="btn-mini" onclick="ownerPlanModal(${u.id}, '${jsAttrEscape(u.name)}')">Mudar</button> <button class="btn-mini" onclick="ownerCreditModal(${u.id}, '${jsAttrEscape(u.name)}')">Saldo</button></td>
   <td><input class="input" type="number" min="8" max="15" step="0.5" value="${u.commission_rate||''}" placeholder="${u.effective_commission_rate}" title="Vazio = usa a comissão do plano (${u.effective_commission_rate}%)" style="width:70px; padding:5px 8px; font-size:12.5px;" onchange="updateCommission(${u.id}, this.value)"> %</td>
   <td class="mono">MT ${money(u.balance)}</td>
   <td>${badge(u.verification_status)}</td>
@@ -4891,9 +4903,11 @@ RENDERERS.billing = async (el)=>{
     </div>
     <div class="card"><h3 class="card-title">Histórico de alterações</h3>${b.history.length ? b.history.map(h=>`<div class="maint-row"><span>${esc(h.detail)} · ${esc(h.name||'')}</span><span class="sub" style="margin:0;">${esc(fmtDateTime(h.created_at))}</span></div>`).join('') : '<p class="sub">Sem alterações registadas.</p>'}</div>
     <div id="plansAdmin"><div class="empty">A carregar os planos…</div></div>
+    <div id="creditAdmin"></div>
     <div id="aiAdmin"></div>
     <p class="sub">Comissão geral (quando nem o Dono nem o plano têm uma própria): ${b.default_commission_rate}%. Todas as comissões são <b>estimativas</b> enquanto a faturação não estiver ativa.</p>`;
   renderPlansAdmin(el.querySelector('#plansAdmin'));
+  renderCreditAdmin(el.querySelector('#creditAdmin'));
   api('/api/admin/ai').then(a=>{ el.querySelector('#aiAdmin').innerHTML = `<div class="card"><h3 class="card-title">RideMatch AI: <span class="badge ${a.enabled?'ok':'neutral'}">${a.enabled ? esc(a.label)+' · '+esc(a.model) : 'Desligada'}</span></h3>
     <p class="sub">${a.enabled ? 'Configurada no servidor (variáveis de ambiente). Sem chave, o assistente responde com os indicadores calculados pelo sistema.' : 'Para ligar, defina GEMINI_API_KEY (ou ANTHROPIC_API_KEY) nas variáveis de ambiente do Render. A plataforma funciona normalmente sem IA.'}</p>
     ${a.enabled ? `<div style="display:flex; gap:10px; align-items:center; flex-wrap:wrap; margin-bottom:10px;"><button class="btn-ghost" id="aiTestBtn">Testar ligação</button><span id="aiTestOut" class="sub" style="margin:0;"></span></div>` : ''}
@@ -5089,6 +5103,113 @@ window.applySuggestedPrice = async (vid, price, name)=>{
   try{ await api(`/api/vehicles/${vid}`, {method:'PUT', body:JSON.stringify({price_per_day:price})}); toast('Preço atualizado.'); setView('assistant'); }
   catch(err){ toast(err.message, true); }
 };
+/* ---------- Saldo pré-pago RideMatch ---------- */
+const CREDIT_STATE = {ok:['ok','Saldo OK'], baixo:['warn','Saldo baixo'], esgotado:['danger','Saldo esgotado']};
+const TOPUP_STATUS = {pendente:['warn','À espera de confirmação'], confirmado:['ok','Confirmado'], rejeitado:['danger','Rejeitado']};
+function paymentDetailsHtml(pd){
+  const rows = [];
+  if(pd.mpesa_number) rows.push(['M-Pesa', `${esc(pd.mpesa_number)}${pd.mpesa_name?' — '+esc(pd.mpesa_name):''}`]);
+  if(pd.emola_number) rows.push(['e-Mola', `${esc(pd.emola_number)}${pd.emola_name?' — '+esc(pd.emola_name):''}`]);
+  if(pd.bank_name || pd.bank_nib) rows.push(['Banco', `${esc(pd.bank_name||'')} ${pd.bank_account?'· conta '+esc(pd.bank_account):''} ${pd.bank_nib?'· NIB '+esc(pd.bank_nib):''} ${pd.bank_holder?'· '+esc(pd.bank_holder):''}`]);
+  return rows.length ? rows.map(([k,v])=>`<div class="pay-row"><b>${k}</b><span class="mono">${v}</span></div>`).join('') : '<p class="sub">A RideMatch ainda não indicou os dados de pagamento.</p>';
+}
+RENDERERS.credit = async (el)=>{
+  const d = await api('/api/owner/credit');
+  const [tone, label] = CREDIT_STATE[d.state];
+  if(!d.active){
+    el.innerHTML = `<div class="sectionhead"><div><h2>Saldo RideMatch</h2><p>Como funcionará a comissão da RideMatch, sem pagamentos dentro da plataforma.</p></div></div>
+      <div class="card notice"><b>Ainda não ativo.</b> Nesta fase de validação a RideMatch não cobra nada. Avisaremos com antecedência antes de ativar.</div>
+      <div class="card"><h3 class="card-title">Como vai funcionar</h3><ol class="how-list">
+        <li><b>Carrega o saldo</b> quando quiser: transfere por M-Pesa, e-Mola ou banco para a RideMatch e indica aqui a referência.</li>
+        <li><b>A RideMatch confirma</b> o dinheiro no extrato e o valor entra no seu saldo.</li>
+        <li>Quando uma reserva que <b>veio da RideMatch</b> é concluída, a comissão (${String(d.commission_rate).replace('.',',')}% no seu plano) sai do saldo. Os seus próprios clientes (balcão, telefone, WhatsApp) <b>não pagam comissão</b>.</li>
+        <li>Saldo baixo → recebe um aviso. Saldo esgotado → os seus carros deixam de receber pedidos <b>novos</b> pela RideMatch até carregar. Tudo o resto continua a funcionar.</li>
+      </ol></div>`;
+    return;
+  }
+  el.innerHTML = `<div class="sectionhead"><div><h2>Saldo RideMatch</h2><p>A comissão das reservas que vêm da RideMatch sai deste saldo. Os seus próprios clientes não pagam comissão.</p></div></div>
+    <div class="credit-hero card ${d.state}"><div><div class="sub" style="margin:0;">Saldo disponível</div><div class="credit-amount">MT ${money(d.balance)}</div>
+      <span class="badge ${tone}">${label}</span> <span class="sub" style="display:inline; margin:0;">Comissão do seu plano: ${String(d.commission_rate).replace('.',',')}% · aviso abaixo de MT ${money(d.low_balance)}</span></div></div>
+    ${d.state==='esgotado' ? `<div class="card tb-alert"><b>Os seus carros não estão a receber pedidos novos pela RideMatch.</b> Carregue o saldo para voltarem a aparecer na pesquisa.</div>` : ''}
+    ${d.can_topup ? `<div class="card"><h3 class="card-title">Carregar saldo</h3>
+      <p class="sub" style="margin-top:0;">1) Transfira o valor para uma destas contas da RideMatch. 2) Registe aqui a referência da transação. 3) O saldo entra quando a RideMatch confirmar (normalmente no mesmo dia).</p>
+      <div class="pay-box">${paymentDetailsHtml(d.payment_details)}</div>
+      <div class="error hidden" id="tp_error"></div>
+      <div class="form-row2"><div><label class="field-label">Valor transferido (MT)</label><input class="input big" type="number" min="${d.min_topup}" id="tp_amount" placeholder="ex: 2000"></div>
+        <div><label class="field-label">Como transferiu</label><select class="input" id="tp_method">${['mpesa','emola','transferencia'].filter(k=> d.methods[k] && (k==='mpesa' ? d.payment_details.mpesa_number : k==='emola' ? d.payment_details.emola_number : (d.payment_details.bank_nib || d.payment_details.bank_account)) ).map(k=>`<option value="${k}">${d.methods[k]}</option>`).join('') || Object.entries(d.methods).map(([k,l])=>`<option value="${k}">${l}</option>`).join('')}</select></div></div>
+      <label class="field-label">Referência / código da transação</label><input class="input" id="tp_ref" maxlength="40" placeholder="ex: o código do SMS do M-Pesa">
+      <button class="btn-primary" style="margin-top:12px;" id="tp_send">Registar carregamento</button></div>` : ''}
+    ${d.topups.length ? `<div class="card"><h3 class="card-title">Carregamentos</h3><table><thead><tr><th>Data</th><th>Valor</th><th>Forma</th><th>Referência</th><th>Estado</th></tr></thead><tbody>
+      ${d.topups.map(t=>`<tr><td>${esc(fmtDateTime(t.created_at))}</td><td class="mono">MT ${money(t.amount)}</td><td>${esc(d.methods[t.method]||t.method)}</td><td class="mono">${esc(t.reference)}</td>
+        <td><span class="badge ${TOPUP_STATUS[t.status][0]}">${TOPUP_STATUS[t.status][1]}</span>${t.reject_reason?`<div class="sub" style="margin:2px 0 0;">${esc(t.reject_reason)}</div>`:''}</td></tr>`).join('')}</tbody></table></div>` : ''}
+    <div class="card"><h3 class="card-title">Movimentos</h3>${d.ledger.length ? `<table><thead><tr><th>Data</th><th>Tipo</th><th>Detalhe</th><th>Valor</th></tr></thead><tbody>
+      ${d.ledger.map(x=>`<tr><td>${esc(fmtDateTime(x.created_at))}</td><td>${esc(d.kind_labels[x.kind]||x.kind)}</td><td style="font-size:13px;">${esc(x.note||'')}</td>
+        <td class="mono" style="color:${x.amount<0?'var(--danger)':'var(--ok)'}; font-weight:700;">${x.amount<0?'−':'+'} MT ${money(Math.abs(x.amount))}</td></tr>`).join('')}</tbody></table>` : '<p class="sub">Sem movimentos.</p>'}</div>`;
+  const btn = el.querySelector('#tp_send');
+  if(btn) btn.onclick = async ()=>{
+    const errBox = el.querySelector('#tp_error'); errBox.classList.add('hidden');
+    const amount = el.querySelector('#tp_amount').value, ref = el.querySelector('#tp_ref').value.trim();
+    if(firstError([[+amount >= d.min_topup ? null : `Valor mínimo: MT ${d.min_topup}.`, 'tp_amount'], [ref.length>=4 ? null : 'Indique a referência da transação.', 'tp_ref']], errBox, el)) return;
+    btn.disabled = true;
+    try{ await api('/api/owner/credit/topups', {method:'POST', body:JSON.stringify({amount, method:el.querySelector('#tp_method').value, reference:ref})});
+      toast('Carregamento registado. O saldo entra quando a RideMatch confirmar.'); setView('credit'); }
+    catch(err){ showFormError(errBox, err, {amount:'tp_amount', reference:'tp_ref', method:'tp_method'}, el); }
+    finally{ btn.disabled = false; }
+  };
+};
+async function renderCreditAdmin(box){
+  let d; try{ d = await api('/api/admin/credit'); }catch(err){ box.innerHTML = ''; return; }
+  const pd = d.payment_details || {};
+  const pending = d.topups.filter(t=>t.status==='pendente');
+  const inp = (id, label, val, ph='')=> `<div><label class="field-label">${label}</label><input class="input" id="${id}" value="${esc(val||'')}" placeholder="${esc(ph)}"></div>`;
+  box.innerHTML = `<div class="card"><div class="card-head-row"><h3 class="card-title">Saldo pré-pago: <span class="badge ${d.active?'ok':'neutral'}">${d.active ? 'Ativo' : (d.enabled ? 'Ligado, mas a faturação não está ativa' : 'Desligado')}</span></h3>
+      ${d.enabled ? `<button class="btn-ghost" onclick="setCreditEnabled(false)">Desligar</button>` : `<button class="btn-ghost" ${d.billing_active?'':'disabled title="Só com a faturação ativa"'} onclick="setCreditEnabled(true)">Ligar saldo pré-pago</button>`}</div>
+    <p class="sub">Os Donos carregam saldo por transferência para as contas abaixo; a comissão das reservas vindas da RideMatch sai do saldo; sem saldo os carros deixam de receber pedidos novos. ${d.billing_active ? '' : 'Só pode ser ligado com a faturação <b>Ativa</b>.'}</p>
+    <h4 style="margin:10px 0 4px;">Dados de pagamento da RideMatch (mostrados aos Donos)</h4>
+    <div class="form-row2">${inp('cp_mpn','M-Pesa — número',pd.mpesa_number,'84 000 0000')}${inp('cp_mpt','M-Pesa — titular',pd.mpesa_name)}${inp('cp_emn','e-Mola — número',pd.emola_number,'86 000 0000')}${inp('cp_emt','e-Mola — titular',pd.emola_name)}
+      ${inp('cp_bn','Banco',pd.bank_name,'ex: BCI')}${inp('cp_ba','Nº de conta',pd.bank_account)}${inp('cp_nib','NIB',pd.bank_nib)}${inp('cp_bh','Titular da conta',pd.bank_holder)}
+      <div><label class="field-label">Aviso de saldo baixo (MT)</label><input class="input" type="number" min="0" id="cp_low" value="${d.low_balance}"></div></div>
+    <button class="btn-ghost" style="margin-top:10px;" id="cp_save">Guardar dados</button>
+    <h4 style="margin:16px 0 6px;">Carregamentos ${pending.length ? `<span class="badge warn">${pending.length} por confirmar</span>` : ''}</h4>
+    <p class="sub" style="margin-top:0;">Confirme só depois de ver o dinheiro no extrato com a mesma referência.</p>
+    ${d.topups.length ? `<table><thead><tr><th>Data</th><th>Dono</th><th>Valor</th><th>Forma / referência</th><th>Estado</th><th></th></tr></thead><tbody>
+      ${d.topups.map(t=>`<tr><td>${esc(fmtDateTime(t.created_at))}</td><td>${esc(t.owner_name)}</td><td class="mono">MT ${money(t.amount)}</td><td>${esc(d.methods[t.method]||t.method)}<br><span class="mono">${esc(t.reference)}</span></td>
+        <td><span class="badge ${TOPUP_STATUS[t.status][0]}">${TOPUP_STATUS[t.status][1]}</span></td>
+        <td>${t.status==='pendente' ? `<button class="btn-mini solid-ok" onclick="reviewTopup(${t.id}, 'confirmar')">Confirmar</button> <button class="btn-mini danger" onclick="reviewTopup(${t.id}, 'rejeitar')">Rejeitar</button>` : ''}</td></tr>`).join('')}</tbody></table>` : '<p class="sub">Sem carregamentos.</p>'}</div>`;
+  box.querySelector('#cp_save').onclick = async ()=>{ const v = id=> box.querySelector('#'+id).value;
+    try{ await api('/api/admin/credit/settings', {method:'PUT', body:JSON.stringify({low_balance:v('cp_low'), payment_details:{mpesa_number:v('cp_mpn'), mpesa_name:v('cp_mpt'),
+      emola_number:v('cp_emn'), emola_name:v('cp_emt'), bank_name:v('cp_bn'), bank_account:v('cp_ba'), bank_nib:v('cp_nib'), bank_holder:v('cp_bh')}})}); toast('Dados guardados.'); }
+    catch(err){ toast(err.message, true); } };
+}
+window.setCreditEnabled = async (on)=>{
+  if(!confirm(on ? 'Ligar o saldo pré-pago? A partir de agora, Donos sem saldo deixam de receber pedidos novos pela RideMatch.' : 'Desligar o saldo pré-pago? As comissões deixam de ser descontadas.')) return;
+  try{ await api('/api/admin/credit/settings', {method:'PUT', body:JSON.stringify({enabled:on})}); toast('Saldo pré-pago ' + (on?'ligado':'desligado') + '.'); setView('billing'); }
+  catch(err){ toast(err.message, true); }
+};
+window.reviewTopup = async (tid, decision)=>{
+  let reason = '';
+  if(decision==='rejeitar'){ reason = prompt('Motivo (ex: referência não encontrada no extrato):', ''); if(!reason) return; }
+  else if(!confirm('Confirma que viu este valor no extrato, com a mesma referência?')) return;
+  try{ await api(`/api/admin/credit/topups/${tid}`, {method:'PUT', body:JSON.stringify({decision, reason})}); toast(decision==='confirmar' ? 'Carregamento confirmado: saldo atualizado.' : 'Carregamento rejeitado.'); setView('billing'); }
+  catch(err){ toast(err.message, true); }
+};
+window.ownerCreditModal = async (oid, name)=>{
+  let d; try{ d = await api(`/api/admin/owners/${oid}/credit`); }catch(err){ toast(err.message, true); return; }
+  const b = modalShell(`<h3>Saldo — ${esc(name)}</h3><div class="credit-amount" style="font-size:26px;">MT ${money(d.balance)}</div>
+    <div class="error hidden" id="oc_error"></div>
+    <div class="form-row2"><div><label class="field-label">Tipo</label><select class="input" id="oc_kind"><option value="bonus">Bónus</option><option value="ajuste">Ajuste (+/−)</option><option value="estorno">Estorno</option></select></div>
+      <div><label class="field-label">Valor (MT)</label><input class="input" type="number" id="oc_amount"></div></div>
+    <label class="field-label">Motivo</label><input class="input" id="oc_note" maxlength="200" placeholder="ex: Parceiro Fundador — boas-vindas">
+    <button class="btn-primary" style="margin-top:10px;" id="oc_save">Lançar movimento</button>
+    <h4 style="margin:14px 0 6px;">Movimentos</h4>
+    ${d.ledger.length ? d.ledger.map(x=>`<div class="maint-row"><div><b>${esc(d.kind_labels[x.kind]||x.kind)}</b><div style="font-size:12.5px;">${esc(x.note||'')}</div></div><span class="mono" style="text-align:right;">${x.amount<0?'−':'+'} MT ${money(Math.abs(x.amount))}<br><span class="sub" style="margin:0;">${esc(fmtDateTime(x.created_at))}</span></span></div>`).join('') : '<p class="sub">Sem movimentos.</p>'}
+    <div style="margin-top:12px;"><button class="btn-ghost" style="width:100%" data-close>Fechar</button></div>`);
+  b.querySelector('#oc_save').onclick = async ()=>{ const errBox = b.querySelector('#oc_error'); errBox.classList.add('hidden');
+    try{ await api(`/api/admin/owners/${oid}/credit`, {method:'POST', body:JSON.stringify({kind:b.querySelector('#oc_kind').value, amount:b.querySelector('#oc_amount').value, note:b.querySelector('#oc_note').value})});
+      b.remove(); toast('Movimento lançado.'); ownerCreditModal(oid, name); }
+    catch(err){ showFormError(errBox, err, {amount:'oc_amount', note:'oc_note', kind:'oc_kind'}, b); } };
+};
+
 /* ---------- Dono: o meu plano ---------- */
 RENDERERS.plan = async (el)=>{
   const d = await api('/api/owner/plan');

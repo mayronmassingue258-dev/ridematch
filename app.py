@@ -56,6 +56,7 @@ from services import assistant as ai_assistant
 from services import listing_help
 from services import operations as ops
 from services import checkin as ck
+from services import credits as cr
 from services.nl_parser import FIELD_LABELS as NL_FIELD_LABELS, interpret as nl_interpret
 from services.gps import (clean_position as gps_clean_position, geofence_transitions as gps_geofence_transitions,
                           parse_osmand as gps_parse_osmand,
@@ -1251,6 +1252,31 @@ CREATE TABLE IF NOT EXISTS owner_settings (
     updated_at TEXT
 );
 
+CREATE TABLE IF NOT EXISTS credit_ledger (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    owner_id INTEGER NOT NULL REFERENCES users(id),
+    kind TEXT NOT NULL,
+    amount REAL NOT NULL,
+    booking_id INTEGER REFERENCES bookings(id),
+    topup_id INTEGER,
+    note TEXT,
+    created_by INTEGER REFERENCES users(id),
+    created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+CREATE TABLE IF NOT EXISTS credit_topups (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    owner_id INTEGER NOT NULL REFERENCES users(id),
+    amount REAL NOT NULL,
+    method TEXT NOT NULL,
+    reference TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'pendente',
+    reviewed_by INTEGER REFERENCES users(id),
+    reviewed_at TEXT,
+    reject_reason TEXT,
+    created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
 CREATE TABLE IF NOT EXISTS booking_events (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     booking_id INTEGER NOT NULL REFERENCES bookings(id),
@@ -1670,6 +1696,10 @@ def migrate_db_postgres():
         "('pendente','confirmada','em_curso','concluida','cancelada','no_show'))",
         "CREATE INDEX IF NOT EXISTS idx_booking_events_booking ON booking_events(booking_id)",
         "CREATE INDEX IF NOT EXISTS idx_damages_vehicle ON damages(vehicle_id)",
+        "CREATE INDEX IF NOT EXISTS idx_credit_ledger_owner ON credit_ledger(owner_id)",
+        # cada reserva só pode gerar UMA comissão; cada referência de pagamento só pode ser usada uma vez
+        "CREATE UNIQUE INDEX IF NOT EXISTS idx_credit_commission_once ON credit_ledger(booking_id) WHERE kind='comissao'",
+        "CREATE UNIQUE INDEX IF NOT EXISTS idx_credit_topup_ref ON credit_topups(method, UPPER(reference)) WHERE status <> 'rejeitado'",
         "CREATE INDEX IF NOT EXISTS idx_damages_customer ON damages(customer_id)",
         "ALTER TABLE reviews DROP CONSTRAINT IF EXISTS reviews_status_check",
         "ALTER TABLE reviews ADD CONSTRAINT reviews_status_check CHECK (status IN ('publicada','removida'))",
@@ -2083,7 +2113,8 @@ ENDPOINT_PERMISSIONS = {
     "owner_create_booking": "bookings.manage", "change_booking_vehicle": "bookings.manage",
     "change_booking_period": "bookings.manage", "booking_no_show": "bookings.manage", "booking_events_list": "bookings.view", "get_rental_rules": "bookings.view",
     "set_rental_rules": "bookings.manage", "booking_checkout": "bookings.manage", "booking_checkin_preview": "bookings.manage",
-    "booking_checkin": "bookings.manage", "customer_damages": "bookings.view", "booking_document_pdf": "bookings.view",
+    "booking_checkin": "bookings.manage", "customer_damages": "bookings.view", "owner_credit": "dashboard",
+    "owner_credit_topup": None, "booking_document_pdf": "bookings.view",
     "vehicle_inspection_history": "vehicles.view", "listing_help_endpoint": "vehicles.manage",
     "vehicle_import_template": "vehicles.manage", "vehicle_import": "vehicles.manage", "report_profitability_pdf": "finance.reports", "report_bookings_pdf": "finance.reports",
     # Fase 5 (GPS)
@@ -2774,6 +2805,10 @@ PUBLIC_VEHICLE_SQL = (
     " AND EXISTS (SELECT 1 FROM vehicle_photos vp WHERE vp.vehicle_id = v.id)"
     " AND v.approval_status='approved' AND v.status != 'manutencao'"
     " AND v.owner_id IN (SELECT id FROM users WHERE status='ativo' AND (role='admin' OR verification_status='verified'))"
+    " AND NOT (EXISTS (SELECT 1 FROM app_meta am WHERE am.key='billing_status' AND am.value='ativa')"
+    "  AND EXISTS (SELECT 1 FROM app_meta am WHERE am.key='prepaid_credit' AND am.value='ligado')"
+    "  AND (SELECT role FROM users ou WHERE ou.id=v.owner_id)='operador'"
+    "  AND COALESCE((SELECT SUM(cl.amount) FROM credit_ledger cl WHERE cl.owner_id=v.owner_id), 0) <= 0)"
 )
 
 
@@ -3780,6 +3815,8 @@ def create_booking():
     vehicle = db.execute("SELECT v.* FROM vehicles v WHERE v.id=?" + PUBLIC_VEHICLE_SQL, (int(vehicle_id),)).fetchone()
     if not vehicle:
         return jsonify({"error": "Este veículo não está disponível para reserva."}), 404
+    if prepaid_blocked(db, vehicle["owner_id"]):
+        return jsonify({"error": "Este veículo não está a aceitar pedidos de momento. Escolha outro veículo."}), 409
     lock_vehicle_dates(db, vehicle["id"])
     if vehicle_has_overlap(db, vehicle["id"], start_date, end_date):
         return jsonify({"error": "O veículo já está reservado (total ou parcialmente) nessas datas. "
@@ -4120,6 +4157,8 @@ def update_booking_status(bid):
         extra_sql = ", trip_ended_at=?, trip_ended_lat=?, trip_ended_lng=?"
         extra_params = [now_str, booking["vehicle_lat"], booking["vehicle_lng"]]
     db.execute(f"UPDATE bookings SET status=?{extra_sql} WHERE id=?", [status] + extra_params + [bid])
+    if status == "concluida":
+        charge_prepaid_commission(db, bid)
     if status == "em_curso":
         db.execute("UPDATE vehicles SET status='alugado' WHERE id=?", (booking["vehicle_id"],))
     else:
@@ -4947,7 +4986,7 @@ def public_config():
                     "delivery_fee": DELIVERY_FEE, "deposit_days": DEPOSIT_DAYS,
                     "pending_booking_hours": PENDING_BOOKING_HOURS, "owner_response_hours": OWNER_RESPONSE_HOURS,
                     "ai_enabled": AI_ENABLED, "ai_provider": ai_provider.provider(), "traccar_enabled": bool(TRACCAR_WEBHOOK_SECRET),
-                    "plans_enforced": plans_enforced()})
+                    "plans_enforced": plans_enforced(), "prepaid_active": prepaid_active()})
 
 
 @app.get("/healthz")
@@ -6536,6 +6575,7 @@ def booking_checkin(bid):
         save_rental_rules(db, booking["vehicle_owner_id"], calc["rules"])
     release_vehicle_if_idle(db, booking["vehicle_id"])
     booking_event(db, bid, "devolucao", note)
+    charge_prepaid_commission(db, bid)
     db.commit()
     log_action(g.current_user["id"], "devolucao_checkin", f"reserva id={bid} extras={calc['extras']['total']}")
     lines = "; ".join(f"{x['label']}: MT {x['amount']:,.2f}".replace(",", " ") for x in calc["extras"]["lines"])
@@ -6557,6 +6597,236 @@ def customer_damages(cid):
     rows = db.execute("SELECT d.description, d.amount, d.created_at, d.booking_id, v.name AS vehicle_name, v.plate FROM damages d "
                       f"JOIN vehicles v ON v.id=d.vehicle_id WHERE d.customer_id=?{scope} ORDER BY d.id DESC", params).fetchall()
     return jsonify([row_to_dict(r) for r in rows])
+
+# ---------------------------------------------------------------------------
+# Saldo pré-pago (services/credits.py): comissão das reservas vindas da RideMatch sem gateway de pagamentos.
+# Só atua com a faturação ATIVA e o saldo pré-pago LIGADO pelo Admin. O saldo é sempre a soma do livro de movimentos.
+# ---------------------------------------------------------------------------
+def prepaid_active():
+    return billing_active() and meta_get("prepaid_credit", "desligado") == "ligado"
+
+
+def credit_balance(db, owner_id):
+    return round(float(db.execute("SELECT COALESCE(SUM(amount),0) s FROM credit_ledger WHERE owner_id=?",
+                                  (owner_id,)).fetchone()["s"] or 0), 2)
+
+
+def credit_low_threshold():
+    try:
+        return float(meta_get("credit_low_balance", cr.DEFAULT_LOW_BALANCE))
+    except (TypeError, ValueError):
+        return float(cr.DEFAULT_LOW_BALANCE)
+
+
+def prepaid_blocked(db, owner_id):
+    if not prepaid_active() or not owner_id:
+        return False
+    owner = db.execute("SELECT role FROM users WHERE id=?", (owner_id,)).fetchone()
+    return bool(owner and owner["role"] == "operador" and credit_balance(db, owner_id) <= 0)
+
+
+def charge_prepaid_commission(db, bid):
+    """Desconta do saldo a comissão de uma reserva concluída que veio da RideMatch (uma só vez). Não faz commit."""
+    if not prepaid_active():
+        return None
+    b = db.execute("SELECT b.*, v.owner_id AS vehicle_owner_id FROM bookings b JOIN vehicles v ON v.id=b.vehicle_id "
+                   "WHERE b.id=?", (bid,)).fetchone()
+    if not b or b["status"] != "concluida":
+        return None
+    owner = db.execute("SELECT role FROM users WHERE id=?", (b["vehicle_owner_id"],)).fetchone()
+    if not owner or owner["role"] != "operador":
+        return None
+    if db.execute("SELECT 1 FROM ledger_entries WHERE booking_id=? AND account_type='platform_fee'", (bid,)).fetchone():
+        return None                                           # já pago pela plataforma: a comissão saiu do pagamento
+    if db.execute("SELECT 1 FROM credit_ledger WHERE booking_id=? AND kind='comissao'", (bid,)).fetchone():
+        return None
+    since = (datetime.date.today() - datetime.timedelta(days=cr.ATTRIBUTION_DAYS)).isoformat()
+    earlier = db.execute("SELECT 1 FROM bookings b2 JOIN vehicles v2 ON v2.id=b2.vehicle_id WHERE b2.user_id=? AND v2.owner_id=? "
+                         "AND b2.id<>? AND COALESCE(b2.source,'online')='online' AND b2.status IN ('confirmada','em_curso','concluida') "
+                         "AND b2.created_at >= ?", (b["user_id"], b["vehicle_owner_id"], bid, since)).fetchone()
+    why = cr.attribution(row_to_dict(b), bool(earlier))
+    if not why:
+        return None
+    rate = owner_commission_rate(db, b["vehicle_owner_id"])
+    amount = cr.commission_amount(row_to_dict(b), rate)
+    if amount <= 0:
+        return None
+    note = (f"Reserva #{bid} ({'veio da RideMatch' if why == 'online' else 'cliente trazido pela RideMatch'}): "
+            f"{rate:g}% de MT {cr.commission_base(row_to_dict(b)):,.2f}".replace(",", " "))
+    db.execute("INSERT INTO credit_ledger (owner_id, kind, amount, booking_id, note) VALUES (?,?,?,?,?)",
+               (b["vehicle_owner_id"], "comissao", -amount, bid, note))
+    bal = credit_balance(db, b["vehicle_owner_id"])
+    state_ = cr.balance_state(bal, credit_low_threshold())
+    if state_ != "ok":
+        notify(b["vehicle_owner_id"], "Saldo RideMatch " + ("esgotado" if state_ == "esgotado" else "baixo"),
+               f"O seu saldo é MT {bal:,.2f}.".replace(",", " ") + (" Os seus carros deixaram de receber pedidos novos pela "
+               "RideMatch até carregar o saldo." if state_ == "esgotado" else " Carregue o saldo para continuar a receber pedidos."),
+               "alerta")
+    return amount
+
+
+def _payment_details():
+    try:
+        return json.loads(meta_get("ridematch_payment_details", "{}") or "{}")
+    except ValueError:
+        return {}
+
+
+@app.get("/api/owner/credit")
+@require_roles("operador")
+def owner_credit():
+    db = get_db()
+    oid = fleet_owner_id()
+    bal = credit_balance(db, oid)
+    ledger = db.execute("SELECT kind, amount, booking_id, note, created_at FROM credit_ledger WHERE owner_id=? "
+                        "ORDER BY id DESC LIMIT 100", (oid,)).fetchall()
+    topups = db.execute("SELECT id, amount, method, reference, status, reject_reason, created_at, reviewed_at FROM credit_topups "
+                        "WHERE owner_id=? ORDER BY id DESC LIMIT 30", (oid,)).fetchall()
+    return jsonify({"active": prepaid_active(), "billing_active": billing_active(), "balance": bal,
+                    "state": cr.balance_state(bal, credit_low_threshold()), "low_balance": credit_low_threshold(),
+                    "commission_rate": owner_commission_rate(db, oid), "methods": cr.TOPUP_METHODS,
+                    "kind_labels": cr.KIND_LABELS, "payment_details": _payment_details() if prepaid_active() else {},
+                    "ledger": [row_to_dict(r) for r in ledger], "topups": [row_to_dict(t) for t in topups],
+                    "min_topup": cr.MIN_TOPUP, "can_topup": prepaid_active() and not team_context()["member"]})
+
+
+@app.post("/api/owner/credit/topups")
+@require_roles("operador")
+def owner_credit_topup():
+    """O Dono avisa que transferiu para a RideMatch. O saldo só muda quando um Admin confirmar no extrato."""
+    if not prepaid_active():
+        return jsonify({"error": "O saldo pré-pago ainda não está ativo na RideMatch."}), 409
+    if team_context()["member"]:
+        return jsonify({"error": "Só o responsável da conta pode carregar o saldo."}), 403
+    data = request.get_json(force=True, silent=True) or {}
+    amount = v_number(data.get("amount"), "amount", "o valor transferido (MT)", cr.MIN_TOPUP, cr.MAX_TOPUP)
+    method = data.get("method")
+    if method not in cr.TOPUP_METHODS:
+        raise ValidationError("Escolha como transferiu.", "method")
+    ref = re.sub(r"\s+", "", str(data.get("reference") or "")).upper()[:40]
+    if len(ref) < 4:
+        raise ValidationError("Indique a referência/código da transação (ex: o código do SMS do M-Pesa).", "reference")
+    db = get_db()
+    if db.execute("SELECT 1 FROM credit_topups WHERE method=? AND UPPER(reference)=? AND status<>'rejeitado'", (method, ref)).fetchone():
+        raise ValidationError("Esta referência já foi registada.", "reference")
+    pending = db.execute("SELECT COUNT(*) c FROM credit_topups WHERE owner_id=? AND status='pendente'", (g.current_user["id"],)).fetchone()["c"]
+    if pending >= 5:
+        return jsonify({"error": "Tem 5 carregamentos à espera de confirmação. Aguarde a verificação."}), 429
+    try:
+        cur = db.execute("INSERT INTO credit_topups (owner_id, amount, method, reference) VALUES (?,?,?,?)",
+                         (g.current_user["id"], amount, method, ref))
+        db.commit()
+    except DB_INTEGRITY_ERROR:
+        db.rollback()
+        raise ValidationError("Esta referência já foi registada.", "reference")
+    log_action(g.current_user["id"], "saldo_carregamento_pedido", f"MT {amount:.2f} {method} {ref}")
+    for adm in db.execute("SELECT id FROM users WHERE role='admin' AND status='ativo'").fetchall():
+        notify(adm["id"], "Carregamento de saldo por confirmar",
+               f"{g.current_user['name']}: MT {amount:,.2f} por {cr.TOPUP_METHODS[method]} (ref. {ref}).".replace(",", " "), "alerta")
+    return jsonify({"id": cur.lastrowid, "status": "pendente"}), 201
+
+
+@app.get("/api/admin/credit")
+@require_roles("admin")
+def admin_credit():
+    db = get_db()
+    topups = db.execute("SELECT t.*, u.name AS owner_name, u.email AS owner_email FROM credit_topups t JOIN users u ON u.id=t.owner_id "
+                        "ORDER BY CASE WHEN t.status='pendente' THEN 0 ELSE 1 END, t.id DESC LIMIT 100").fetchall()
+    return jsonify({"enabled": meta_get("prepaid_credit", "desligado") == "ligado", "active": prepaid_active(),
+                    "billing_active": billing_active(), "payment_details": _payment_details(), "low_balance": credit_low_threshold(),
+                    "methods": cr.TOPUP_METHODS, "topups": [row_to_dict(t) for t in topups]})
+
+
+@app.put("/api/admin/credit/settings")
+@require_roles("admin")
+def admin_credit_settings():
+    data = request.get_json(force=True, silent=True) or {}
+    db = get_db()
+    if "enabled" in data:
+        if data["enabled"] and not billing_active():
+            return jsonify({"error": "O saldo pré-pago só pode ser ligado com a faturação ativa (depois da formalização)."}), 409
+        meta_set("prepaid_credit", "ligado" if data["enabled"] else "desligado")
+    if "payment_details" in data:
+        pd = data["payment_details"] if isinstance(data["payment_details"], dict) else {}
+        clean = {k: clean_text(str(pd.get(k) or ""), 120) for k in ("mpesa_number", "mpesa_name", "emola_number", "emola_name",
+                                                                     "bank_name", "bank_account", "bank_nib", "bank_holder")}
+        meta_set("ridematch_payment_details", json.dumps(clean))
+    if "low_balance" in data:
+        meta_set("credit_low_balance", str(v_number(data["low_balance"], "low_balance", "o saldo mínimo (MT)", 0, 100000)))
+    db.commit()
+    log_action(g.current_user["id"], "saldo_configuracao", json.dumps({k: data[k] for k in data if k != "payment_details"}))
+    return jsonify({"ok": True, "enabled": meta_get("prepaid_credit", "desligado") == "ligado", "active": prepaid_active()})
+
+
+@app.put("/api/admin/credit/topups/<int:tid>")
+@require_roles("admin")
+def admin_credit_topup_review(tid):
+    """Confirmar (depois de ver o dinheiro no extrato) ou rejeitar um carregamento. Só uma vez."""
+    data = request.get_json(force=True, silent=True) or {}
+    decision = data.get("decision")
+    if decision not in ("confirmar", "rejeitar"):
+        raise ValidationError("Escolha confirmar ou rejeitar.", "decision")
+    reason = clean_text(data.get("reason"), 200) or None
+    if decision == "rejeitar" and not reason:
+        raise ValidationError("Indique o motivo (ex: referência não encontrada no extrato).", "reason")
+    db = get_db()
+    t = db.execute("SELECT * FROM credit_topups WHERE id=?", (tid,)).fetchone()
+    if not t:
+        return jsonify({"error": "Carregamento não encontrado."}), 404
+    now = datetime.datetime.utcnow().strftime("%Y-%m-%d %H:%M:%S")
+    db.lock(7202, tid) if hasattr(db, "lock") else None
+    fresh = db.execute("SELECT status FROM credit_topups WHERE id=?", (tid,)).fetchone()
+    if fresh["status"] != "pendente":
+        db.rollback()
+        return jsonify({"error": "Este carregamento já foi analisado."}), 409
+    db.execute("UPDATE credit_topups SET status=?, reviewed_by=?, reviewed_at=?, reject_reason=? WHERE id=?",
+               ("confirmado" if decision == "confirmar" else "rejeitado", g.current_user["id"], now, reason, tid))
+    if decision == "confirmar":
+        db.execute("INSERT INTO credit_ledger (owner_id, kind, amount, topup_id, note, created_by) VALUES (?,?,?,?,?,?)",
+                   (t["owner_id"], "carregamento", t["amount"], tid, f"{cr.TOPUP_METHODS.get(t['method'], t['method'])} ref. {t['reference']}",
+                    g.current_user["id"]))
+    db.commit()
+    log_action(g.current_user["id"], "saldo_carregamento_" + decision, f"id={tid} dono={t['owner_id']} MT {t['amount']:.2f}")
+    if decision == "confirmar":
+        notify(t["owner_id"], "Saldo carregado", f"Recebemos MT {t['amount']:,.2f} (ref. {t['reference']}). Saldo atual: "
+               f"MT {credit_balance(db, t['owner_id']):,.2f}.".replace(",", " "), "sucesso")
+    else:
+        notify(t["owner_id"], "Carregamento não confirmado", f"O carregamento ref. {t['reference']} não foi confirmado: {reason}", "alerta")
+    return jsonify({"ok": True, "status": "confirmado" if decision == "confirmar" else "rejeitado"})
+
+
+@app.post("/api/admin/owners/<int:oid>/credit")
+@require_roles("admin")
+def admin_owner_credit(oid):
+    """Bónus (ex: Parceiro Fundador, primeiro carregamento) ou ajuste/estorno, sempre com nota — fica no livro."""
+    data = request.get_json(force=True, silent=True) or {}
+    kind = data.get("kind")
+    if kind not in ("bonus", "ajuste", "estorno"):
+        raise ValidationError("Tipo inválido.", "kind")
+    amount = v_number(data.get("amount"), "amount", "o valor (MT)", -500000, 500000)
+    if amount == 0 or (kind in ("bonus", "estorno") and amount < 0):
+        raise ValidationError("Valor inválido para este tipo.", "amount")
+    note = clean_text(data.get("note"), 200)
+    if len(note) < 5:
+        raise ValidationError("Explique o motivo.", "note")
+    db = get_db()
+    if not db.execute("SELECT 1 FROM users WHERE id=? AND role='operador'", (oid,)).fetchone():
+        return jsonify({"error": "Dono não encontrado."}), 404
+    db.execute("INSERT INTO credit_ledger (owner_id, kind, amount, note, created_by) VALUES (?,?,?,?,?)",
+               (oid, kind, amount, note, g.current_user["id"]))
+    db.commit()
+    log_action(g.current_user["id"], "saldo_" + kind, f"dono={oid} MT {amount:.2f}: {note}")
+    notify(oid, "Saldo RideMatch atualizado", f"{cr.KIND_LABELS[kind]} de MT {amount:,.2f}: {note}".replace(",", " "), "info")
+    return jsonify({"ok": True, "balance": credit_balance(db, oid)})
+
+
+@app.get("/api/admin/owners/<int:oid>/credit")
+@require_roles("admin")
+def admin_owner_credit_get(oid):
+    db = get_db()
+    rows = db.execute("SELECT kind, amount, booking_id, note, created_at FROM credit_ledger WHERE owner_id=? ORDER BY id DESC LIMIT 200",
+                      (oid,)).fetchall()
+    return jsonify({"balance": credit_balance(db, oid), "ledger": [row_to_dict(r) for r in rows], "kind_labels": cr.KIND_LABELS})
 
 
 def _csv_response(filename, header, rows):

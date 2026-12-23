@@ -76,6 +76,7 @@ start_server nao_ativada; run fase4-ui node "$HERE/fase4-ui.js"
 EXTRA_ENV=""
 
 # Fluxos com faturação ativa (fase futura de monetização): API completa e interfaces
+start_server ativa; run saldo-ui node "$HERE/saldo-ui.js"
 start_server ativa; run e2e-api "$PY" "$HERE/e2e.py"
 for t in ui owner-ui team-ui trust-ui nl-ui publish-ui sm-ui pwa-ui; do
   start_server ativa; run "$t" node "$HERE/$t.js"

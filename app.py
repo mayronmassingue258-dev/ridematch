@@ -28,6 +28,7 @@ import urllib.error
 import urllib.parse
 import hmac
 import hashlib
+import io
 import re
 import difflib
 import time
@@ -1564,7 +1565,9 @@ def migrate_db_postgres():
         ("bookings", "internal_notes", "TEXT"),
         ("bookings", "refund_amount", "REAL"),            # valor a devolver ao cancelar (combinado fora da plataforma)
         ("bookings", "no_show_at", "TEXT"),
-        ("users", "created_by_owner", "INTEGER"),         # cliente registado pelo balcão de uma empresa
+        ("users", "created_by_owner", "INTEGER"),
+        ("vehicle_photos", "thumb_url", "TEXT"),          # versão pequena para os cartões (poupa dados móveis)
+        ("vehicle_photos", "sha256", "TEXT"),             # impressão digital da foto original (deteta repetidas)         # cliente registado pelo balcão de uma empresa
         # Entrega (check-out) e devolução (check-in) ao balcão
         ("bookings", "checkout_at", "TEXT"), ("bookings", "checkout_by", "INTEGER"),
         ("bookings", "id_document", "TEXT"), ("bookings", "license_expiry", "TEXT"),
@@ -2821,8 +2824,8 @@ def list_vehicles():
     q = """SELECT v.*,
                   (SELECT ROUND(AVG(rating),1) FROM reviews r WHERE r.vehicle_id=v.id AND r.status='publicada') AS avg_rating,
                   (SELECT COUNT(*) FROM reviews r WHERE r.vehicle_id=v.id AND r.status='publicada') AS review_count,
-                  (SELECT url FROM vehicle_photos p WHERE p.vehicle_id=v.id ORDER BY p.id ASC LIMIT 1) AS cover_photo,
-                  (SELECT string_agg(x.url, '|' ORDER BY x.id) FROM (SELECT p.url, p.id FROM vehicle_photos p
+                  (SELECT COALESCE(p.thumb_url, p.url) FROM vehicle_photos p WHERE p.vehicle_id=v.id ORDER BY p.id ASC LIMIT 1) AS cover_photo,
+                  (SELECT string_agg(x.url, '|' ORDER BY x.id) FROM (SELECT COALESCE(p.thumb_url, p.url) AS url, p.id FROM vehicle_photos p
                      WHERE p.vehicle_id=v.id ORDER BY p.id LIMIT 8) x) AS photo_list,
                   (SELECT owner_type FROM users u WHERE u.id=v.owner_id) AS owner_type,
                   (SELECT u.identity_verified_at IS NOT NULL FROM users u WHERE u.id=v.owner_id) AS owner_identity_verified
@@ -2992,8 +2995,8 @@ def smartmatch():
         f"""SELECT v.*,
                   (SELECT ROUND(AVG(rating),1) FROM reviews r WHERE r.vehicle_id=v.id AND r.status='publicada') AS avg_rating,
                   (SELECT COUNT(*) FROM reviews r WHERE r.vehicle_id=v.id AND r.status='publicada') AS review_count,
-                  (SELECT url FROM vehicle_photos p WHERE p.vehicle_id=v.id ORDER BY p.id ASC LIMIT 1) AS cover_photo,
-                  (SELECT string_agg(x.url, '|' ORDER BY x.id) FROM (SELECT p.url, p.id FROM vehicle_photos p
+                  (SELECT COALESCE(p.thumb_url, p.url) FROM vehicle_photos p WHERE p.vehicle_id=v.id ORDER BY p.id ASC LIMIT 1) AS cover_photo,
+                  (SELECT string_agg(x.url, '|' ORDER BY x.id) FROM (SELECT COALESCE(p.thumb_url, p.url) AS url, p.id FROM vehicle_photos p
                      WHERE p.vehicle_id=v.id ORDER BY p.id LIMIT 8) x) AS photo_list,
                   (SELECT owner_type FROM users u WHERE u.id=v.owner_id) AS owner_type,
                   (SELECT u.identity_verified_at IS NOT NULL FROM users u WHERE u.id=v.owner_id) AS owner_identity_verified
@@ -3469,7 +3472,10 @@ def upload_vehicle_photos(vid):
     if existing + len(files) > MAX_VEHICLE_PHOTOS:
         return jsonify({"error": f"Cada veículo pode ter no máximo {MAX_VEHICLE_PHOTOS} fotos."}), 400
     known_hashes = set()
-    for p in db.execute("SELECT url FROM vehicle_photos WHERE vehicle_id=?", (vid,)).fetchall():
+    for p in db.execute("SELECT url, sha256 FROM vehicle_photos WHERE vehicle_id=?", (vid,)).fetchall():
+        if p["sha256"]:
+            known_hashes.add(p["sha256"])
+            continue
         try:
             with open(os.path.join(VEHICLE_PHOTOS_FOLDER, os.path.basename(p["url"])), "rb") as fh:
                 known_hashes.add(hashlib.sha256(fh.read()).hexdigest())
@@ -3490,11 +3496,17 @@ def upload_vehicle_photos(vid):
             refused.append(f"{f.filename}: foto repetida")
             continue
         known_hashes.add(digest)
-        filename = f"{uuid.uuid4().hex}.{kind}"
+        base = uuid.uuid4().hex
+        big, ext = optimize_image(content, 1600)
+        small, ext_s = optimize_image(content, 640)
+        filename, thumbname = f"{base}.{ext}", f"{base}_t.{ext_s}"
         with open(os.path.join(VEHICLE_PHOTOS_FOLDER, filename), "wb") as out:
-            out.write(content)
-        url = f"/uploads/vehicles/{filename}"
-        cur = db.execute("INSERT INTO vehicle_photos (vehicle_id, url) VALUES (?,?)", (vid, url))
+            out.write(big)
+        with open(os.path.join(VEHICLE_PHOTOS_FOLDER, thumbname), "wb") as out:
+            out.write(small)
+        url, thumb = f"/uploads/vehicles/{filename}", f"/uploads/vehicles/{thumbname}"
+        cur = db.execute("INSERT INTO vehicle_photos (vehicle_id, url, thumb_url, sha256) VALUES (?,?,?,?)",
+                         (vid, url, thumb, digest))
         saved.append({"id": cur.lastrowid, "url": url})
     db.commit()
     log_action(g.current_user["id"], "fotos_veiculo_adicionadas", f"veiculo id={vid} fotos={len(saved)}")
@@ -3506,6 +3518,29 @@ def upload_vehicle_photos(vid):
 
 MAX_VEHICLE_PHOTOS = 12
 MIN_PHOTO_BYTES = int(os.environ.get("MIN_PHOTO_KB", "15")) * 1024
+
+
+def optimize_image(content, max_side):
+    """Reduz uma foto para a web: endireita (EXIF), limita o lado maior e grava em JPEG progressivo.
+    Uma foto de telemóvel de 4 MB fica com ~200–300 KB (1600 px) ou ~40 KB (640 px). Se falhar, devolve o original."""
+    try:
+        from PIL import Image, ImageOps
+        im = Image.open(io.BytesIO(content))
+        im = ImageOps.exif_transpose(im)
+        if im.mode in ("RGBA", "LA", "P"):
+            im = im.convert("RGBA")
+            bg = Image.new("RGB", im.size, (255, 255, 255))
+            bg.paste(im, mask=im.split()[-1])
+            im = bg
+        elif im.mode != "RGB":
+            im = im.convert("RGB")
+        im.thumbnail((max_side, max_side), Image.LANCZOS)
+        out = io.BytesIO()
+        im.save(out, "JPEG", quality=82 if max_side > 800 else 76, optimize=True, progressive=True)
+        data = out.getvalue()
+        return (data, "jpg") if data else (content, image_kind(content))
+    except Exception:  # noqa: BLE001 — imagem estranha: fica a original (já validada por image_kind)
+        return content, image_kind(content)
 
 
 def image_kind(content):
@@ -3534,10 +3569,13 @@ def delete_vehicle_photo(vid, pid):
     db.execute("DELETE FROM vehicle_photos WHERE id=?", (pid,))
     db.commit()
     auto_review_vehicle(db, vid)
-    try:
-        os.remove(os.path.join(VEHICLE_PHOTOS_FOLDER, os.path.basename(photo["url"])))
-    except OSError:
-        pass
+    for u in (photo["url"], photo["thumb_url"]):
+        if not u or str(u).startswith("data:"):
+            continue
+        try:
+            os.remove(os.path.join(VEHICLE_PHOTOS_FOLDER, os.path.basename(u)))
+        except OSError:
+            pass
     log_action(g.current_user["id"], "foto_veiculo_removida", f"veiculo id={vid} foto id={pid}")
     return jsonify({"ok": True})
 
@@ -4269,6 +4307,7 @@ def _save_inspection(db, booking, insp_type, form, files_in):
         kind = image_kind(content)
         if not kind:
             continue
+        content, kind = optimize_image(content, 1600)
         filename = f"{uuid.uuid4().hex}.{kind}"
         with open(os.path.join(UPLOAD_FOLDER, filename), "wb") as out:
             out.write(content)
@@ -6412,9 +6451,10 @@ def _save_signature(data_url):
     if len(content) > 600_000 or image_kind(content) != "png":
         raise ValidationError("Assinatura inválida.", "signature")
     filename = f"assinatura_{uuid.uuid4().hex}.png"
-    with open(os.path.join(UPLOAD_FOLDER, filename), "wb") as out:
+    os.makedirs(SIGNATURES_FOLDER, exist_ok=True)
+    with open(os.path.join(SIGNATURES_FOLDER, filename), "wb") as out:      # pasta privada: nunca servida ao público
         out.write(content)
-    return f"/uploads/inspections/{filename}"
+    return f"sig:{filename}"
 
 
 @app.post("/api/bookings/<int:bid>/checkout")
@@ -7735,10 +7775,23 @@ def booking_document_pdf(bid):
         fields["contrato_numero"], fields["dono_nome"], datetime.date.fromisoformat(str(b["start_date"])[:10]),
         datetime.date.fromisoformat(str(b["end_date"])[:10]), t["title"], render_contract(t["body"], fields),
         CONTRACT_LEGAL_NOTE, accepted, operation_summary(db, bid), inspections,
-        signature_path=_inspection_photo_path(b["signature_path"]) if b["signature_path"] else None, signed_by=b["signed_by"],
+        signature_path=_signature_file(b["signature_path"]), signed_by=b["signed_by"],
         closing=_closing_summary(b))
     log_action(g.current_user["id"], "documento_reserva_pdf", f"reserva id={bid}")
     return _pdf_response(f"reserva_{fields['contrato_numero']}.pdf", pdf)
+
+
+SIGNATURES_FOLDER = os.path.join(os.path.dirname(DOCUMENTS_FOLDER), "signatures")
+
+
+def _signature_file(ref):
+    """Assinaturas novas ficam na pasta privada ("sig:<ficheiro>"); as antigas, se existirem, na pasta das vistorias."""
+    if not ref:
+        return None
+    if str(ref).startswith("sig:"):
+        path = os.path.join(SIGNATURES_FOLDER, os.path.basename(str(ref)[4:]))
+        return path if os.path.isfile(path) else None
+    return _inspection_photo_path(ref)
 
 
 def _closing_summary(b):

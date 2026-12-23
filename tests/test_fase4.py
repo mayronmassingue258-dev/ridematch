@@ -134,3 +134,33 @@ def test_importacao_csv_valida_antes_de_criar(ctx):
     assert v["approval_status"] == "pending" and v["price_per_day"] == 3500 and v["transmission"] == "automatica"
     assert c.post("/api/vehicles/import", headers=ctx["cli"], content_type="multipart/form-data",
                   data={"file": (io.BytesIO(CSV.encode()), "f.csv")}).status_code == 403
+
+
+def test_fotos_reduzidas_ao_enviar(ctx):
+    """Foto de telemóvel grande → guardada até 1600 px + miniatura 640 px para os cartões; repetida é recusada."""
+    from PIL import Image
+    c = ctx["c"]
+    vid = ctx["v"]["AAB-303-MP"]["id"]
+    buf = io.BytesIO()
+    im = Image.effect_noise((4000, 3000), 60).convert("RGB")
+    im.save(buf, "JPEG", quality=95)
+    big = buf.getvalue()
+    assert len(big) > 1_000_000
+    r = c.post(f"/api/vehicles/{vid}/photos", headers=ctx["owner"], content_type="multipart/form-data",
+               data={"photos": [(io.BytesIO(big), "telemovel.jpg")]})
+    assert r.status_code == 201, r.get_json()
+    url = r.get_json()["saved"][0]["url"]
+    folder = c.app_module.VEHICLE_PHOTOS_FOLDER
+    import os
+    full = Image.open(os.path.join(folder, os.path.basename(url)))
+    thumb = Image.open(os.path.join(folder, os.path.basename(url).replace(".jpg", "_t.jpg")))
+    assert max(full.size) == 1600 and max(thumb.size) == 640
+    assert os.path.getsize(os.path.join(folder, os.path.basename(url))) < len(big) / 2
+    card = next(v for v in c.get("/api/vehicles", headers=ctx["owner"]).get_json() if v["id"] == vid)
+    assert any(u.endswith("_t.jpg") for u in card["photo_list"].split("|"))
+    dup = c.post(f"/api/vehicles/{vid}/photos", headers=ctx["owner"], content_type="multipart/form-data",
+                 data={"photos": [(io.BytesIO(big), "outra.jpg")]})
+    assert dup.status_code == 400 and "repetida" in dup.get_json()["error"]
+    pid = r.get_json()["saved"][0]["id"]
+    assert c.delete(f"/api/vehicles/{vid}/photos/{pid}", headers=ctx["owner"]).status_code == 200
+    assert not os.path.exists(os.path.join(folder, os.path.basename(url).replace(".jpg", "_t.jpg")))

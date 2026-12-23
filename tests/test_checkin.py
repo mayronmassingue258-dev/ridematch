@@ -89,7 +89,10 @@ def test_entrega_exige_documentos_carta_valida_e_assinatura(ctx):
     assert r.status_code == 200, r.get_json()
     b = next(x for x in c.get("/api/bookings", headers=ctx["owner"]).get_json() if x["id"] == bid)
     assert b["status"] == "em_curso" and b["deposit_received"] == 10000 and b["deposit_method"] == "mpesa"
-    assert b["signature_path"].startswith("/uploads/") and b["contract_accepted_at"]
+    assert b["signature_path"].startswith("sig:") and b["contract_accepted_at"]
+    import os
+    assert os.path.isfile(os.path.join(c.app_module.SIGNATURES_FOLDER, b["signature_path"][4:]))
+    assert c.get("/uploads/inspections/" + b["signature_path"][4:]).status_code == 404       # nunca pública
     insp = c.get(f"/api/bookings/{bid}/inspections", headers=ctx["owner"]).get_json()
     assert insp[0]["type"] == "entrega" and insp[0]["odometer"] == 50000
     assert post({**FORM, "license_expiry": _d(400), "signature": _png_dataurl()}).status_code == 409   # já entregue

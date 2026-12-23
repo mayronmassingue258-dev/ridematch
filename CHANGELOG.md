@@ -1,5 +1,19 @@
 # Changelog
 
+## Preparação para o lançamento — desempenho e segurança (Dezembro 2026)
+
+- **Fotos reduzidas ao enviar:** cada foto fica com uma versão até 1600 px (ficha do carro) e uma miniatura de 640 px
+  (cartões), em JPEG progressivo — uma foto de telemóvel de 4 MB passa a ~200–300 KB (e ~40 KB nos cartões).
+  As fotos das vistorias também são reduzidas. A deteção de fotos repetidas usa a impressão digital do original.
+- **Contacto do cliente protegido:** num pedido vindo da RideMatch, o Dono só vê o telefone e o email do cliente
+  depois de o confirmar (também no contrato) — reduz o risco de levar o negócio para fora da plataforma.
+- **Assinaturas em pasta privada:** a assinatura do cliente deixa de ficar numa pasta pública; só é lida para gerar o
+  PDF da reserva.
+- **Bibliotecas atualizadas** com correções de segurança: PyJWT 2.15.1 (tokens de sessão) e Werkzeug 3.1.9.
+  Pillow (fotos) passa a estar declarada explicitamente.
+- **Teste de carga** (gunicorn como no Render, 4 CPU): 200 utilizadores em simultâneo sem pausas, ~950 pedidos/s,
+  0 erros, 95% das respostas abaixo de 0,4 s.
+
 ## Saldo pré-pago RideMatch — comissão sem gateway de pagamentos (Dezembro 2026)
 
 - **Como funciona:** o Dono transfere (M-Pesa, e-Mola ou banco) para as contas da RideMatch e regista a referência;

@@ -1,5 +1,13 @@
 # Changelog
 
+## Fotos dos carros — galeria deslizável (Dezembro 2026)
+
+- Cartões dos carros com foto maior (4:3) que ocupa todo o topo e **desliza com o dedo** para ver as outras fotos
+  (até 8), com pontos indicadores e setas no computador.
+- Ficha do carro com **galeria grande** (deslizar natural, contador "2/6", miniaturas) e **ecrã inteiro** ao tocar
+  numa foto (deslizar, setas do teclado, Esc para fechar). Sem bibliotecas externas: o deslizar é o do próprio
+  telemóvel, rápido e suave.
+
 ## Entrega e devolução ao balcão — fase B (Dezembro 2026)
 
 - **Entregar carro (check-out):** documentos do condutor conferidos (BI/passaporte, carta e validade — carta que

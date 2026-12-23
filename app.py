@@ -2787,6 +2787,8 @@ def list_vehicles():
                   (SELECT ROUND(AVG(rating),1) FROM reviews r WHERE r.vehicle_id=v.id AND r.status='publicada') AS avg_rating,
                   (SELECT COUNT(*) FROM reviews r WHERE r.vehicle_id=v.id AND r.status='publicada') AS review_count,
                   (SELECT url FROM vehicle_photos p WHERE p.vehicle_id=v.id ORDER BY p.id ASC LIMIT 1) AS cover_photo,
+                  (SELECT string_agg(x.url, '|' ORDER BY x.id) FROM (SELECT p.url, p.id FROM vehicle_photos p
+                     WHERE p.vehicle_id=v.id ORDER BY p.id LIMIT 8) x) AS photo_list,
                   (SELECT owner_type FROM users u WHERE u.id=v.owner_id) AS owner_type,
                   (SELECT u.identity_verified_at IS NOT NULL FROM users u WHERE u.id=v.owner_id) AS owner_identity_verified
            FROM vehicles v WHERE 1=1"""
@@ -2956,6 +2958,8 @@ def smartmatch():
                   (SELECT ROUND(AVG(rating),1) FROM reviews r WHERE r.vehicle_id=v.id AND r.status='publicada') AS avg_rating,
                   (SELECT COUNT(*) FROM reviews r WHERE r.vehicle_id=v.id AND r.status='publicada') AS review_count,
                   (SELECT url FROM vehicle_photos p WHERE p.vehicle_id=v.id ORDER BY p.id ASC LIMIT 1) AS cover_photo,
+                  (SELECT string_agg(x.url, '|' ORDER BY x.id) FROM (SELECT p.url, p.id FROM vehicle_photos p
+                     WHERE p.vehicle_id=v.id ORDER BY p.id LIMIT 8) x) AS photo_list,
                   (SELECT owner_type FROM users u WHERE u.id=v.owner_id) AS owner_type,
                   (SELECT u.identity_verified_at IS NOT NULL FROM users u WHERE u.id=v.owner_id) AS owner_identity_verified
            FROM vehicles v WHERE 1=1 {PUBLIC_VEHICLE_SQL}""").fetchall()

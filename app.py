@@ -54,6 +54,7 @@ from services import plans as plan_svc
 from services import ai_provider
 from services import assistant as ai_assistant
 from services import listing_help
+from services import operations as ops
 from services.nl_parser import FIELD_LABELS as NL_FIELD_LABELS, interpret as nl_interpret
 from services.gps import (clean_position as gps_clean_position, geofence_transitions as gps_geofence_transitions,
                           parse_osmand as gps_parse_osmand,
@@ -1229,6 +1230,15 @@ CREATE TABLE IF NOT EXISTS plans (
     updated_at TEXT
 );
 
+CREATE TABLE IF NOT EXISTS booking_events (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    booking_id INTEGER NOT NULL REFERENCES bookings(id),
+    actor_id INTEGER REFERENCES users(id),
+    kind TEXT NOT NULL,
+    detail TEXT,
+    created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
 CREATE TABLE IF NOT EXISTS plan_changes (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     owner_id INTEGER NOT NULL REFERENCES users(id),
@@ -1499,6 +1509,15 @@ def migrate_db_postgres():
         ("bookings", "cancelled_from", "TEXT"),           # estado da reserva quando foi cancelada
         ("bookings", "contract_version", "INTEGER"),      # versão do contrato aceite pelo cliente
         ("bookings", "contract_accepted_at", "TEXT"),
+        # Operação de Rent-a-Car: origem da venda, horas de levantamento/devolução, reservas criadas pela equipa
+        ("bookings", "source", "TEXT"),                   # online / balcao / telefone / whatsapp / widget / broker / outro
+        ("bookings", "pickup_time", "TEXT"),              # HH:MM
+        ("bookings", "return_time", "TEXT"),
+        ("bookings", "created_by", "INTEGER"),            # membro da equipa que criou a reserva manual
+        ("bookings", "internal_notes", "TEXT"),
+        ("bookings", "refund_amount", "REAL"),            # valor a devolver ao cancelar (combinado fora da plataforma)
+        ("bookings", "no_show_at", "TEXT"),
+        ("users", "created_by_owner", "INTEGER"),         # cliente registado pelo balcão de uma empresa
         ("inspections", "accessories", "TEXT"),           # JSON: acessórios presentes
         ("inspections", "damages", "TEXT"),
         ("inspections", "customer_response", "TEXT"),     # confirmada / contestada
@@ -1617,6 +1636,10 @@ def migrate_db_postgres():
         "CREATE INDEX IF NOT EXISTS idx_documents_status ON documents(status)",
         "CREATE INDEX IF NOT EXISTS idx_appeals_status ON appeals(status, kind)",
         "CREATE INDEX IF NOT EXISTS idx_customer_reviews_customer ON customer_reviews(customer_id)",
+        "ALTER TABLE bookings DROP CONSTRAINT IF EXISTS bookings_status_check",
+        "ALTER TABLE bookings ADD CONSTRAINT bookings_status_check CHECK (status IN "
+        "('pendente','confirmada','em_curso','concluida','cancelada','no_show'))",
+        "CREATE INDEX IF NOT EXISTS idx_booking_events_booking ON booking_events(booking_id)",
         "ALTER TABLE reviews DROP CONSTRAINT IF EXISTS reviews_status_check",
         "ALTER TABLE reviews ADD CONSTRAINT reviews_status_check CHECK (status IN ('publicada','removida'))",
         "ALTER TABLE vehicles DROP CONSTRAINT IF EXISTS vehicles_reservation_mode_check",
@@ -2025,7 +2048,9 @@ ENDPOINT_PERMISSIONS = {
     "create_appeal": None, "list_appeals": None,   # o próprio endpoint verifica quem pode contestar o quê
     "booking_contract": "bookings.view", "vehicle_publish_status": "vehicles.view",
     "owner_alerts": "dashboard", "owner_plan_get": "dashboard", "owner_plan_set": None, "owner_ai_insights": "finance.reports",
-    "owner_ai_ask": "finance.reports", "booking_document_pdf": "bookings.view",
+    "owner_ai_ask": "finance.reports", "owner_today": "dashboard", "owner_customers": "bookings.manage",
+    "owner_create_booking": "bookings.manage", "change_booking_vehicle": "bookings.manage",
+    "change_booking_period": "bookings.manage", "booking_no_show": "bookings.manage", "booking_events_list": "bookings.view", "booking_document_pdf": "bookings.view",
     "vehicle_inspection_history": "vehicles.view", "listing_help_endpoint": "vehicles.manage",
     "vehicle_import_template": "vehicles.manage", "vehicle_import": "vehicles.manage", "report_profitability_pdf": "finance.reports", "report_bookings_pdf": "finance.reports",
     # Fase 5 (GPS)
@@ -3771,8 +3796,8 @@ def create_booking():
         """INSERT INTO bookings (user_id,vehicle_id,start_date,end_date,total_price,pickup_location,
                                   dropoff_location,delivery_requested,delivery_address,delivery_fee,
                                   coupon_code,discount_amount,deposit_amount,with_driver,driver_license_number,
-                                  driver_fee_amount,owner_decision,contract_version,contract_accepted_at)
-           VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                                  driver_fee_amount,owner_decision,contract_version,contract_accepted_at,source)
+           VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,'online')""",
         (g.current_user["id"], vehicle["id"], start_date, end_date, total, pickup_location,
          dropoff_location, int(delivery_requested), delivery_address, delivery_fee,
          coupon_code if discount else None, discount, deposit, with_driver, driver_license, driver_fee_amount,
@@ -3886,6 +3911,11 @@ def cancel_booking(bid):
         return jsonify({"error": "A viagem já começou — fale com o Dono pelo chat para terminar a reserva."}), 409
     reason = (data.get("reason") or "").strip()[:300]
     paid = _cancel_booking_effects(db, booking, user, reason)
+    if user["role"] != "cliente" and data.get("refund_amount") not in (None, ""):
+        refund = v_number(data.get("refund_amount"), "refund_amount", "o valor a devolver (MT)", 0, 10_000_000)
+        db.execute("UPDATE bookings SET refund_amount=? WHERE id=?", (refund, bid))
+        booking_event(db, bid, "cancelada", f"a devolver MT {refund:.2f}; {reason}")
+        db.commit()
     log_action(user["id"], "reserva_cancelada", f"id={bid}")
     refund_note = (f" O valor pago (MT {paid:,.2f}) será devolvido pela equipa RideMatch." if paid > 0 else "")
     if user["role"] != "cliente":
@@ -5951,6 +5981,299 @@ def admin_ai_test():
                         status="ok" if res["ok"] else "erro", error=None if res["ok"] else res["detail"])
     log_action(g.current_user["id"], "ia_teste", ("ok " if res["ok"] else "falhou: ") + res["detail"][:200])
     return jsonify(res)
+
+# ---------------------------------------------------------------------------
+# Operação diária (Rent-a-Car): painel de hoje, reserva manual, trocar carro, alterar período, no-show.
+# Tudo só dentro da frota de quem pede; datas protegidas pelo bloqueio por veículo (lock_vehicle_dates).
+# ---------------------------------------------------------------------------
+def booking_event(db, booking_id, kind, detail):
+    db.execute("INSERT INTO booking_events (booking_id, actor_id, kind, detail) VALUES (?,?,?,?)",
+               (booking_id, g.current_user["id"] if g.get("current_user") is not None else None, kind, str(detail)[:500]))
+
+
+def _manage_booking(db, bid):
+    """Reserva da frota de quem pede, para a equipa a gerir (não o cliente)."""
+    booking, err = _booking_for_viewer(db, bid)
+    if err:
+        return None, err
+    if g.current_user["role"] == "operador" and not has_perm("bookings.manage"):
+        return None, (jsonify({"error": "A sua função na equipa não permite esta ação."}), 403)
+    return booking, None
+
+
+def _local_now():
+    """Hora local de Moçambique (UTC+2, sem horário de verão)."""
+    return datetime.datetime.utcnow() + datetime.timedelta(hours=2)
+
+
+@app.get("/api/owner/today")
+@require_roles("admin", "operador")
+def owner_today():
+    """O ecrã da manhã: o que há hoje e amanhã, atrasos, carros livres e indicadores rápidos."""
+    db = get_db()
+    expire_stale_bookings(db)
+    now = _local_now()
+    today = now.date()
+    scope, params = fleet_scope()
+    vehicles = [row_to_dict(v) for v in db.execute(
+        f"SELECT v.id, v.name, v.marca, v.plate, v.category, v.status FROM vehicles v WHERE 1=1 {scope} ORDER BY v.name",
+        params).fetchall()]
+    ids = [v["id"] for v in vehicles] or [0]
+    marks = ",".join("?" * len(ids))
+    bookings = [row_to_dict(b) for b in db.execute(
+        f"SELECT b.id, b.vehicle_id, b.status, b.start_date, b.end_date, b.pickup_time, b.return_time, b.source, "
+        f"u.name AS customer_name, u.phone AS customer_phone, v.name AS vehicle_name, v.plate FROM bookings b "
+        f"JOIN users u ON u.id=b.user_id JOIN vehicles v ON v.id=b.vehicle_id WHERE b.vehicle_id IN ({marks}) "
+        f"AND b.status IN ('confirmada','em_curso') AND b.end_date >= ?", ids + [(today - datetime.timedelta(days=60)).isoformat()]
+    ).fetchall()]
+    blocks = [row_to_dict(x) for x in db.execute(
+        f"SELECT vehicle_id, start_date, end_date FROM vehicle_blocks WHERE vehicle_id IN ({marks}) AND end_date >= ?",
+        ids + [today.isoformat()]).fetchall()]
+    board = ops.today_board(bookings, vehicles, blocks, today, now.strftime("%H:%M"))
+    monday = today - datetime.timedelta(days=today.weekday())
+    _rw, week = _fleet_profitability(db, monday, monday + datetime.timedelta(days=6))
+    month_start = today.replace(day=1)
+    next_month = (month_start + datetime.timedelta(days=32)).replace(day=1)
+    _rm, month = _fleet_profitability(db, month_start, next_month - datetime.timedelta(days=1))
+    pending = db.execute(f"SELECT COUNT(*) c FROM bookings WHERE vehicle_id IN ({marks}) AND status='pendente'", ids).fetchone()["c"]
+    return jsonify({**board, "today": today.isoformat(), "now": now.strftime("%H:%M"),
+                    "category_labels": listing_help.CATEGORY_LABELS, "source_labels": ops.SOURCES,
+                    "kpis": {"week_occupancy": week["utilization"], "week_from": monday.isoformat(),
+                             "month_revenue": month["gross"], "month_label": month_start.strftime("%m/%Y"),
+                             "pending_requests": pending},
+                    "alerts": build_alerts(_alert_facts(db)) if g.current_user["role"] == "operador" else []})
+
+
+@app.get("/api/owner/customers")
+@require_roles("admin", "operador")
+def owner_customers():
+    """Clientes desta frota (que já reservaram ou que a equipa registou), para a reserva manual."""
+    db = get_db()
+    oid = fleet_owner_id() if g.current_user["role"] == "operador" else g.current_user["id"]
+    q = "%" + clean_text(request.args.get("q"), 60).lower() + "%"
+    rows = db.execute(
+        "SELECT u.id, u.name, u.phone, u.license_number, CASE WHEN u.email LIKE '%@clientes.ridematch.invalid' THEN NULL "
+        "ELSE u.email END AS email FROM users u WHERE u.role='cliente' AND (u.created_by_owner=? OR u.id IN "
+        "(SELECT b.user_id FROM bookings b JOIN vehicles v ON v.id=b.vehicle_id WHERE v.owner_id=?)) "
+        "AND (LOWER(u.name) LIKE ? OR COALESCE(u.phone,'') LIKE ? OR LOWER(u.email) LIKE ?) ORDER BY u.name LIMIT 30",
+        (oid, oid, q, q, q)).fetchall()
+    return jsonify([row_to_dict(r) for r in rows])
+
+
+def _manual_customer(db, data, owner_id):
+    """Cliente da reserva manual: um já conhecido desta frota, um cliente RideMatch (pelo email) ou um novo."""
+    if data.get("customer_id"):
+        row = db.execute("SELECT * FROM users WHERE id=? AND role='cliente' AND (created_by_owner=? OR id IN "
+                         "(SELECT b.user_id FROM bookings b JOIN vehicles v ON v.id=b.vehicle_id WHERE v.owner_id=?))",
+                         (int(data["customer_id"]), owner_id, owner_id)).fetchone()
+        if not row:
+            raise ValidationError("Cliente não encontrado nesta frota.", "customer_id")
+        return row
+    c = data.get("customer") or {}
+    name = clean_text(c.get("name"), 80)
+    if len(name) < 3 or not re.search(rf"[{_LETTERS}]", name):
+        raise ValidationError("Indique o nome do cliente.", "customer_name")
+    phone = v_phone(c.get("phone"), "customer_phone")
+    email = clean_text(c.get("email"), 120).lower()
+    if email:
+        if not re.fullmatch(r"[^@\s]+@[^@\s]+\.[a-z]{2,}", email):
+            raise ValidationError("Email inválido.", "customer_email")
+        existing = db.execute("SELECT * FROM users WHERE LOWER(email)=?", (email,)).fetchone()
+        if existing:
+            if existing["role"] != "cliente":
+                raise ValidationError("Este email pertence a uma conta que não é de cliente.", "customer_email")
+            return existing
+    else:
+        email = f"sem-email+{uuid.uuid4().hex[:16]}@clientes.ridematch.invalid"   # domínio reservado: nunca recebe emails
+    lic = v_document("carta_conducao", c.get("license_number"), "customer_license") if c.get("license_number") else None
+    cur = db.execute("INSERT INTO users (name,email,password_hash,role,phone,license_number,created_by_owner) "
+                     "VALUES (?,?,?,?,?,?,?)", (name, email, generate_password_hash(uuid.uuid4().hex), "cliente",
+                                                phone, lic, owner_id))
+    return db.execute("SELECT * FROM users WHERE id=?", (cur.lastrowid,)).fetchone()
+
+
+@app.post("/api/owner/bookings")
+@require_roles("admin", "operador")
+def owner_create_booking():
+    """Reserva feita pela equipa (balcão, telefone, WhatsApp…): fica logo confirmada, com a origem registada."""
+    data = request.get_json(force=True, silent=True) or {}
+    db = get_db()
+    try:
+        vid = int(data.get("vehicle_id"))
+    except (TypeError, ValueError):
+        raise ValidationError("Escolha o veículo.", "vehicle_id")
+    vehicle, err = fleet_vehicle(db, vid)
+    if err:
+        return err
+    if vehicle["status"] == "manutencao":
+        raise ValidationError("Este veículo está em manutenção.", "vehicle_id")
+    start, end, days, date_error = parse_booking_dates(data.get("start_date"), data.get("end_date"))
+    if date_error:
+        raise ValidationError(date_error, "start_date")
+    source = data.get("source")
+    if source not in ops.MANUAL_SOURCES:
+        raise ValidationError("Indique a origem da reserva (balcão, telefone, WhatsApp…).", "source")
+    try:
+        pickup_time, return_time = ops.clean_time(data.get("pickup_time")), ops.clean_time(data.get("return_time"))
+    except ValueError as exc:
+        raise ValidationError(str(exc), "pickup_time")
+    owner_id = vehicle["owner_id"]
+    customer = _manual_customer(db, data, owner_id)
+    with_driver = 1 if (str(data.get("with_driver")) in ("1", "True", "true") and vehicle["with_driver"]) else 0
+    price = v_number(data.get("price_per_day"), "price_per_day", "o preço por dia (MT)", 100, 1_000_000) \
+        if data.get("price_per_day") not in (None, "") else float(vehicle["price_per_day"])
+    deposit = v_number(data.get("deposit_amount"), "deposit_amount", "a caução (MT)", 0, 10_000_000) \
+        if data.get("deposit_amount") not in (None, "") else round(DEPOSIT_DAYS * price, 2)
+    driver_fee = round(days * float(vehicle["driver_fee_per_day"] or 0), 2) if with_driver else 0
+    lock_vehicle_dates(db, vid)
+    if vehicle_has_overlap(db, vid, start.isoformat(), end.isoformat()):
+        db.rollback()
+        return jsonify({"error": "O veículo já está reservado ou bloqueado nessas datas.", "field": "start_date"}), 409
+    ensure_contract_template(db)
+    cur = db.execute(
+        "INSERT INTO bookings (user_id,vehicle_id,start_date,end_date,total_price,status,pickup_location,dropoff_location,"
+        "deposit_amount,with_driver,driver_license_number,driver_fee_amount,owner_decision,owner_decided_at,contract_version,"
+        "source,pickup_time,return_time,created_by,internal_notes) VALUES (?,?,?,?,?,'confirmada',?,?,?,?,?,?,'aceite',?,?,?,?,?,?,?)",
+        (customer["id"], vid, start.isoformat(), end.isoformat(), round(days * price, 2),
+         clean_text(data.get("pickup_location"), 200) or vehicle["location"], clean_text(data.get("dropoff_location"), 200) or vehicle["location"],
+         deposit, with_driver, customer["license_number"], driver_fee,
+         datetime.datetime.utcnow().strftime("%Y-%m-%d %H:%M:%S"), current_contract_template(db)["version"],
+         source, pickup_time, return_time, g.current_user["id"], clean_text(data.get("notes"), 500) or None))
+    bid = cur.lastrowid
+    booking_event(db, bid, "criada_manual", f"origem={source}")
+    db.commit()
+    log_action(g.current_user["id"], "reserva_manual", f"reserva id={bid} veiculo id={vid} origem={source}")
+    if not str(customer["email"]).endswith(".invalid"):
+        notify(customer["id"], "Reserva confirmada",
+               f"Reserva de {vehicle['marca'] or ''} {vehicle['name']} de {start} a {end} confirmada pela equipa.".replace("  ", " "), "sucesso")
+    return jsonify({"id": bid, "customer_id": customer["id"], "total_price": round(days * price, 2), "status": "confirmada"}), 201
+
+
+@app.put("/api/bookings/<int:bid>/vehicle")
+@require_roles("admin", "operador")
+def change_booking_vehicle(bid):
+    """Trocar o carro atribuído (ex: avaria). Mantém o preço combinado, salvo reprice=true."""
+    data = request.get_json(force=True, silent=True) or {}
+    db = get_db()
+    booking, err = _manage_booking(db, bid)
+    if err:
+        return err
+    if booking["status"] not in ("pendente", "confirmada", "em_curso"):
+        return jsonify({"error": "Só é possível trocar o carro de reservas ativas."}), 409
+    try:
+        new_vid = int(data.get("vehicle_id"))
+    except (TypeError, ValueError):
+        raise ValidationError("Escolha o novo veículo.", "vehicle_id")
+    if new_vid == booking["vehicle_id"]:
+        raise ValidationError("Escolha um veículo diferente.", "vehicle_id")
+    new_v, err = fleet_vehicle(db, new_vid)
+    if err:
+        return err
+    if new_v["owner_id"] != booking["vehicle_owner_id"]:
+        raise ValidationError("O novo veículo tem de ser da mesma frota.", "vehicle_id")
+    today = _local_now().date()
+    start = max(datetime.date.fromisoformat(str(booking["start_date"])[:10]), today) if booking["status"] == "em_curso" \
+        else datetime.date.fromisoformat(str(booking["start_date"])[:10])
+    for v_id in sorted((booking["vehicle_id"], new_vid)):      # sempre pela mesma ordem: sem bloqueios cruzados
+        lock_vehicle_dates(db, v_id)
+    if vehicle_has_overlap(db, new_vid, start.isoformat(), str(booking["end_date"])[:10], exclude_booking_id=bid):
+        db.rollback()
+        return jsonify({"error": f"{new_v['name']} ({new_v['plate']}) não está livre nessas datas."}), 409
+    total = booking["total_price"]
+    if data.get("reprice"):
+        days = (datetime.date.fromisoformat(str(booking["end_date"])[:10]) - datetime.date.fromisoformat(str(booking["start_date"])[:10])).days
+        total = round(days * float(new_v["price_per_day"]), 2)
+    db.execute("UPDATE bookings SET vehicle_id=?, total_price=? WHERE id=?", (new_vid, total, bid))
+    booking_event(db, bid, "carro_trocado", f"{booking['plate']} -> {new_v['plate']}; total {booking['total_price']} -> {total}")
+    db.commit()
+    log_action(g.current_user["id"], "reserva_troca_carro", f"reserva id={bid} {booking['plate']} -> {new_v['plate']}")
+    notify(booking["user_id"], "Veículo da reserva alterado",
+           f"A sua reserva #{bid} passou para {new_v['marca'] or ''} {new_v['name']} ({new_v['plate']}).".replace("  ", " "), "info")
+    return jsonify({"ok": True, "vehicle_id": new_vid, "total_price": total})
+
+
+@app.put("/api/bookings/<int:bid>/period")
+@require_roles("admin", "operador")
+def change_booking_period(bid):
+    """Prolongar ou encurtar (e acertar horas). Mantém o preço por dia combinado."""
+    data = request.get_json(force=True, silent=True) or {}
+    db = get_db()
+    booking, err = _manage_booking(db, bid)
+    if err:
+        return err
+    if booking["status"] not in ("pendente", "confirmada", "em_curso"):
+        return jsonify({"error": "Só é possível alterar reservas ativas."}), 409
+    old_s = datetime.date.fromisoformat(str(booking["start_date"])[:10])
+    old_e = datetime.date.fromisoformat(str(booking["end_date"])[:10])
+    started = booking["status"] == "em_curso"
+    try:
+        new_s = old_s if started or not data.get("start_date") else datetime.date.fromisoformat(str(data["start_date"]))
+        new_e = datetime.date.fromisoformat(str(data.get("end_date") or old_e))
+    except ValueError:
+        raise ValidationError("Datas inválidas.", "end_date")
+    if new_e <= new_s:
+        raise ValidationError("A devolução tem de ser depois do levantamento.", "end_date")
+    if not started and new_s < _local_now().date() and new_s != old_s:
+        raise ValidationError("O levantamento não pode passar para uma data no passado.", "start_date")
+    if (new_e - new_s).days > 365:
+        raise ValidationError("Uma reserva não pode ter mais de 365 dias.", "end_date")
+    try:
+        p_time = ops.clean_time(data["pickup_time"]) if "pickup_time" in data else booking["pickup_time"]
+        r_time = ops.clean_time(data["return_time"]) if "return_time" in data else booking["return_time"]
+    except ValueError as exc:
+        raise ValidationError(str(exc), "return_time")
+    lock_vehicle_dates(db, booking["vehicle_id"])
+    if vehicle_has_overlap(db, booking["vehicle_id"], new_s.isoformat(), new_e.isoformat(), exclude_booking_id=bid):
+        db.rollback()
+        return jsonify({"error": "O veículo já tem outra reserva ou bloqueio nesse período.", "field": "end_date"}), 409
+    total, driver_fee = ops.reprice_period(booking["total_price"], booking["driver_fee_amount"], (old_e - old_s).days,
+                                           (new_e - new_s).days)
+    db.execute("UPDATE bookings SET start_date=?, end_date=?, pickup_time=?, return_time=?, total_price=?, driver_fee_amount=? "
+               "WHERE id=?", (new_s.isoformat(), new_e.isoformat(), p_time, r_time, total, driver_fee, bid))
+    booking_event(db, bid, "periodo_alterado", f"{old_s}→{old_e} passou a {new_s}→{new_e}; total {booking['total_price']} -> {total}")
+    db.commit()
+    log_action(g.current_user["id"], "reserva_periodo", f"reserva id={bid} {old_s}..{old_e} -> {new_s}..{new_e}")
+    notify(booking["user_id"], "Datas da reserva alteradas",
+           f"A sua reserva #{bid} ({booking['vehicle_name']}) passou a ser de {new_s} a {new_e}. Novo valor: MT {total:,.2f}.".replace(",", " "),
+           "info")
+    return jsonify({"ok": True, "start_date": new_s.isoformat(), "end_date": new_e.isoformat(), "total_price": total,
+                    "driver_fee_amount": driver_fee})
+
+
+@app.post("/api/bookings/<int:bid>/no-show")
+@require_roles("admin", "operador")
+def booking_no_show(bid):
+    """O cliente não apareceu no levantamento: a reserva fecha como no-show e o carro fica livre."""
+    db = get_db()
+    booking, err = _manage_booking(db, bid)
+    if err:
+        return err
+    if booking["status"] != "confirmada":
+        return jsonify({"error": "Só uma reserva confirmada (ainda não levantada) pode ser marcada como no-show."}), 409
+    if datetime.date.fromisoformat(str(booking["start_date"])[:10]) > _local_now().date():
+        return jsonify({"error": "Só pode marcar no-show a partir do dia do levantamento."}), 409
+    note = clean_text((request.get_json(force=True, silent=True) or {}).get("note"), 300) or None
+    db.execute("UPDATE bookings SET status='no_show', no_show_at=?, cancelled_by='dono', cancelled_from='confirmada', "
+               "cancel_reason=? WHERE id=? AND status='confirmada'",
+               (datetime.datetime.utcnow().strftime("%Y-%m-%d %H:%M:%S"), note or "Cliente não compareceu", bid))
+    booking_event(db, bid, "no_show", note or "")
+    db.commit()
+    log_action(g.current_user["id"], "reserva_no_show", f"reserva id={bid}")
+    notify(booking["user_id"], "Reserva fechada: não compareceu",
+           f"A reserva #{bid} ({booking['vehicle_name']}) foi fechada porque o levantamento não foi feito.", "alerta")
+    return jsonify({"ok": True, "status": "no_show"})
+
+
+@app.get("/api/bookings/<int:bid>/events")
+@require_roles("admin", "operador")
+def booking_events_list(bid):
+    db = get_db()
+    booking, err = _booking_for_viewer(db, bid)
+    if err:
+        return err
+    rows = db.execute("SELECT e.kind, e.detail, e.created_at, u.name AS actor_name FROM booking_events e "
+                      "LEFT JOIN users u ON u.id=e.actor_id WHERE e.booking_id=? ORDER BY e.id DESC", (bid,)).fetchall()
+    return jsonify([row_to_dict(r) for r in rows])
 
 
 def _csv_response(filename, header, rows):

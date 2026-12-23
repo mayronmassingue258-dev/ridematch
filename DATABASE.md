@@ -84,3 +84,5 @@ A base guarda só **referências**; os ficheiros ficam em disco:
 ## Cópias de segurança
 
 - PostgreSQL: `pg_dump "$DATABASE_URL" > backup.sql` (e restaurar com `psql "$DATABASE_URL" < backup.sql`); a maioria dos serviços gerida (Render, Supabase) faz backups automáticos nos planos pagos.
+
+**Operação diária (Rent-a-Car):** `bookings.source` (online, balcao, telefone, whatsapp, widget, broker, outro), `pickup_time` / `return_time` (HH:MM), `created_by` (membro da equipa que criou uma reserva manual), `internal_notes`, `refund_amount` (valor a devolver combinado ao cancelar), `no_show_at`; estado `no_show` ("não compareceu"); `users.created_by_owner` (cliente registado pelo balcão de uma frota — pode não ter email: recebe um endereço no domínio reservado `.invalid`, que nunca recebe mensagens); tabela `booking_events` (histórico de cada reserva: criada pela equipa, carro trocado, datas alteradas, no-show, cancelamento com valor a devolver).

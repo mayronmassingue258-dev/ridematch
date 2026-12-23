@@ -1,5 +1,26 @@
 # Changelog
 
+## Operação diária de Rent-a-Car — fase A (Dezembro 2026)
+
+**Painel "o que tenho hoje?"**
+- Devoluções **atrasadas** em destaque (dias de atraso, ou hora de devolução já passada).
+- Levantamentos e devoluções de **hoje e amanhã**, com hora, cliente, telefone (toque para ligar) e carro.
+- Levantamentos que não aconteceram (data passada sem iniciar a viagem), com botão "Não compareceu".
+- **Carros disponíveis agora por categoria**; indicadores rápidos: **ocupação da semana** e **receita do mês**.
+
+**Reservas**
+- Filtros por estado (pendente, confirmada, em curso, concluída, cancelada, **não compareceu**) e por **origem**.
+- **Nova reserva** feita pela equipa (balcão, telefone, WhatsApp, site/widget, broker): fica logo confirmada,
+  com horas de levantamento/devolução, preço por dia e caução editáveis e notas internas. O cliente pode ser um já
+  conhecido desta frota (pesquisa por nome/telefone) ou novo, mesmo sem email nem conta na RideMatch.
+- **Trocar o carro** atribuído (mantém o valor combinado ou recalcula), **alterar datas** (prolongar/encurtar com o
+  mesmo preço por dia), **no-show** (liberta o carro) e valor a devolver ao cancelar.
+- **Origem** de cada reserva (as feitas na plataforma ficam "online") e **histórico** de alterações por reserva.
+- Tudo protegido pelo bloqueio por veículo: duas pessoas nunca ficam com o mesmo carro nas mesmas datas.
+
+**Base de dados (aditiva):** colunas `bookings.source`, `pickup_time`, `return_time`, `created_by`, `internal_notes`,
+`refund_amount`, `no_show_at`; `users.created_by_owner`; novo estado `no_show`; tabela `booking_events`.
+
 ## Preparação para o lançamento (Novembro 2026)
 
 - **Reservas em simultâneo:** bloqueio por veículo na base de dados (PostgreSQL) à volta de "verificar datas →

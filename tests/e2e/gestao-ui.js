@@ -24,7 +24,7 @@ const sql = q => execSync(`psql -qtA ${process.env.E2E_DATABASE_URL} -c "${q}"`)
   await p.goto(B); await p.click('#landLoginBtn'); await p.click('#roleTabs .role-tab[data-role="operador"]');
   await p.fill('#f_email', 'operador@ridematch.co.mz'); await p.fill('#f_password', 'operador123'); await p.click('#authSubmit');
   await p.waitForSelector('.dash-grid');
-  check((await txt(p, '.kpis')).includes('Ocupação nos últimos 30 dias'), 'painel: ocupação dos últimos 30 dias em primeiro lugar');
+  check((await txt(p, '.kpis')).includes('Ocupação desta semana') && (await txt(p, '.kpis')).includes('do mês'), 'painel: ocupação da semana e receita do mês');
   const alerts = await txt(p, '.alerts-card');
   check(alerts.includes('Veículo parado') && alerts.includes('40 dias'), 'painel: alerta "Veículo parado" com os dias reais');
   await p.screenshot({ path: `${OUT}/gestao-dashboard.png` });

@@ -645,6 +645,29 @@
   table.rt td:first-child{ font-size:14.5px; }
   .table-scroll{ overflow-x:visible; }
 }
+/* painel "Hoje" e reservas */
+.tb-grid{ display:grid; grid-template-columns:repeat(3,1fr); gap:14px; margin-bottom:14px; }
+@media (max-width:1100px){ .tb-grid{ grid-template-columns:1fr 1fr; } }
+@media (max-width:700px){ .tb-grid{ grid-template-columns:1fr; } }
+.tb-grid > .card{ margin:0; }
+.tb-sub{ font-size:12px; font-weight:700; text-transform:uppercase; letter-spacing:.04em; color:var(--text-soft); margin:10px 0 4px; display:flex; gap:6px; align-items:center; }
+.tb-row{ display:flex; gap:10px; align-items:center; padding:8px 0; border-top:1px solid var(--border); }
+.tb-time{ font-weight:800; font-size:15px; min-width:48px; color:var(--azure-700); font-variant-numeric:tabular-nums; }
+.tb-row.late .tb-time{ color:var(--danger); }
+.tb-main{ flex:1; min-width:0; font-size:13.5px; }
+.tb-alert{ border:2px solid var(--danger); background:var(--danger-bg); margin-bottom:14px; }
+.tb-warn{ border:1px solid var(--warn); background:var(--warn-bg); margin-bottom:14px; }
+.tb-cat{ padding:6px 0; border-top:1px solid var(--border); font-size:13.5px; }
+.bk-filters{ display:flex; gap:10px; align-items:center; flex-wrap:wrap; margin-bottom:12px; }
+.chip-row{ display:flex; gap:6px; flex-wrap:wrap; }
+.chip-btn.active{ background:var(--azure-600); color:#fff; border-color:var(--azure-600); }
+.chip-n{ font-size:11px; opacity:.75; margin-left:2px; }
+.bk-source{ width:auto; padding:6px 10px; font-size:13px; }
+.nb-results{ display:flex; flex-direction:column; gap:4px; margin:6px 0; }
+.nb-pick{ text-align:left; border:1px solid var(--border); background:var(--surface); border-radius:8px; padding:7px 10px; cursor:pointer; font:inherit; }
+.nb-pick:hover{ border-color:var(--azure-600); }
+.nb-chosen{ background:var(--surface-2); border-radius:8px; padding:8px 10px; }
+.nb-total{ margin-top:10px; font-size:14px; }
 /* experiência avançada */
 .desc-label-row{ display:flex; justify-content:space-between; align-items:flex-end; gap:8px; }
 .ai-hint{ margin-top:8px; background:var(--surface-2); border-radius:10px; padding:10px 12px; font-size:12.5px; }
@@ -1185,8 +1208,8 @@ ICONS.coupe = ICONS.sedan; ICONS.cabrio = ICONS.sedan; ICONS.outro = ICONS.hatch
 // carroçaria (categoria comercial) — NUNCA misturar com tração
 const CAT_LABEL = {hatchback:"Hatchback", sedan:"Sedan", suv:"SUV", pickup:"Pickup", carrinha:"Carrinha", minivan:"Minivan", minibus:"Minibus / Hiace", autocarro:"Autocarro / Coaster", camiao:"Camião", coupe:"Coupé", cabrio:"Convertível", outro:"Outros"};
 const PROVINCIAS = ["Maputo Cidade","Maputo Província","Gaza","Inhambane","Sofala","Manica","Tete","Zambézia","Nampula","Cabo Delgado","Niassa"];
-const STATUS_LABEL = {pendente:"Pendente", confirmada:"Confirmada", em_curso:"Em curso", concluida:"Concluída", cancelada:"Cancelada", paga:"Paga", contestada:"Contestada", disponivel:"Disponível", alugado:"Alugado", manutencao:"Manutenção", ativo:"Ativo", suspenso:"Suspenso", pending:"Pendente", under_review:"Em análise", verified:"Verificado", rejected:"Rejeitado", suspended:"Suspenso"};
-const STATUS_TONE = {pendente:"warn", confirmada:"ok", em_curso:"ok", concluida:"neutral", cancelada:"danger", paga:"ok", contestada:"warn", disponivel:"ok", alugado:"warn", manutencao:"danger", ativo:"ok", suspenso:"danger", pending:"warn", under_review:"warn", verified:"ok", rejected:"danger", suspended:"danger"};
+const STATUS_LABEL = {pendente:"Pendente", confirmada:"Confirmada", em_curso:"Em curso", concluida:"Concluída", cancelada:"Cancelada", no_show:"Não compareceu", paga:"Paga", contestada:"Contestada", disponivel:"Disponível", alugado:"Alugado", manutencao:"Manutenção", ativo:"Ativo", suspenso:"Suspenso", pending:"Pendente", under_review:"Em análise", verified:"Verificado", rejected:"Rejeitado", suspended:"Suspenso"};
+const STATUS_TONE = {pendente:"warn", confirmada:"ok", em_curso:"ok", concluida:"neutral", cancelada:"danger", no_show:"danger", paga:"ok", contestada:"warn", disponivel:"ok", alugado:"warn", manutencao:"danger", ativo:"ok", suspenso:"danger", pending:"warn", under_review:"warn", verified:"ok", rejected:"danger", suspended:"danger"};
 
 function toast(msg, isErr){
   const t = document.getElementById('toast');
@@ -2888,7 +2911,7 @@ RENDERERS.profile = async (el)=>{
 /* ================= ADMIN / OPERADOR ================= */
 /* ================= OWNER — Painel ================= */
 RENDERERS.dashboard = async (el)=>{
-  const [dsh, al] = await Promise.all([api('/api/owner/dashboard'), api('/api/owner/alerts').catch(()=>({alerts:[]}))]);
+  const [dsh, al, td] = await Promise.all([api('/api/owner/dashboard'), api('/api/owner/alerts').catch(()=>({alerts:[]})), api('/api/owner/today').catch(()=>null)]);
   const v = dsh.vehicles;
   const k = dsh.last_30_days;
   const trend = (cur, prev)=> cur==null || prev==null ? '' : cur>prev ? `<em class="trend up">▲ ${Math.round(cur-prev)} pts</em>` : cur<prev ? `<em class="trend down">▼ ${Math.round(prev-cur)} pts</em>` : '<em class="trend">=</em>';
@@ -2897,12 +2920,13 @@ RENDERERS.dashboard = async (el)=>{
       <span style="font-size:13px;">${esc(b.customer_name)}${b.customer_phone? ' · '+esc(b.customer_phone) : ''}</span></div>
       <div style="text-align:right;"><b>${when}</b><br><span class="sub" style="margin:0;">${fmtPeriod(b.start_date, b.end_date).replace(/<br>.*/,'')}</span></div></div>`;
   el.innerHTML = `
-  <div class="sectionhead"><div><h2>Olá, ${esc(state.user.name.split(' ')[0])}</h2><p>Resumo da sua frota hoje.</p></div>
-    ${can('vehicles.view') ? `<button class="btn-primary" onclick="setView('vehicles')">Gerir veículos</button>` : ''}</div>
+  <div class="sectionhead"><div><h2>Olá, ${esc(state.user.name.split(' ')[0])}</h2><p>O que tem hoje${td ? ` · ${fmtDate(td.today)}, ${esc(td.now)}` : ''}.</p></div>
+    ${can('bookings.manage') ? `<button class="btn-primary" onclick="openNewBooking()">+ Nova reserva</button>` : (can('vehicles.view') ? `<button class="btn-primary" onclick="setView('vehicles')">Gerir veículos</button>` : '')}</div>
+  ${td ? todayBoardHtml(td) : ''}
   <div class="kpis">
-    ${k ? `<div class="kpi"><b>${k.utilization==null ? '—' : Math.round(k.utilization)+'%'} ${trend(k.utilization, k.previous_utilization)}</b><span>Ocupação nos últimos 30 dias${k.previous_utilization!=null ? ` (antes: ${Math.round(k.previous_utilization)}%)` : ''}</span></div>
-      <div class="kpi blue"><b>MT ${money(k.gross)}</b><span>${dsh.billing_active ? 'Receita bruta' : 'Receita registada'} nos últimos 30 dias · ${k.bookings} reserva${k.bookings===1?'':'s'}</span></div>` : ''}
-    <div class="kpi"><b>${v.available_today}</b><span>Disponíveis hoje · ${v.on_trip} em viagem · ${v.total} veículos</span></div>
+    ${!td && k ? `<div class="kpi"><b>${k.utilization==null ? '—' : Math.round(k.utilization)+'%'}</b><span>Ocupação nos últimos 30 dias</span></div>` : ''}
+    ${td ? `<div class="kpi"><b>${td.kpis.week_occupancy==null ? '—' : Math.round(td.kpis.week_occupancy)+'%'}</b><span>Ocupação desta semana</span></div>
+      ${can('finance.reports') ? `<div class="kpi blue"><b>MT ${money(td.kpis.month_revenue)}</b><span>${dsh.billing_active ? 'Receita bruta' : 'Receita registada'} do mês (${esc(td.kpis.month_label)})</span></div>` : ''}` : ''}
     <div class="kpi"><b>${dsh.requests.length}</b><span>Pedidos à espera da sua resposta</span></div>
   </div>
   ${al.alerts.length ? `<div class="card alerts-card"><h3 class="card-title">Alertas <span class="badge ${al.alerts.some(a=>a.severity==='alta')?'danger':'warn'}">${al.alerts.length}</span></h3>
@@ -3763,8 +3787,147 @@ RENDERERS.emails = async (el)=>{
   </tbody></table>` : '<div class="empty">Sem emails registados.</div>'}</div>`;
 };
 
+/* ---------- Operação diária: reserva manual, trocar carro, alterar período, no-show, histórico ---------- */
+const SOURCE_LABEL = {online:'Online', balcao:'Balcão', telefone:'Telefone', whatsapp:'WhatsApp', widget:'Site / widget', broker:'Broker', outro:'Outro'};
+const BOOKING_FILTERS = [['todas','Todas'],['pendente','Pendentes'],['confirmada','Confirmadas'],['em_curso','Em curso'],['concluida','Concluídas'],['cancelada','Canceladas'],['no_show','Não compareceu']];
+function phoneMZ(v){ v = (v||'').trim(); return !v || v.startsWith('+') ? v : '+258 ' + v; }
+function timeRange(b){ return (b.pickup_time||b.return_time) ? `<br><span class="sub" style="margin:0; font-size:12px;">${esc(b.pickup_time||'—')} → ${esc(b.return_time||'—')}</span>` : ''; }
+window.openNewBooking = async ()=>{
+  let vehicles; try{ vehicles = await api('/api/vehicles'); }catch(err){ toast(err.message, true); return; }
+  vehicles = vehicles.filter(v=>v.status!=='manutencao');
+  const today = new Date().toISOString().slice(0,10);
+  const b = modalShell(`<h3>Nova reserva (balcão, telefone, WhatsApp…)</h3>
+    <div class="sub">Fica logo <b>confirmada</b>. O cliente não precisa de conta na RideMatch.</div>
+    <div class="error hidden" id="nb_error"></div>
+    <div class="form-row2">
+      <div><label class="field-label">Origem</label><select class="input" id="nb_source">${['balcao','telefone','whatsapp','widget','broker','outro'].map(k=>`<option value="${k}">${SOURCE_LABEL[k]}</option>`).join('')}</select></div>
+      <div><label class="field-label">Veículo</label><select class="input" id="nb_vehicle">${vehicles.map(v=>`<option value="${v.id}" data-price="${v.price_per_day}" data-driver="${v.with_driver?1:0}">${esc((v.marca? v.marca+' ':'')+v.name)} · ${esc(v.plate)} · MT ${money(v.price_per_day)}/dia</option>`).join('')}</select></div>
+      <div><label class="field-label">Levantamento</label><div style="display:flex; gap:6px;"><input class="input" type="date" id="nb_start" min="${today}" value="${today}"><input class="input" type="time" id="nb_ptime" value="09:00" style="max-width:120px;"></div></div>
+      <div><label class="field-label">Devolução</label><div style="display:flex; gap:6px;"><input class="input" type="date" id="nb_end" min="${today}"><input class="input" type="time" id="nb_rtime" value="09:00" style="max-width:120px;"></div></div>
+    </div>
+    <label class="field-label">Cliente</label>
+    <input class="input" id="nb_search" placeholder="Procurar cliente já conhecido (nome ou telefone)…" autocomplete="off">
+    <div id="nb_results" class="nb-results"></div>
+    <div id="nb_new">
+      <div class="form-row2">
+        <div><label class="field-label">Nome do cliente</label><input class="input" id="nb_name" maxlength="80"></div>
+        <div><label class="field-label">Telefone</label><input class="input" id="nb_phone" placeholder="84 123 4567"></div>
+        <div><label class="field-label">Email <span class="sub" style="display:inline;">(opcional)</span></label><input class="input" id="nb_email" type="email"></div>
+        <div><label class="field-label">Carta de condução <span class="sub" style="display:inline;">(opcional)</span></label><input class="input" id="nb_license"></div>
+      </div>
+    </div>
+    <div class="form-row2">
+      <div><label class="field-label">Preço por dia (MT)</label><input class="input" type="number" id="nb_price" min="100"></div>
+      <div><label class="field-label">Caução (MT)</label><input class="input" type="number" id="nb_deposit" min="0" placeholder="por defeito: 2 dias"></div>
+    </div>
+    <label class="check-line" id="nb_driver_line"><input type="checkbox" id="nb_driver"> Com motorista</label>
+    <label class="field-label">Notas internas <span class="sub" style="display:inline;">(só a equipa vê)</span></label><input class="input" id="nb_notes" maxlength="500" placeholder="ex: pediu cadeira de bebé">
+    <div class="nb-total sub" id="nb_total"></div>
+    <div style="display:flex; gap:10px; margin-top:14px;"><button class="btn-ghost" style="flex:1" data-close>Cancelar</button><button class="btn-primary" style="flex:1" id="nb_save">Criar reserva</button></div>`, true);
+  const q = id=> b.querySelector('#'+id);
+  let picked = null;
+  const syncVehicle = ()=>{ const o = q('nb_vehicle').selectedOptions[0]; if(!o) return; q('nb_price').value = o.dataset.price; q('nb_driver_line').classList.toggle('hidden', o.dataset.driver!=='1'); calc(); };
+  const calc = ()=>{ const s = q('nb_start').value, e = q('nb_end').value, p = parseFloat(q('nb_price').value)||0;
+    const days = s && e ? Math.round((new Date(e)-new Date(s))/86400000) : 0;
+    q('nb_total').innerHTML = days>0 ? `${plural(days,'dia','dias')} · <b>MT ${money(days*p)}</b>` : ''; };
+  ['nb_start','nb_end','nb_price'].forEach(id=> q(id).addEventListener('input', calc));
+  q('nb_vehicle').onchange = syncVehicle; syncVehicle();
+  let timer = null;
+  q('nb_search').addEventListener('input', ()=>{ clearTimeout(timer); const term = q('nb_search').value.trim();
+    if(term.length < 2){ q('nb_results').innerHTML = ''; return; }
+    timer = setTimeout(async ()=>{ const list = await api('/api/owner/customers?q='+encodeURIComponent(term)).catch(()=>[]);
+      q('nb_results').innerHTML = list.length ? list.map(c=>`<button type="button" class="nb-pick" data-id="${c.id}" data-name="${esc(c.name)}">${esc(c.name)} <span class="sub" style="display:inline; margin:0;">${esc(c.phone||'')}</span></button>`).join('')
+        : '<div class="sub" style="margin:4px 0;">Sem resultados — preencha os dados do cliente novo abaixo.</div>';
+      q('nb_results').querySelectorAll('.nb-pick').forEach(x=> x.onclick = ()=>{ picked = +x.dataset.id;
+        q('nb_results').innerHTML = `<div class="nb-chosen">Cliente: <b>${esc(x.dataset.name)}</b> <button type="button" class="btn-mini" id="nb_unpick">Mudar</button></div>`;
+        q('nb_new').classList.add('hidden'); q('nb_unpick').onclick = ()=>{ picked = null; q('nb_results').innerHTML=''; q('nb_new').classList.remove('hidden'); }; }); }, 250); });
+  q('nb_save').onclick = async ()=>{
+    const errBox = q('nb_error'); errBox.classList.add('hidden');
+    const checks = [[q('nb_end').value && q('nb_end').value > q('nb_start').value ? null : 'Escolha a data de devolução (depois do levantamento).', 'nb_end']];
+    if(!picked) checks.push([q('nb_name').value.trim().length>=3 ? null : 'Indique o nome do cliente.', 'nb_name'], [q('nb_phone').value.trim() ? null : 'Indique o telefone do cliente.', 'nb_phone']);
+    if(firstError(checks, errBox, b)) return;
+    const body = {vehicle_id:+q('nb_vehicle').value, source:q('nb_source').value, start_date:q('nb_start').value, end_date:q('nb_end').value,
+      pickup_time:q('nb_ptime').value, return_time:q('nb_rtime').value, price_per_day:q('nb_price').value, deposit_amount:q('nb_deposit').value,
+      with_driver: q('nb_driver').checked ? 1 : 0, notes:q('nb_notes').value};
+    if(picked) body.customer_id = picked;
+    else body.customer = {name:q('nb_name').value.trim(), phone:phoneMZ(q('nb_phone').value), email:q('nb_email').value.trim(), license_number:q('nb_license').value.trim()};
+    q('nb_save').disabled = true;
+    try{ await api('/api/owner/bookings', {method:'POST', body:JSON.stringify(body)}); b.remove(); toast('Reserva criada e confirmada.'); setView(state.view === 'dashboard' ? 'dashboard' : 'bookings'); }
+    catch(err){ showFormError(errBox, err, {vehicle_id:'nb_vehicle', start_date:'nb_start', end_date:'nb_end', source:'nb_source', pickup_time:'nb_ptime', return_time:'nb_rtime',
+      customer_name:'nb_name', customer_phone:'nb_phone', customer_email:'nb_email', customer_license:'nb_license', price_per_day:'nb_price', deposit_amount:'nb_deposit'}, b); }
+    finally{ q('nb_save').disabled = false; }
+  };
+};
+window.openChangeVehicle = async (bid, currentId, label)=>{
+  let vehicles; try{ vehicles = await api('/api/vehicles'); }catch(err){ toast(err.message, true); return; }
+  vehicles = vehicles.filter(v=>v.id!==currentId && v.status!=='manutencao');
+  const b = modalShell(`<h3>Trocar o carro — reserva #${bid}</h3><div class="sub">Atual: ${esc(label)}. Só aparecem carros da sua frota; se o escolhido não estiver livre nessas datas, avisamos.</div>
+    <div class="error hidden" id="cv_error"></div>
+    <label class="field-label">Novo veículo</label><select class="input" id="cv_vehicle">${vehicles.map(v=>`<option value="${v.id}">${esc((v.marca? v.marca+' ':'')+v.name)} · ${esc(v.plate)} · MT ${money(v.price_per_day)}/dia</option>`).join('')}</select>
+    <label class="check-line" style="margin-top:8px;"><input type="checkbox" id="cv_reprice"> Recalcular o valor com o preço do novo carro (por defeito mantém o valor combinado)</label>
+    <div style="display:flex; gap:10px; margin-top:14px;"><button class="btn-ghost" style="flex:1" data-close>Cancelar</button><button class="btn-primary" style="flex:1" id="cv_save">Trocar carro</button></div>`);
+  b.querySelector('#cv_save').onclick = async ()=>{ const errBox = b.querySelector('#cv_error'); errBox.classList.add('hidden');
+    try{ await api(`/api/bookings/${bid}/vehicle`, {method:'PUT', body:JSON.stringify({vehicle_id:+b.querySelector('#cv_vehicle').value, reprice:b.querySelector('#cv_reprice').checked})});
+      b.remove(); toast('Carro trocado. O cliente foi avisado.'); setView('bookings'); }
+    catch(err){ showFormError(errBox, err, {vehicle_id:'cv_vehicle'}, b); } };
+};
+window.openChangePeriod = (bk)=>{
+  const started = bk.status==='em_curso';
+  const b = modalShell(`<h3>Alterar datas — reserva #${bk.id}</h3><div class="sub">Prolongar ou encurtar mantém o preço por dia combinado. ${started?'A viagem já começou: só a devolução pode mudar.':''}</div>
+    <div class="error hidden" id="cp_error"></div>
+    <div class="form-row2">
+      <div><label class="field-label">Levantamento</label><div style="display:flex; gap:6px;"><input class="input" type="date" id="cp_start" value="${esc(String(bk.start_date).slice(0,10))}" ${started?'disabled':''}><input class="input" type="time" id="cp_ptime" value="${esc(bk.pickup_time||'')}" style="max-width:120px;" ${started?'disabled':''}></div></div>
+      <div><label class="field-label">Devolução</label><div style="display:flex; gap:6px;"><input class="input" type="date" id="cp_end" value="${esc(String(bk.end_date).slice(0,10))}"><input class="input" type="time" id="cp_rtime" value="${esc(bk.return_time||'')}" style="max-width:120px;"></div></div>
+    </div>
+    <div style="display:flex; gap:10px; margin-top:14px;"><button class="btn-ghost" style="flex:1" data-close>Cancelar</button><button class="btn-primary" style="flex:1" id="cp_save">Guardar</button></div>`);
+  b.querySelector('#cp_save').onclick = async ()=>{ const errBox = b.querySelector('#cp_error'); errBox.classList.add('hidden');
+    const body = {end_date:b.querySelector('#cp_end').value, return_time:b.querySelector('#cp_rtime').value};
+    if(!started){ body.start_date = b.querySelector('#cp_start').value; body.pickup_time = b.querySelector('#cp_ptime').value; }
+    try{ const r = await api(`/api/bookings/${bk.id}/period`, {method:'PUT', body:JSON.stringify(body)});
+      b.remove(); toast(`Datas alteradas. Novo valor: MT ${money(r.total_price)}.`); setView('bookings'); }
+    catch(err){ showFormError(errBox, err, {start_date:'cp_start', end_date:'cp_end', pickup_time:'cp_ptime', return_time:'cp_rtime'}, b); } };
+};
+window.markNoShow = async (bid)=>{
+  const note = prompt('O cliente não apareceu no levantamento? A reserva fecha como "Não compareceu" e o carro fica livre.\n\nNota (opcional):', '');
+  if(note===null) return;
+  try{ await api(`/api/bookings/${bid}/no-show`, {method:'POST', body:JSON.stringify({note})}); toast('Reserva marcada como "Não compareceu".'); setView(state.view==='dashboard'?'dashboard':'bookings'); }
+  catch(err){ toast(err.message, true); }
+};
+const EVENT_LABEL = {criada_manual:'Reserva criada pela equipa', carro_trocado:'Carro trocado', periodo_alterado:'Datas alteradas', no_show:'Não compareceu', cancelada:'Cancelada'};
+window.openBookingEvents = async (bid)=>{
+  let ev; try{ ev = await api(`/api/bookings/${bid}/events`); }catch(err){ toast(err.message, true); return; }
+  modalShell(`<h3>Histórico da reserva #${bid}</h3>
+    ${ev.length ? ev.map(e=>`<div class="maint-row"><div><b>${esc(EVENT_LABEL[e.kind]||e.kind)}</b><div style="font-size:12.5px;">${esc(e.detail||'')}</div></div><span class="sub" style="margin:0; text-align:right;">${esc(e.actor_name||'')}<br>${esc(fmtDateTime(e.created_at))}</span></div>`).join('') : '<p class="sub">Sem alterações registadas.</p>'}
+    <div style="margin-top:12px;"><button class="btn-ghost" style="width:100%" data-close>Fechar</button></div>`);
+};
+function todayBoardHtml(t){
+  const cat = t.category_labels || {};
+  const row = (x, kind)=> `<div class="tb-row ${kind}"><div class="tb-time">${esc(x.time || '—')}</div>
+    <div class="tb-main"><b>${esc(x.customer_name||'')}</b>${x.customer_phone?` <a class="sub" style="display:inline; margin:0;" href="tel:${esc(x.customer_phone.replace(/\s/g,''))}">${esc(x.customer_phone)}</a>`:''}
+      <div class="sub" style="margin:0;">${esc(x.vehicle_name||'')} · ${esc(x.plate||'')}${x.source && x.source!=='online' ? ' · '+esc(SOURCE_LABEL[x.source]||x.source) : ''}</div></div>
+    ${kind==='late' ? `<span class="badge danger">${x.days_late>0 ? plural(x.days_late,'dia','dias')+' de atraso' : 'Hora passada'}</span>`
+      : kind==='missed' ? `<button class="btn-mini danger" onclick="markNoShow(${x.booking_id})">Não compareceu</button>` : ''}</div>`;
+  const day = (w)=> {
+    const p = t.pickups.filter(x=>x.when===w), r = t.returns.filter(x=>x.when===w);
+    return `<div class="card tb-day"><h3 class="card-title">${w==='hoje'?'Hoje':'Amanhã'}</h3>
+      <div class="tb-sub">Levantamentos <span class="badge neutral">${p.length}</span></div>${p.length ? p.map(x=>row(x,'pick')).join('') : '<p class="sub">Nenhum.</p>'}
+      <div class="tb-sub">Devoluções <span class="badge neutral">${r.length}</span></div>${r.length ? r.map(x=>row(x,'ret')).join('') : '<p class="sub">Nenhuma.</p>'}</div>`;
+  };
+  return `${t.overdue.length ? `<div class="card tb-alert"><h3 class="card-title">Devoluções atrasadas <span class="badge danger">${t.overdue.length}</span></h3>${t.overdue.map(x=>row(x,'late')).join('')}</div>` : ''}
+    ${t.missed_pickups.length ? `<div class="card tb-warn"><h3 class="card-title">Levantamentos que não aconteceram <span class="badge warn">${t.missed_pickups.length}</span></h3>
+      <p class="sub" style="margin-top:0;">A data já passou e a viagem não foi iniciada. Inicie a viagem na reserva ou marque "Não compareceu".</p>${t.missed_pickups.map(x=>row(x,'missed')).join('')}</div>` : ''}
+    <div class="tb-grid">${day('hoje')}${day('amanhã')}
+      <div class="card tb-day"><h3 class="card-title">Disponíveis agora <span class="badge ok">${t.available_total} de ${t.fleet_total}</span></h3>
+        ${t.available.length ? t.available.map(c=>`<div class="tb-cat"><b>${esc(cat[c.category]||c.category)}</b> <span class="badge ok">${c.count}</span>
+          <div class="sub" style="margin:2px 0 0;">${c.vehicles.map(v=>esc(v.name)+' ('+esc(v.plate)+')').join(' · ')}</div></div>`).join('') : '<p class="sub">Nenhum carro livre agora.</p>'}
+      </div></div>`;
+}
+
 RENDERERS.bookings = async (el)=>{
-  const rows = await api('/api/bookings');
+  const allRows = await api('/api/bookings');
+  const flt = window.__bkFilter || 'todas', src = window.__bkSource || '';
+  const rows = allRows.filter(b=> (flt==='todas' || b.status===flt) && (!src || (b.source||'online')===src));
+  const todayIso = new Date().toISOString().slice(0,10);
   const isAdmin = state.user.role === 'admin';
   const manage = can('bookings.manage'), driver = isDriver();
   const t = teamInfo();
@@ -3779,10 +3942,14 @@ RENDERERS.bookings = async (el)=>{
   };
   el.innerHTML = `<div class="sectionhead"><div><h2>${driver ? 'As minhas viagens' : 'Reservas'}</h2><p>${driver
       ? 'Viagens que lhe foram atribuídas. Faça a inspeção na entrega e na devolução.'
-      : `${plural(rows.length,'reserva','reservas')} no total. ${billingOn() ? 'Uma reserva só fica <b>confirmada</b> depois de paga.' : 'Os pedidos ficam <b>confirmados</b> quando o Dono aceita; o pagamento é combinado diretamente com o cliente.'}`}</p></div></div>
+      : `${plural(allRows.length,'reserva','reservas')} no total. ${billingOn() ? 'Uma reserva só fica <b>confirmada</b> depois de paga.' : 'Os pedidos ficam <b>confirmados</b> quando o Dono aceita; o pagamento é combinado diretamente com o cliente.'}`}</p></div>
+    ${manage && !isAdmin && !driver ? `<button class="btn-primary" onclick="openNewBooking()">+ Nova reserva</button>` : ''}</div>
+  ${driver ? '' : `<div class="bk-filters"><div class="chip-row">${BOOKING_FILTERS.map(([k,l])=>{ const n = k==='todas' ? allRows.length : allRows.filter(b=>b.status===k).length;
+      return `<button class="chip-btn${flt===k?' active':''}" onclick="window.__bkFilter='${k}'; setView('bookings')">${l} <span class="chip-n">${n}</span></button>`; }).join('')}</div>
+    <select class="input bk-source" onchange="window.__bkSource=this.value; setView('bookings')"><option value="">Todas as origens</option>${Object.entries(SOURCE_LABEL).map(([k,l])=>`<option value="${k}" ${src===k?'selected':''}>${l}</option>`).join('')}</select></div>`}
   <div class="card">${rows.length? `<table><thead><tr><th>Cliente</th><th>Veículo</th><th>Período</th><th>Modalidade</th><th>Total</th><th>Estado</th><th></th></tr></thead><tbody>
-  ${rows.map(b=>`<tr><td>${esc(b.customer_name)}${b.customer_phone?`<br><span class="nowrap" style="color:var(--text-soft);font-size:12px;">${esc(b.customer_phone)}</span>`:''}</td><td>${esc(b.vehicle_name)}<br><span class="nowrap" style="color:var(--text-soft);font-size:12px;">${esc(b.plate)}</span></td>
-  <td>${fmtPeriod(b.start_date, b.end_date)}${b.delivery_requested?`<br><span class="badge warn" style="margin-top:4px;">${IC.truck}Entregar em: ${esc(b.delivery_address)}</span>`:''}${b.coupon_code?`<br><span class="badge ok" style="margin-top:4px;">Cupão ${esc(b.coupon_code)}</span>`:''}</td>
+  ${rows.map(b=>`<tr><td>${esc(b.customer_name)}${b.source && b.source!=='online' ? ` <span class="badge neutral" title="Origem da reserva">${esc(SOURCE_LABEL[b.source]||b.source)}</span>` : ''}${b.customer_phone?`<br><span class="nowrap" style="color:var(--text-soft);font-size:12px;">${esc(b.customer_phone)}</span>`:''}</td><td>${esc(b.vehicle_name)}<br><span class="nowrap" style="color:var(--text-soft);font-size:12px;">${esc(b.plate)}</span></td>
+  <td>${fmtPeriod(b.start_date, b.end_date)}${timeRange(b)}${b.delivery_requested?`<br><span class="badge warn" style="margin-top:4px;">${IC.truck}Entregar em: ${esc(b.delivery_address)}</span>`:''}${b.coupon_code?`<br><span class="badge ok" style="margin-top:4px;">Cupão ${esc(b.coupon_code)}</span>`:''}</td>
   <td>${b.with_driver? `Com motorista${b.driver_fee_amount>0?` <span style="color:var(--text-soft);font-size:12px;">(+MT ${money(b.driver_fee_amount)})</span>`:''}${driverCell(b)}` : `Sem motorista${b.driver_license_number?`<br><span class="mono" style="color:var(--text-soft);font-size:12px;">Carta: ${esc(b.driver_license_number)}</span>`:''}`}</td>
   <td class="nowrap"><b>MT ${money(b.total_price-b.discount_amount+b.delivery_fee+(b.driver_fee_amount||0))}</b><br><span style="font-size:11.5px;color:var(--text-soft);">+ caução MT ${money(b.deposit_amount)}</span></td>
   <td>${badge(b.status)}${b.payment_in_review?'<br><span class="badge warn" style="margin-top:4px;">Pagamento em verificação</span>':''}${b.status==='pendente' && (b.owner_decision==='aguarda' || !billingOn())?'<br><span class="badge warn" style="margin-top:4px;">Aguarda a sua confirmação</span>':''}${billingOn() && b.status==='pendente' && b.owner_decision==='aceite'?'<br><span class="badge ok" style="margin-top:4px;">Aceite — aguarda pagamento</span>':''}${b.trip_started_at?`<br><span style="font-size:11px;color:var(--text-soft);">Iniciada ${esc(fmtDateTime(b.trip_started_at))}</span>`:''}${b.trip_ended_at?`<br><span style="font-size:11px;color:var(--text-soft);">Concluída ${esc(fmtDateTime(b.trip_ended_at))}</span>`:''}</td>
@@ -3792,6 +3959,9 @@ RENDERERS.bookings = async (el)=>{
     ${b.status==='confirmada' ? `<button class="btn-mini solid-ok" onclick="changeBookingStatus(${b.id}, 'em_curso')">${IC.play}Iniciar viagem</button>` : ''}
     ${['confirmada','em_curso','concluida'].includes(b.status) ? `<button class="btn-mini" onclick="openInspections(${b.id}, true)">Inspeção</button>` : ''}
     ${b.status==='em_curso' ? `<button class="btn-mini solid-primary" onclick="changeBookingStatus(${b.id}, 'concluida')">${IC.flag}Concluir (devolução)</button>` : ''}
+    ${manage && !isAdmin && ['pendente','confirmada','em_curso'].includes(b.status) ? `<button class="btn-mini" onclick='openChangePeriod(${JSON.stringify({id:b.id, status:b.status, start_date:b.start_date, end_date:b.end_date, pickup_time:b.pickup_time, return_time:b.return_time}).replace(/'/g,"&#39;")})'>Alterar datas</button>
+      <button class="btn-mini" onclick="openChangeVehicle(${b.id}, ${b.vehicle_id}, '${jsAttrEscape(b.vehicle_name+' · '+b.plate)}')">Trocar carro</button>` : ''}
+    ${manage && b.status==='confirmada' && String(b.start_date).slice(0,10) <= todayIso ? `<button class="btn-mini danger" onclick="markNoShow(${b.id})">Não compareceu</button>` : ''}
     ${manage && ['pendente','confirmada'].includes(b.status) ? `<button class="btn-mini danger" onclick="openCancelBooking(${b.id}, ${b.status==='confirmada'})">Cancelar</button>` : ''}
     ${manage && b.status==='concluida' && b.deposit_status==='pendente' ? `<button class="btn-mini" onclick="openDepositModal(${b.id}, ${b.deposit_amount})">Caução</button>` : ''}
     ${isAdmin ? `<select class="input" style="padding:5px 8px; font-size:12.5px; margin-top:4px;" title="Admin: forçar estado" onchange="changeBookingStatus(${b.id}, this.value)">
@@ -3803,7 +3973,9 @@ RENDERERS.bookings = async (el)=>{
     ${!isAdmin && manage && b.status==='concluida' && !b.customer_reviewed ? `<button class="btn-mini" style="margin-top:6px;" onclick="openCustomerReview(${b.id}, '${jsAttrEscape(b.customer_name)}')">Avaliar cliente</button>` : ''}
     ${b.inspections_contested ? `<br><span class="badge danger" style="margin-top:4px;">Inspeção contestada pelo cliente</span>` : ''}
     <button class="btn-mini" style="margin-top:6px;" onclick="openChat(${b.id}, '${jsAttrEscape(b.vehicle_name)}')">${IC.chat}Chat</button>
-  </td></tr>`).join('')}</tbody></table>` : '<div class="empty">Sem reservas.</div>'}</div>`;
+    ${!driver ? `<button class="btn-mini" style="margin-top:6px;" onclick="openBookingEvents(${b.id})">Histórico</button>` : ''}
+    ${b.internal_notes && !driver ? `<div class="sub" style="margin:6px 0 0; white-space:normal;">Nota: ${esc(b.internal_notes)}</div>` : ''}
+  </td></tr>`).join('')}</tbody></table>` : `<div class="empty">${allRows.length ? 'Nenhuma reserva com este filtro.' : 'Sem reservas.'}</div>`}</div>`;
 };
 window.decideBooking = (id, decision)=>{
   const accept = decision==='aceite';

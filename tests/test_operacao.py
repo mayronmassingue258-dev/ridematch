@@ -140,3 +140,25 @@ def test_cancelar_com_valor_a_devolver(ctx):
     assert r.status_code == 200
     b = next(x for x in c.get("/api/bookings", headers=ctx["owner"]).get_json() if x["id"] == bid)
     assert b["status"] == "cancelada" and b["refund_amount"] == 2000
+
+
+def test_contacto_do_cliente_so_depois_de_confirmar(ctx):
+    """Pedido online pendente: o Dono não vê o telefone do cliente (nem no contrato) até confirmar."""
+    from conftest import set_billing
+    c = ctx["c"]
+    set_billing(c.app_module, "nao_ativada")
+    try:
+        vid = ctx["v"]["AAB-202-MP"]["id"]
+        r = c.post("/api/bookings", headers=ctx["cli"], json={"vehicle_id": vid, "start_date": _d(740), "end_date": _d(742),
+                   "with_driver": 0, "driver_license_number": "CD123456", "accept_contract": True})
+        bid = r.get_json()["id"]
+        b = next(x for x in c.get("/api/bookings", headers=ctx["owner"]).get_json() if x["id"] == bid)
+        assert b["status"] == "pendente" and b["customer_phone"] is None and b["customer_name"]
+        k = c.get(f"/api/bookings/{bid}/contract", headers=ctx["owner"]).get_json()
+        assert "+258" not in k["text"] and "visível depois de confirmar" in k["text"]
+        assert c.put(f"/api/bookings/{bid}/decision", headers=ctx["owner"], json={"decision": "aceite"}).status_code == 200
+        b = next(x for x in c.get("/api/bookings", headers=ctx["owner"]).get_json() if x["id"] == bid)
+        assert b["customer_phone"] and b["customer_phone"].startswith("+258")
+        assert "+258" in c.get(f"/api/bookings/{bid}/contract", headers=ctx["owner"]).get_json()["text"]
+    finally:
+        set_billing(c.app_module, "ativa")

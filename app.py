@@ -3619,7 +3619,7 @@ def list_bookings():
         # viagens que lhe foram atribuídas.
         driver_filter = "AND b.assigned_driver_id=?" if is_team_driver() else ""
         rows = db.execute(
-            f"""SELECT b.*, v.name AS vehicle_name, v.plate, u.name AS customer_name, u.phone AS customer_phone,
+            f"""SELECT b.*, v.name AS vehicle_name, v.plate, u.name AS customer_name, CASE WHEN b.status='pendente' AND COALESCE(b.source,'online')='online' THEN NULL ELSE u.phone END AS customer_phone,
                       (SELECT dr.name FROM users dr WHERE dr.id=b.assigned_driver_id) AS driver_name,
                       EXISTS(SELECT 1 FROM customer_reviews cr WHERE cr.booking_id=b.id) AS customer_reviewed,
                       (SELECT COUNT(*) FROM inspections i WHERE i.booking_id=b.id AND i.customer_response='contestada') AS inspections_contested,
@@ -5797,7 +5797,7 @@ def owner_dashboard():
     ).fetchall()}
     rows = lambda sql, extra=(): [row_to_dict(r) for r in db.execute(sql, list(extra)).fetchall()]
     base = ("SELECT b.id, b.start_date, b.end_date, b.status, b.owner_decision, v.name AS vehicle_name, v.plate, "
-            "u.name AS customer_name, u.phone AS customer_phone FROM bookings b JOIN vehicles v ON v.id=b.vehicle_id "
+            "u.name AS customer_name, CASE WHEN b.status='pendente' AND COALESCE(b.source,'online')='online' THEN NULL ELSE u.phone END AS customer_phone FROM bookings b JOIN vehicles v ON v.id=b.vehicle_id "
             f"JOIN users u ON u.id=b.user_id WHERE b.vehicle_id IN ({marks}) ")
     month_start = today.replace(day=1).isoformat()
     owner_filter = "" if g.current_user["role"] == "admin" else " AND owner_id=?"
@@ -7615,6 +7615,14 @@ def _fmt_mt(value):
     return f"{float(value or 0):,.2f}".replace(",", " ").replace(".", ",")
 
 
+def _hide_contact(b):
+    """O Dono só vê o contacto do cliente depois de confirmar um pedido que veio da RideMatch (evita levar o
+    negócio para fora da plataforma antes de o confirmar)."""
+    u = g.get("current_user")
+    return bool(u is not None and u["role"] == "operador" and b["status"] == "pendente"
+                and (b["source"] or "online") == "online")
+
+
 def contract_fields(db, booking_id):
     b = db.execute(
         """SELECT b.*, v.name AS vname, v.marca, v.year, v.plate, v.category, v.price_per_day, v.km_limit, v.fuel_policy,
@@ -7628,7 +7636,8 @@ def contract_fields(db, booking_id):
     signed = b["contract_accepted_at"] or b["created_at"]
     return {
         "contrato_numero": f"RM-{b['id']:06d}", "data_contrato": str(signed)[:10],
-        "cliente_nome": b["cname"], "cliente_telefone": b["cphone"] or "—", "cliente_email": b["cemail"],
+        "cliente_nome": b["cname"], "cliente_telefone": "(visível depois de confirmar o pedido)" if _hide_contact(b) else (b["cphone"] or "—"),
+        "cliente_email": "(visível depois de confirmar o pedido)" if _hide_contact(b) else b["cemail"],
         "condutor_carta": "motorista fornecido pelo Locador" if b["with_driver"]
         else f"o Locatário ou condutor com carta n.º {b['driver_license_number'] or '—'}",
         "dono_nome": company_display_name(b["owner_id"]) or b["oname"],
@@ -8704,7 +8713,7 @@ def occupancy_calendar():
     marks = ",".join("?" * len(vids))
     bookings = db.execute(
         f"""SELECT b.id, b.vehicle_id, b.start_date, b.end_date, b.status, b.owner_decision, b.with_driver,
-                   u.name AS customer_name, u.phone AS customer_phone
+                   u.name AS customer_name, CASE WHEN b.status='pendente' AND COALESCE(b.source,'online')='online' THEN NULL ELSE u.phone END AS customer_phone
            FROM bookings b JOIN users u ON u.id=b.user_id
            WHERE b.vehicle_id IN ({marks}) AND b.status IN ('pendente','confirmada','em_curso','concluida')
              AND b.start_date <= ? AND b.end_date >= ?""", vids + [t, f]).fetchall()

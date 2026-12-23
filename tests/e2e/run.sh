@@ -68,6 +68,7 @@ trap 'stop_server; kill $MOCK_PID $MOCK_AI_PID 2>/dev/null' EXIT
 start_server nao_ativada; run billing-ui node "$HERE/billing-ui.js"
 start_server nao_ativada; run gestao-ui node "$HERE/gestao-ui.js"
 start_server nao_ativada; run operacao-ui node "$HERE/operacao-ui.js"
+start_server nao_ativada; run balcao-ui node "$HERE/balcao-ui.js"
 start_server nao_ativada; run planos-ui node "$HERE/planos-ui.js"
 EXTRA_ENV="GEMINI_API_KEY=chave-de-teste GEMINI_API_URL=http://127.0.0.1:5097/v1beta"
 start_server nao_ativada; run ai-ui node "$HERE/ai-ui.js"

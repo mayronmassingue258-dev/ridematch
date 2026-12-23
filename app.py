@@ -55,6 +55,7 @@ from services import ai_provider
 from services import assistant as ai_assistant
 from services import listing_help
 from services import operations as ops
+from services import checkin as ck
 from services.nl_parser import FIELD_LABELS as NL_FIELD_LABELS, interpret as nl_interpret
 from services.gps import (clean_position as gps_clean_position, geofence_transitions as gps_geofence_transitions,
                           parse_osmand as gps_parse_osmand,
@@ -1230,6 +1231,26 @@ CREATE TABLE IF NOT EXISTS plans (
     updated_at TEXT
 );
 
+CREATE TABLE IF NOT EXISTS damages (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    vehicle_id INTEGER NOT NULL REFERENCES vehicles(id),
+    booking_id INTEGER REFERENCES bookings(id),
+    customer_id INTEGER REFERENCES users(id),
+    description TEXT NOT NULL,
+    amount REAL NOT NULL DEFAULT 0,
+    photos TEXT,
+    status TEXT NOT NULL DEFAULT 'registado',
+    created_by INTEGER REFERENCES users(id),
+    created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+CREATE TABLE IF NOT EXISTS owner_settings (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    owner_id INTEGER NOT NULL UNIQUE REFERENCES users(id),
+    rental_rules TEXT,
+    updated_at TEXT
+);
+
 CREATE TABLE IF NOT EXISTS booking_events (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     booking_id INTEGER NOT NULL REFERENCES bookings(id),
@@ -1518,6 +1539,14 @@ def migrate_db_postgres():
         ("bookings", "refund_amount", "REAL"),            # valor a devolver ao cancelar (combinado fora da plataforma)
         ("bookings", "no_show_at", "TEXT"),
         ("users", "created_by_owner", "INTEGER"),         # cliente registado pelo balcão de uma empresa
+        # Entrega (check-out) e devolução (check-in) ao balcão
+        ("bookings", "checkout_at", "TEXT"), ("bookings", "checkout_by", "INTEGER"),
+        ("bookings", "id_document", "TEXT"), ("bookings", "license_expiry", "TEXT"),
+        ("bookings", "signature_path", "TEXT"), ("bookings", "signed_by", "TEXT"), ("bookings", "signed_at", "TEXT"),
+        ("bookings", "deposit_received", "REAL"), ("bookings", "deposit_method", "TEXT"), ("bookings", "deposit_reference", "TEXT"),
+        ("bookings", "checkin_at", "TEXT"), ("bookings", "checkin_by", "INTEGER"), ("bookings", "extras_json", "TEXT"),
+        ("bookings", "extras_total", "REAL"), ("bookings", "deposit_retained", "REAL"), ("bookings", "deposit_returned", "REAL"),
+        ("bookings", "balance_due", "REAL"), ("bookings", "contract_closed_at", "TEXT"),
         ("inspections", "accessories", "TEXT"),           # JSON: acessórios presentes
         ("inspections", "damages", "TEXT"),
         ("inspections", "customer_response", "TEXT"),     # confirmada / contestada
@@ -1640,6 +1669,8 @@ def migrate_db_postgres():
         "ALTER TABLE bookings ADD CONSTRAINT bookings_status_check CHECK (status IN "
         "('pendente','confirmada','em_curso','concluida','cancelada','no_show'))",
         "CREATE INDEX IF NOT EXISTS idx_booking_events_booking ON booking_events(booking_id)",
+        "CREATE INDEX IF NOT EXISTS idx_damages_vehicle ON damages(vehicle_id)",
+        "CREATE INDEX IF NOT EXISTS idx_damages_customer ON damages(customer_id)",
         "ALTER TABLE reviews DROP CONSTRAINT IF EXISTS reviews_status_check",
         "ALTER TABLE reviews ADD CONSTRAINT reviews_status_check CHECK (status IN ('publicada','removida'))",
         "ALTER TABLE vehicles DROP CONSTRAINT IF EXISTS vehicles_reservation_mode_check",
@@ -2050,7 +2081,9 @@ ENDPOINT_PERMISSIONS = {
     "owner_alerts": "dashboard", "owner_plan_get": "dashboard", "owner_plan_set": None, "owner_ai_insights": "finance.reports",
     "owner_ai_ask": "finance.reports", "owner_today": "dashboard", "owner_customers": "bookings.manage",
     "owner_create_booking": "bookings.manage", "change_booking_vehicle": "bookings.manage",
-    "change_booking_period": "bookings.manage", "booking_no_show": "bookings.manage", "booking_events_list": "bookings.view", "booking_document_pdf": "bookings.view",
+    "change_booking_period": "bookings.manage", "booking_no_show": "bookings.manage", "booking_events_list": "bookings.view", "get_rental_rules": "bookings.view",
+    "set_rental_rules": "bookings.manage", "booking_checkout": "bookings.manage", "booking_checkin_preview": "bookings.manage",
+    "booking_checkin": "bookings.manage", "customer_damages": "bookings.view", "booking_document_pdf": "bookings.view",
     "vehicle_inspection_history": "vehicles.view", "listing_help_endpoint": "vehicles.manage",
     "vehicle_import_template": "vehicles.manage", "vehicle_import": "vehicles.manage", "report_profitability_pdf": "finance.reports", "report_bookings_pdf": "finance.reports",
     # Fase 5 (GPS)
@@ -4154,23 +4187,37 @@ def create_inspection(bid):
     insp_type = request.form.get("type")
     if insp_type not in ("entrega", "devolucao"):
         raise ValidationError("Escolha se é a entrega ou a devolução.", "type")
-    odometer = v_number(request.form.get("odometer"), "odometer", "a quilometragem (km)", 0, 3000000, integer=True)
-    fuel = request.form.get("fuel_level")
-    if fuel not in FUEL_LEVELS:
-        raise ValidationError("Escolha o nível de combustível.", "fuel_level")
-    notes = clean_text(request.form.get("notes"), 1000) or None
-    damages = clean_text(request.form.get("damages"), 1000) or None
-    accessories = sorted({a for a in request.form.getlist("accessories") if a in ACCESSORIES})
     if db.execute("SELECT 1 FROM inspections WHERE booking_id=? AND type=?", (bid, insp_type)).fetchone():
         return jsonify({"error": "Já existe uma inspeção de " + ("entrega" if insp_type == "entrega" else "devolução")
                                  + " para esta reserva. Se algo mudou, registe-o nas notas da devolução."}), 409
+    iid, saved_files, odometer, fuel = _save_inspection(db, booking, insp_type, request.form, request.files)
+    db.commit()
+    log_action(g.current_user["id"], "inspecao_criada", f"reserva id={bid} tipo={insp_type} km={odometer} fotos={len(saved_files)}")
+    notify(booking["user_id"], "Inspeção do veículo registada",
+           f"Foi registada a inspeção de {('entrega' if insp_type == 'entrega' else 'devolução')} da reserva #{bid}: "
+           f"{odometer:,} km, combustível {FUEL_LEVELS[fuel]}. Pode ver as fotos e notas em Minhas reservas.".replace(",", " "),
+           "info")
+    return jsonify({"id": iid, "photos": saved_files}), 201
+
+
+def _save_inspection(db, booking, insp_type, form, files_in):
+    """Grava uma vistoria (km, combustível, acessórios, danos, notas e fotos) e acerta o conta-quilómetros.
+    Não faz commit. Devolve (id, fotos, km, combustível)."""
+    bid = booking["id"]
+    odometer = v_number(form.get("odometer"), "odometer", "a quilometragem (km)", 0, 3000000, integer=True)
+    fuel = form.get("fuel_level")
+    if fuel not in FUEL_LEVELS:
+        raise ValidationError("Escolha o nível de combustível.", "fuel_level")
+    notes = clean_text(form.get("notes"), 1000) or None
+    damages = clean_text(form.get("damages"), 1000) or None
+    accessories = sorted({a for a in form.getlist("accessories") if a in ACCESSORIES})
     if insp_type == "devolucao":
         delivery = db.execute("SELECT odometer FROM inspections WHERE booking_id=? AND type='entrega' "
                               "ORDER BY id DESC LIMIT 1", (bid,)).fetchone()
         if delivery and delivery["odometer"] is not None and odometer < int(delivery["odometer"]):
             raise ValidationError(f"A quilometragem da devolução não pode ser menor que a da entrega "
                                   f"({int(delivery['odometer']):,} km).".replace(",", " "), "odometer")
-    files = [f for f in request.files.getlist("photos") if f and f.filename]
+    files = [f for f in files_in.getlist("photos") if f and f.filename]
     if len(files) > 20:
         raise ValidationError("Máximo de 20 fotos por inspeção.", "photos")
     saved_files = []
@@ -4190,13 +4237,7 @@ def create_inspection(bid):
     )
     db.execute("UPDATE vehicles SET odometer_km=? WHERE id=? AND (odometer_km IS NULL OR odometer_km < ?)",
                (odometer, booking["vehicle_id"], odometer))
-    db.commit()
-    log_action(g.current_user["id"], "inspecao_criada", f"reserva id={bid} tipo={insp_type} km={odometer} fotos={len(saved_files)}")
-    notify(booking["user_id"], "Inspeção do veículo registada",
-           f"Foi registada a inspeção de {('entrega' if insp_type == 'entrega' else 'devolução')} da reserva #{bid}: "
-           f"{odometer:,} km, combustível {FUEL_LEVELS[fuel]}. Pode ver as fotos e notas em Minhas reservas.".replace(",", " "),
-           "info")
-    return jsonify({"id": cur.lastrowid, "photos": saved_files}), 201
+    return cur.lastrowid, saved_files, odometer, fuel
 
 
 FUEL_LEVELS = {"vazio": "reserva/vazio", "1/4": "1/4", "1/2": "1/2", "3/4": "3/4", "cheio": "cheio"}
@@ -6275,6 +6316,244 @@ def booking_events_list(bid):
                       "LEFT JOIN users u ON u.id=e.actor_id WHERE e.booking_id=? ORDER BY e.id DESC", (bid,)).fetchall()
     return jsonify([row_to_dict(r) for r in rows])
 
+# ---------------------------------------------------------------------------
+# Entrega (check-out) e devolução (check-in) ao balcão — services/checkin.py faz as contas.
+# ---------------------------------------------------------------------------
+def rental_rules(db, owner_id):
+    row = db.execute("SELECT rental_rules FROM owner_settings WHERE owner_id=?", (owner_id,)).fetchone()
+    try:
+        return {**ck.DEFAULT_RULES, **(json.loads(row["rental_rules"]) if row and row["rental_rules"] else {})}
+    except ValueError:
+        return dict(ck.DEFAULT_RULES)
+
+
+def save_rental_rules(db, owner_id, rules):
+    db.execute("INSERT INTO owner_settings (owner_id, rental_rules, updated_at) VALUES (?, ?, datetime('now')) "
+               "ON CONFLICT (owner_id) DO UPDATE SET rental_rules=EXCLUDED.rental_rules, updated_at=EXCLUDED.updated_at",
+               (owner_id, json.dumps(rules)))
+
+
+@app.get("/api/owner/rental-rules")
+@require_roles("admin", "operador")
+def get_rental_rules():
+    oid = fleet_owner_id() if g.current_user["role"] == "operador" else g.current_user["id"]
+    return jsonify({"rules": rental_rules(get_db(), oid), "defaults": ck.DEFAULT_RULES,
+                    "deposit_methods": ck.DEPOSIT_METHODS})
+
+
+@app.put("/api/owner/rental-rules")
+@require_roles("operador")
+def set_rental_rules():
+    db = get_db()
+    oid = fleet_owner_id()
+    try:
+        rules = ck.clean_rules(request.get_json(force=True, silent=True) or {}, rental_rules(db, oid))
+    except ValueError as exc:
+        raise ValidationError(exc.args[1], exc.args[0])
+    save_rental_rules(db, oid, rules)
+    db.commit()
+    log_action(g.current_user["id"], "regras_devolucao", json.dumps(rules))
+    return jsonify({"ok": True, "rules": rules})
+
+
+def _save_signature(data_url):
+    """Assinatura desenhada no ecrã (data URL PNG) → ficheiro. Devolve o caminho público."""
+    import base64
+    raw = str(data_url or "")
+    if not raw.startswith("data:image/png;base64,"):
+        raise ValidationError("Peça ao cliente para assinar no quadro.", "signature")
+    try:
+        content = base64.b64decode(raw.split(",", 1)[1], validate=True)
+    except ValueError:
+        raise ValidationError("Assinatura inválida.", "signature")
+    if len(content) > 600_000 or image_kind(content) != "png":
+        raise ValidationError("Assinatura inválida.", "signature")
+    filename = f"assinatura_{uuid.uuid4().hex}.png"
+    with open(os.path.join(UPLOAD_FOLDER, filename), "wb") as out:
+        out.write(content)
+    return f"/uploads/inspections/{filename}"
+
+
+@app.post("/api/bookings/<int:bid>/checkout")
+@require_roles("admin", "operador")
+def booking_checkout(bid):
+    """Entrega do carro: documentos conferidos, vistoria com fotos, contrato assinado e caução recebida → em curso."""
+    db = get_db()
+    booking, err = _manage_booking(db, bid)
+    if err:
+        return err
+    if booking["status"] != "confirmada":
+        return jsonify({"error": "Só se entrega o carro de uma reserva confirmada."}), 409
+    f = request.form
+    if f.get("documents_checked") != "1":
+        raise ValidationError("Confirme que viu o documento de identificação e a carta de condução do condutor.",
+                              "documents_checked")
+    id_doc = clean_text(f.get("id_document"), 40) or None
+    if not booking["with_driver"]:
+        lic = v_document("carta_conducao", f.get("license_number") or booking["driver_license_number"], "license_number")
+        try:
+            exp = datetime.date.fromisoformat(str(f.get("license_expiry")))
+        except ValueError:
+            raise ValidationError("Indique a validade da carta de condução.", "license_expiry")
+        if exp < datetime.date.fromisoformat(str(booking["end_date"])[:10]):
+            raise ValidationError("A carta de condução caduca antes do fim do aluguer — não é possível entregar o carro.",
+                                  "license_expiry")
+    else:
+        lic, exp = booking["driver_license_number"], None
+    signer = clean_text(f.get("signed_by"), 80) or booking["customer_name"]
+    signature = None
+    if f.get("signature"):
+        signature = _save_signature(f.get("signature"))
+    elif not booking["contract_accepted_at"]:
+        raise ValidationError("Peça ao cliente para assinar o contrato no quadro.", "signature")
+    dep = v_number(f.get("deposit_received"), "deposit_received", "a caução recebida (MT)", 0, 10_000_000) \
+        if f.get("deposit_received") not in (None, "") else 0.0
+    method = f.get("deposit_method") or None
+    if dep > 0 and method not in ck.DEPOSIT_METHODS:
+        raise ValidationError("Indique como foi recebida a caução.", "deposit_method")
+    if db.execute("SELECT 1 FROM inspections WHERE booking_id=? AND type='entrega'", (bid,)).fetchone():
+        iid, photos = None, []
+    else:
+        iid, photos, _km, _fuel = _save_inspection(db, booking, "entrega", f, request.files)
+    now = datetime.datetime.utcnow().strftime("%Y-%m-%d %H:%M:%S")
+    db.execute("UPDATE bookings SET status='em_curso', trip_started_at=?, checkout_at=?, checkout_by=?, id_document=?, "
+               "driver_license_number=?, license_expiry=?, signature_path=COALESCE(?, signature_path), signed_by=?, "
+               "signed_at=CASE WHEN ? IS NOT NULL THEN ? ELSE signed_at END, contract_accepted_at=COALESCE(contract_accepted_at, ?), "
+               "deposit_received=?, deposit_method=?, deposit_reference=? WHERE id=? AND status='confirmada'",
+               (now, now, g.current_user["id"], id_doc, lic, exp.isoformat() if exp else None, signature, signer,
+                signature, now, now if signature else None, dep, method if dep > 0 else None,
+                clean_text(f.get("deposit_reference"), 80) or None, bid))
+    db.execute("UPDATE vehicles SET status='alugado' WHERE id=?", (booking["vehicle_id"],))
+    booking_event(db, bid, "entrega", f"caução MT {dep:.2f} ({method or '—'}); contrato {'assinado no balcão' if signature else 'aceite online'}")
+    db.commit()
+    log_action(g.current_user["id"], "entrega_checkout", f"reserva id={bid}")
+    notify(booking["user_id"], "Carro entregue",
+           f"Boa viagem! O {booking['vehicle_name']} foi entregue (reserva #{bid}). Devolução prevista a {str(booking['end_date'])[:10]}"
+           + (f" às {booking['return_time']}" if booking["return_time"] else "") + ".", "sucesso")
+    return jsonify({"ok": True, "status": "em_curso", "inspection_id": iid, "photos": photos})
+
+
+def _checkin_calc(db, booking, data):
+    """Extras e caução da devolução, a partir da vistoria de entrega e das regras da frota (sem gravar)."""
+    rules = rental_rules(db, booking["vehicle_owner_id"])
+    for k in ("late_grace_hours", "km_per_day", "extra_km_fee", "fuel_fee_per_quarter"):
+        if k in (data.get("rules") or {}):
+            try:
+                rules = ck.clean_rules({k: data["rules"][k]}, rules)
+            except ValueError as exc:
+                raise ValidationError(exc.args[1], exc.args[0])
+    out = db.execute("SELECT odometer, fuel_level FROM inspections WHERE booking_id=? AND type='entrega' ORDER BY id DESC LIMIT 1",
+                     (booking["id"],)).fetchone()
+    try:
+        km_in = int(data["odometer"]) if data.get("odometer") not in (None, "") else None
+    except (TypeError, ValueError):
+        raise ValidationError("Quilometragem inválida.", "odometer")
+    returned_at = _local_now().replace(second=0, microsecond=0)
+    if data.get("returned_at"):
+        try:
+            returned_at = datetime.datetime.fromisoformat(str(data["returned_at"]).replace("T", " ")[:16])
+        except ValueError:
+            raise ValidationError("Data/hora de devolução inválida.", "returned_at")
+    s = datetime.date.fromisoformat(str(booking["start_date"])[:10])
+    e = datetime.date.fromisoformat(str(booking["end_date"])[:10])
+    veh = db.execute("SELECT km_limit FROM vehicles WHERE id=?", (booking["vehicle_id"],)).fetchone()
+
+    def items(key):
+        v = data.get(key) or []
+        if isinstance(v, str):
+            try:
+                v = json.loads(v)
+            except ValueError:
+                v = []
+        return v if isinstance(v, list) else []
+    try:
+        extras = ck.compute_extras(end_date=e, return_time=booking["return_time"], returned_at=returned_at, days=(e - s).days,
+                                   total_price=booking["total_price"], km_out=out["odometer"] if out else None, km_in=km_in,
+                                   fuel_out=out["fuel_level"] if out else None, fuel_in=data.get("fuel_level"), rules=rules,
+                                   km_per_day_vehicle=veh["km_limit"] if veh else None,
+                                   damages=items("damages"), other=items("other"))
+    except ValueError as exc:
+        raise ValidationError(exc.args[1] if len(exc.args) > 1 else str(exc), "damages")
+    deposit = booking["deposit_received"] if booking["deposit_received"] is not None else booking["deposit_amount"]
+    settle = ck.settle_deposit(deposit or 0, extras["total"], data.get("retain"))
+    return {"extras": extras, "settle": settle, "rules": rules, "returned_at": returned_at.strftime("%Y-%m-%d %H:%M"),
+            "delivery": {"odometer": out["odometer"] if out else None, "fuel": out["fuel_level"] if out else None}}
+
+
+@app.post("/api/bookings/<int:bid>/checkin/preview")
+@require_roles("admin", "operador")
+def booking_checkin_preview(bid):
+    db = get_db()
+    booking, err = _manage_booking(db, bid)
+    if err:
+        return err
+    if booking["status"] != "em_curso":
+        return jsonify({"error": "Só se recebe o carro de uma reserva em curso."}), 409
+    return jsonify(_checkin_calc(db, booking, request.get_json(force=True, silent=True) or {}))
+
+
+@app.post("/api/bookings/<int:bid>/checkin")
+@require_roles("admin", "operador")
+def booking_checkin(bid):
+    """Devolução: vistoria, comparação com a entrega, extras, acerto da caução e fecho do contrato."""
+    db = get_db()
+    booking, err = _manage_booking(db, bid)
+    if err:
+        return err
+    if booking["status"] != "em_curso":
+        return jsonify({"error": "Só se recebe o carro de uma reserva em curso."}), 409
+    f = request.form
+    data = {k: f.get(k) for k in ("odometer", "fuel_level", "returned_at", "retain", "damages", "other")}
+    try:
+        data["rules"] = json.loads(f.get("rules") or "{}")
+    except ValueError:
+        data["rules"] = {}
+    calc = _checkin_calc(db, booking, data)
+    if db.execute("SELECT 1 FROM inspections WHERE booking_id=? AND type='devolucao'", (bid,)).fetchone():
+        photos = []
+    else:
+        _iid, photos, _km, _fuel = _save_inspection(db, booking, "devolucao", f, request.files)
+    st = calc["settle"]
+    for line in calc["extras"]["lines"]:
+        if line["kind"] == "dano":
+            db.execute("INSERT INTO damages (vehicle_id, booking_id, customer_id, description, amount, photos, created_by) "
+                       "VALUES (?,?,?,?,?,?,?)", (booking["vehicle_id"], bid, booking["user_id"], line["detail"], line["amount"],
+                                                 json.dumps(photos), g.current_user["id"]))
+    now = datetime.datetime.utcnow().strftime("%Y-%m-%d %H:%M:%S")
+    deposit_status = "retida" if st["retained"] > 0 else "devolvida"
+    note = (f"Devolução: extras MT {calc['extras']['total']:.2f}; caução retida MT {st['retained']:.2f}, devolvida "
+            f"MT {st['to_return']:.2f}" + (f"; cliente ainda deve MT {st['balance_due']:.2f}" if st["balance_due"] else ""))
+    db.execute("UPDATE bookings SET status='concluida', trip_ended_at=?, checkin_at=?, checkin_by=?, extras_json=?, extras_total=?, "
+               "deposit_retained=?, deposit_returned=?, balance_due=?, contract_closed_at=?, deposit_status=?, deposit_notes=? "
+               "WHERE id=? AND status='em_curso'",
+               (now, now, g.current_user["id"], json.dumps(calc["extras"]), calc["extras"]["total"], st["retained"],
+                st["to_return"], st["balance_due"], now, deposit_status, note, bid))
+    if f.get("save_rules") == "1" and g.current_user["role"] == "operador":
+        save_rental_rules(db, booking["vehicle_owner_id"], calc["rules"])
+    release_vehicle_if_idle(db, booking["vehicle_id"])
+    booking_event(db, bid, "devolucao", note)
+    db.commit()
+    log_action(g.current_user["id"], "devolucao_checkin", f"reserva id={bid} extras={calc['extras']['total']}")
+    lines = "; ".join(f"{x['label']}: MT {x['amount']:,.2f}".replace(",", " ") for x in calc["extras"]["lines"])
+    notify(booking["user_id"], "Carro devolvido — contrato fechado",
+           f"Reserva #{bid}: {('extras — ' + lines + '. ') if lines else 'sem extras. '}"
+           f"Caução devolvida: MT {st['to_return']:,.2f}".replace(",", " ")
+           + (f"; retida: MT {st['retained']:,.2f}".replace(",", " ") if st["retained"] else "")
+           + (f". Valor ainda em falta: MT {st['balance_due']:,.2f}".replace(",", " ") if st["balance_due"] else "") + ".", "info")
+    return jsonify({"ok": True, "status": "concluida", **calc})
+
+
+@app.get("/api/customers/<int:cid>/damages")
+@require_roles("admin", "operador")
+def customer_damages(cid):
+    """Danos registados a um cliente nesta frota (para a decisão de alugar de novo)."""
+    db = get_db()
+    scope = "" if g.current_user["role"] == "admin" else " AND v.owner_id=?"
+    params = [cid] + ([] if g.current_user["role"] == "admin" else [fleet_owner_id()])
+    rows = db.execute("SELECT d.description, d.amount, d.created_at, d.booking_id, v.name AS vehicle_name, v.plate FROM damages d "
+                      f"JOIN vehicles v ON v.id=d.vehicle_id WHERE d.customer_id=?{scope} ORDER BY d.id DESC", params).fetchall()
+    return jsonify([row_to_dict(r) for r in rows])
+
 
 def _csv_response(filename, header, rows):
     """CSV para Excel em português: separador ';', vírgula decimal e BOM UTF-8 (acentos corretos)."""
@@ -7172,9 +7451,22 @@ def booking_document_pdf(bid):
     pdf = reports_pdf.booking_document_pdf(
         fields["contrato_numero"], fields["dono_nome"], datetime.date.fromisoformat(str(b["start_date"])[:10]),
         datetime.date.fromisoformat(str(b["end_date"])[:10]), t["title"], render_contract(t["body"], fields),
-        CONTRACT_LEGAL_NOTE, accepted, operation_summary(db, bid), inspections)
+        CONTRACT_LEGAL_NOTE, accepted, operation_summary(db, bid), inspections,
+        signature_path=_inspection_photo_path(b["signature_path"]) if b["signature_path"] else None, signed_by=b["signed_by"],
+        closing=_closing_summary(b))
     log_action(g.current_user["id"], "documento_reserva_pdf", f"reserva id={bid}")
     return _pdf_response(f"reserva_{fields['contrato_numero']}.pdf", pdf)
+
+
+def _closing_summary(b):
+    if not b["contract_closed_at"]:
+        return None
+    try:
+        lines = json.loads(b["extras_json"] or "{}").get("lines", [])
+    except ValueError:
+        lines = []
+    return {"lines": lines, "extras_total": b["extras_total"], "deposit": b["deposit_received"] or 0,
+            "retained": b["deposit_retained"], "returned": b["deposit_returned"], "balance_due": b["balance_due"]}
 
 
 def fmt_dt_pt(value):

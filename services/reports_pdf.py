@@ -184,7 +184,7 @@ def _photo_grid(paths, cols=4, width=62 * mm):
 
 
 def booking_document_pdf(number, owner_name, period_from, period_to, contract_title, contract_text, legal_note,
-                         accepted, operation, inspections):
+                         accepted, operation, inspections, signature_path=None, signed_by=None, closing=None):
     """Documento da reserva: contrato aceite + inspeções de entrega/devolução (com fotos) + comparação.
     inspections: [{label, created_at, odometer, fuel, accessories, damages, notes, customer_response, photo_paths}]"""
     from reportlab.lib.pagesizes import A4 as PORTRAIT
@@ -210,6 +210,12 @@ def booking_document_pdf(number, owner_name, period_from, period_to, contract_ti
     for para in (contract_text or "").split("\n"):
         story.append(Paragraph(_esc(para) if para.strip() else "&nbsp;", st["body"]))
     story.append(Spacer(1, 3 * mm))
+    if signature_path and os.path.exists(signature_path):
+        try:
+            story.append(Paragraph(f"Assinatura do cliente ({_esc(signed_by or '')}):", st["body"]))
+            story.append(Image(signature_path, width=70 * mm, height=28 * mm, hAlign="LEFT"))
+        except Exception:  # noqa: BLE001 — assinatura ilegível: o resto do documento continua
+            pass
     story.append(Paragraph(_esc(legal_note), st["note"]))
 
     story.append(Paragraph("Inspeções do veículo", st["h2"]))
@@ -243,6 +249,17 @@ def booking_document_pdf(number, owner_name, period_from, period_to, contract_ti
         t = Table([[Paragraph(f"<b>{_esc(a)}</b>", st["cell"]), Paragraph(_esc(b), st["cell"])] for a, b in rows],
                   colWidths=[45 * mm, global_width - 45 * mm])
         t.setStyle(TableStyle([("LINEBELOW", (0, 0), (-1, -1), 0.3, LINE), ("BACKGROUND", (0, 0), (0, -1), ZEBRA)]))
+        story.append(t)
+    if closing:
+        story.append(Paragraph("Fecho do contrato", st["h2"]))
+        rows = [[x["label"] + (f" — {x['detail']}" if x.get("detail") else ""), _mt(x["amount"])] for x in closing.get("lines", [])]
+        rows += [["Total de extras", _mt(closing.get("extras_total"))], ["Caução recebida", _mt(closing.get("deposit"))],
+                 ["Caução retida", _mt(closing.get("retained"))], ["Caução devolvida", _mt(closing.get("returned"))]]
+        if closing.get("balance_due"):
+            rows.append(["Valor ainda em falta", _mt(closing["balance_due"])])
+        t = Table([[Paragraph(_esc(a), st["cell"]), Paragraph(_esc(b), st["cellr"])] for a, b in rows],
+                  colWidths=[global_width - 40 * mm, 40 * mm])
+        t.setStyle(TableStyle([("LINEBELOW", (0, 0), (-1, -1), 0.3, LINE), ("BACKGROUND", (0, -4), (-1, -1), ZEBRA)]))
         story.append(t)
     doc.build(story, onFirstPage=footer, onLaterPages=footer)
     return buf.getvalue()

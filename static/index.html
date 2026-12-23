@@ -645,6 +645,29 @@
   table.rt td:first-child{ font-size:14.5px; }
   .table-scroll{ overflow-x:visible; }
 }
+/* entrega e devolução (balcão / tablet) */
+.ck-head{ background:var(--surface-2); border-radius:12px; padding:10px 12px; margin:8px 0 10px; font-size:14px; }
+.ck-step{ display:flex; gap:12px; padding:12px 0; border-top:1px solid var(--border); }
+.ck-n{ flex:0 0 30px; height:30px; border-radius:50%; background:var(--azure-600); color:#fff; font-weight:800; display:flex; align-items:center; justify-content:center; }
+.ck-body{ flex:1; min-width:0; }
+.ck-body h4{ margin:4px 0 8px; font-size:15.5px; }
+.input.big, .btn-primary.big{ font-size:16px; min-height:46px; }
+.check-line.big{ font-size:15px; padding:10px 0; }
+.check-line.big input{ width:22px; height:22px; }
+.fuel-seg{ display:flex; gap:4px; }
+.fuel-seg button{ flex:1 1 0; min-width:0; padding:0 4px; min-height:44px; border:1px solid var(--border); background:var(--surface); border-radius:10px; font:inherit; font-weight:600; cursor:pointer; color:var(--text); }
+.fuel-seg button.active{ background:var(--azure-600); color:#fff; border-color:var(--azure-600); }
+.sig-pad{ width:100%; height:170px; border:2px dashed var(--border); border-radius:12px; background:#fff; touch-action:none; display:block; margin:8px 0 6px; }
+.ck-line{ display:flex; gap:6px; align-items:center; margin-bottom:6px; }
+.ck-line .input{ min-width:0; }
+.ck-rules{ margin-top:10px; font-size:13px; }
+.ck-rules summary{ cursor:pointer; color:var(--azure-600); font-weight:600; }
+.ck-calc{ background:var(--surface-2); border-radius:12px; padding:10px 12px; margin-bottom:10px; }
+.ck-row{ display:flex; justify-content:space-between; gap:10px; padding:6px 0; border-top:1px solid var(--border); font-size:14px; }
+.ck-row:first-of-type{ border-top:none; }
+.ck-row.total{ font-size:15.5px; }
+.ck-row.ok b{ color:var(--ok); }
+.ck-row.bad b{ color:var(--danger); }
 /* painel "Hoje" e reservas */
 .tb-grid{ display:grid; grid-template-columns:repeat(3,1fr); gap:14px; margin-bottom:14px; }
 @media (max-width:1100px){ .tb-grid{ grid-template-columns:1fr 1fr; } }
@@ -3905,7 +3928,9 @@ function todayBoardHtml(t){
   const row = (x, kind)=> `<div class="tb-row ${kind}"><div class="tb-time">${esc(x.time || '—')}</div>
     <div class="tb-main"><b>${esc(x.customer_name||'')}</b>${x.customer_phone?` <a class="sub" style="display:inline; margin:0;" href="tel:${esc(x.customer_phone.replace(/\s/g,''))}">${esc(x.customer_phone)}</a>`:''}
       <div class="sub" style="margin:0;">${esc(x.vehicle_name||'')} · ${esc(x.plate||'')}${x.source && x.source!=='online' ? ' · '+esc(SOURCE_LABEL[x.source]||x.source) : ''}</div></div>
-    ${kind==='late' ? `<span class="badge danger">${x.days_late>0 ? plural(x.days_late,'dia','dias')+' de atraso' : 'Hora passada'}</span>`
+    ${kind==='late' ? `<span class="badge danger">${x.days_late>0 ? plural(x.days_late,'dia','dias')+' de atraso' : 'Hora passada'}</span>${can('bookings.manage') ? ` <button class="btn-mini solid-primary" onclick="openCheckin(${x.booking_id})">Receber</button>` : ''}`
+      : kind==='pick' && x.when==='hoje' && x.status==='confirmada' && can('bookings.manage') ? `<button class="btn-mini solid-primary" onclick="openCheckout(${x.booking_id})">Entregar</button>`
+      : kind==='ret' && x.when==='hoje' && x.status==='em_curso' && can('bookings.manage') ? `<button class="btn-mini solid-primary" onclick="openCheckin(${x.booking_id})">Receber</button>`
       : kind==='missed' ? `<button class="btn-mini danger" onclick="markNoShow(${x.booking_id})">Não compareceu</button>` : ''}</div>`;
   const day = (w)=> {
     const p = t.pickups.filter(x=>x.when===w), r = t.returns.filter(x=>x.when===w);
@@ -3956,6 +3981,8 @@ RENDERERS.bookings = async (el)=>{
   <td style="white-space:nowrap;">
     ${manage && b.status==='pendente' && (b.owner_decision==='aguarda' || !billingOn()) ? `<button class="btn-mini solid-ok" onclick="decideBooking(${b.id}, 'aceite')">${IC.check}${billingOn() ? 'Aceitar' : 'Confirmar'}</button>
       <button class="btn-mini danger" onclick="decideBooking(${b.id}, 'recusado')">Recusar</button>` : ''}
+    ${manage && !isAdmin && b.status==='confirmada' ? `<button class="btn-mini solid-primary" onclick="openCheckout(${b.id})">${IC.key||''}Entregar carro</button>` : ''}
+    ${manage && !isAdmin && b.status==='em_curso' ? `<button class="btn-mini solid-primary" onclick="openCheckin(${b.id})">Receber carro</button>` : ''}
     ${b.status==='confirmada' ? `<button class="btn-mini solid-ok" onclick="changeBookingStatus(${b.id}, 'em_curso')">${IC.play}Iniciar viagem</button>` : ''}
     ${['confirmada','em_curso','concluida'].includes(b.status) ? `<button class="btn-mini" onclick="openInspections(${b.id}, true)">Inspeção</button>` : ''}
     ${b.status==='em_curso' ? `<button class="btn-mini solid-primary" onclick="changeBookingStatus(${b.id}, 'concluida')">${IC.flag}Concluir (devolução)</button>` : ''}
@@ -4004,6 +4031,158 @@ window.decideBooking = (id, decision)=>{
 const FUEL_LABEL = {vazio:'Reserva / vazio', '1/4':'1/4', '1/2':'1/2', '3/4':'3/4', cheio:'Cheio'};
 const ACCESSORY_LABEL = {pneu_sobressalente:'Pneu sobressalente', macaco:'Macaco e chave de rodas', triangulo:'Triângulo', colete:'Colete refletor',
   extintor:'Extintor', documentos:'Documentos do veículo', chave_extra:'Chave suplente', radio:'Rádio / ecrã'};
+/* ---------- Entrega (check-out) e devolução (check-in) ao balcão ---------- */
+const DEPOSIT_METHOD_LABEL = {dinheiro:'Dinheiro', mpesa:'M-Pesa', emola:'e-Mola', tpa:'Cartão / TPA', transferencia:'Transferência', outro:'Outro'};
+async function bookingById(bid){ const rows = await api('/api/bookings'); return rows.find(x=>x.id===bid); }
+function signaturePad(canvas){
+  const ctx = canvas.getContext('2d'); let drawing = false, drawn = false;
+  const fit = ()=>{ const r = canvas.getBoundingClientRect(); canvas.width = r.width * 2; canvas.height = r.height * 2; ctx.scale(2,2);
+    ctx.lineWidth = 2.2; ctx.lineCap = 'round'; ctx.strokeStyle = '#0B1530'; ctx.fillStyle = '#fff'; ctx.fillRect(0,0,r.width,r.height); drawn = false; };
+  const pos = e=>{ const r = canvas.getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top]; };
+  canvas.addEventListener('pointerdown', e=>{ drawing = true; canvas.setPointerCapture(e.pointerId); ctx.beginPath(); ctx.moveTo(...pos(e)); });
+  canvas.addEventListener('pointermove', e=>{ if(!drawing) return; ctx.lineTo(...pos(e)); ctx.stroke(); drawn = true; });
+  ['pointerup','pointercancel'].forEach(t=> canvas.addEventListener(t, ()=>{ drawing = false; }));
+  requestAnimationFrame(fit);
+  return {clear: fit, isEmpty: ()=> !drawn, dataUrl: ()=> drawn ? canvas.toDataURL('image/png') : ''};
+}
+function inspectionFields(prefix){
+  return `<div class="form-row2">
+      <div><label class="field-label">Quilometragem (km)</label><input class="input big" type="number" min="0" id="${prefix}_km" inputmode="numeric" placeholder="Ex: 85240"></div>
+      <div><label class="field-label">Combustível</label><div class="fuel-seg" id="${prefix}_fuel">${Object.entries(FUEL_LABEL).map(([k,l])=>`<button type="button" data-v="${k}">${l.replace('Reserva / vazio','Vazio')}</button>`).join('')}</div></div>
+    </div>
+    <label class="field-label">Acessórios presentes</label>
+    <div class="acc-grid" id="${prefix}_acc">${Object.entries(ACCESSORY_LABEL).map(([k,l])=>`<label><input type="checkbox" value="${k}"> ${l}</label>`).join('')}</div>
+    <label class="field-label">Danos / observações visíveis <span>(opcional)</span></label>
+    <textarea class="input" id="${prefix}_obs" rows="2" maxlength="1000" placeholder="Ex: risco na porta traseira esquerda"></textarea>
+    <label class="field-label">Fotos <span>(frente, traseira, laterais, painel com km)</span></label>
+    <input class="input" type="file" id="${prefix}_photos" accept="image/png,image/jpeg,image/webp" multiple capture="environment">`;
+}
+function wireFuel(root, prefix, onChange){
+  root.querySelectorAll(`#${prefix}_fuel button`).forEach(btn=> btn.onclick = ()=>{
+    root.querySelectorAll(`#${prefix}_fuel button`).forEach(x=> x.classList.toggle('active', x===btn)); if(onChange) onChange(); });
+}
+const fuelOf = (root, prefix)=> root.querySelector(`#${prefix}_fuel button.active`)?.dataset.v || '';
+function inspectionForm(root, prefix, fd){
+  fd.append('odometer', root.querySelector(`#${prefix}_km`).value); fd.append('fuel_level', fuelOf(root, prefix));
+  root.querySelectorAll(`#${prefix}_acc input:checked`).forEach(x=> fd.append('accessories', x.value));
+  fd.append('damages', ''); fd.append('notes', root.querySelector(`#${prefix}_obs`).value);
+  [...root.querySelector(`#${prefix}_photos`).files].forEach(f=> fd.append('photos', f));
+}
+async function postForm(url, fd){
+  const res = await fetch(url, {method:'POST', headers:{'Authorization':'Bearer '+state.token}, body:fd});
+  const d = await res.json().catch(()=>({}));
+  if(!res.ok) throw Object.assign(new Error(d.error || 'Não foi possível guardar.'), {field:d.field});
+  return d;
+}
+window.openCheckout = async (bid)=>{
+  const bk = await bookingById(bid).catch(()=>null); if(!bk){ toast('Reserva não encontrada.', true); return; }
+  const needLicense = !bk.with_driver, onlineContract = !!bk.contract_accepted_at;
+  const b = modalShell(`<h3>Entregar o carro — reserva #${bid}</h3>
+    <div class="ck-head"><b>${esc(bk.customer_name)}</b> · ${esc(bk.vehicle_name)} ${esc(bk.plate)}<br><span class="sub" style="margin:0;">${fmtPeriod(bk.start_date, bk.end_date).replace(/<br>.*/,'')}${bk.return_time?` · devolução às ${esc(bk.return_time)}`:''}</span></div>
+    <div class="error hidden" id="co_error"></div>
+    <div class="ck-step"><div class="ck-n">1</div><div class="ck-body"><h4>Documentos do condutor</h4>
+      <div class="form-row2"><div><label class="field-label">BI / passaporte</label><input class="input" id="co_id" maxlength="40" placeholder="Nº do documento"></div>
+      ${needLicense ? `<div><label class="field-label">Carta de condução</label><input class="input" id="co_lic" value="${esc(bk.driver_license_number||'')}"></div>
+      <div><label class="field-label">Carta válida até</label><input class="input" type="date" id="co_lexp"></div>` : '<div class="sub" style="align-self:end;">Com motorista da frota: não precisa de carta do cliente.</div>'}</div>
+      <label class="check-line big"><input type="checkbox" id="co_docs"> Vi os documentos originais e conferem com o cliente</label></div></div>
+    <div class="ck-step"><div class="ck-n">2</div><div class="ck-body"><h4>Vistoria de entrega</h4>${inspectionFields('co')}</div></div>
+    <div class="ck-step"><div class="ck-n">3</div><div class="ck-body"><h4>Contrato</h4>
+      <p class="sub" style="margin-top:0;">${onlineContract ? 'O cliente já aceitou o contrato online. A assinatura aqui é opcional.' : 'Mostre o contrato ao cliente e peça-lhe para assinar com o dedo.'} <a href="#" onclick="openContract(${bid}); return false;">Ver contrato</a></p>
+      <label class="field-label">Nome de quem assina</label><input class="input" id="co_signer" value="${esc(bk.customer_name)}">
+      <canvas class="sig-pad" id="co_sig"></canvas><button type="button" class="btn-mini" id="co_sig_clear">Limpar assinatura</button></div></div>
+    <div class="ck-step"><div class="ck-n">4</div><div class="ck-body"><h4>Caução</h4>
+      <div class="form-row2"><div><label class="field-label">Valor recebido (MT)</label><input class="input big" type="number" min="0" id="co_dep" value="${bk.deposit_amount||0}"></div>
+      <div><label class="field-label">Forma</label><select class="input" id="co_dep_m"><option value="">—</option>${Object.entries(DEPOSIT_METHOD_LABEL).map(([k,l])=>`<option value="${k}">${l}</option>`).join('')}</select></div>
+      <div><label class="field-label">Referência <span>(opcional)</span></label><input class="input" id="co_dep_ref" maxlength="80" placeholder="ex: código M-Pesa"></div></div></div></div>
+    <div style="display:flex; gap:10px; margin-top:16px;"><button class="btn-ghost" style="flex:1" data-close>Cancelar</button><button class="btn-primary big" style="flex:2" id="co_save">Entregar carro</button></div>`, true);
+  wireFuel(b, 'co');
+  const pad = signaturePad(b.querySelector('#co_sig'));
+  b.querySelector('#co_sig_clear').onclick = ()=> pad.clear();
+  b.querySelector('#co_save').onclick = async ()=>{
+    const errBox = b.querySelector('#co_error'); errBox.classList.add('hidden');
+    const q = id=> b.querySelector('#'+id);
+    const checks = [[q('co_docs').checked ? null : 'Confirme que viu os documentos.', 'co_docs'],
+      [q('co_km').value!=='' ? null : 'Indique a quilometragem.', 'co_km'], [fuelOf(b,'co') ? null : 'Escolha o nível de combustível.', 'co_fuel']];
+    if(needLicense) checks.splice(1, 0, [q('co_lexp').value ? null : 'Indique a validade da carta de condução.', 'co_lexp']);
+    if(!onlineContract) checks.push([pad.isEmpty() ? 'Peça ao cliente para assinar.' : null, 'co_sig']);
+    if(+q('co_dep').value > 0) checks.push([q('co_dep_m').value ? null : 'Indique como recebeu a caução.', 'co_dep_m']);
+    if(firstError(checks, errBox, b)) return;
+    const fd = new FormData();
+    fd.append('documents_checked', '1'); fd.append('id_document', q('co_id').value);
+    if(needLicense){ fd.append('license_number', q('co_lic').value); fd.append('license_expiry', q('co_lexp').value); }
+    inspectionForm(b, 'co', fd);
+    fd.append('signed_by', q('co_signer').value); fd.append('signature', pad.dataUrl());
+    fd.append('deposit_received', q('co_dep').value); fd.append('deposit_method', q('co_dep_m').value); fd.append('deposit_reference', q('co_dep_ref').value);
+    q('co_save').disabled = true;
+    try{ await postForm(`/api/bookings/${bid}/checkout`, fd); b.remove(); toast('Carro entregue. Boa viagem ao cliente!'); setView(state.view==='dashboard'?'dashboard':'bookings'); }
+    catch(err){ showFormError(errBox, err, {license_expiry:'co_lexp', license_number:'co_lic', documents_checked:'co_docs', odometer:'co_km', fuel_level:'co_fuel',
+      signature:'co_sig', deposit_received:'co_dep', deposit_method:'co_dep_m'}, b); }
+    finally{ q('co_save').disabled = false; }
+  };
+};
+window.openCheckin = async (bid)=>{
+  const [bk, rr] = await Promise.all([bookingById(bid).catch(()=>null), api('/api/owner/rental-rules').catch(()=>null)]);
+  if(!bk){ toast('Reserva não encontrada.', true); return; }
+  const rules = (rr && rr.rules) || {};
+  const nowLocal = new Date(Date.now() - new Date().getTimezoneOffset()*60000).toISOString().slice(0,16);
+  const b = modalShell(`<h3>Receber o carro — reserva #${bid}</h3>
+    <div class="ck-head"><b>${esc(bk.customer_name)}</b> · ${esc(bk.vehicle_name)} ${esc(bk.plate)}<br><span class="sub" style="margin:0;">Devolução prevista: ${fmtDate(bk.end_date)}${bk.return_time?' às '+esc(bk.return_time):''} · caução recebida: MT ${money(bk.deposit_received ?? bk.deposit_amount ?? 0)}</span></div>
+    <div class="error hidden" id="ci_error"></div>
+    <div class="ck-step"><div class="ck-n">1</div><div class="ck-body"><h4>Vistoria de devolução</h4>
+      <label class="field-label">Devolvido em</label><input class="input" type="datetime-local" id="ci_when" value="${nowLocal}">
+      ${inspectionFields('ci')}</div></div>
+    <div class="ck-step"><div class="ck-n">2</div><div class="ck-body"><h4>Danos e outros extras</h4>
+      <div id="ci_lines"></div>
+      <div style="display:flex; gap:8px; flex-wrap:wrap;"><button type="button" class="btn-mini" id="ci_add_dmg">+ Dano</button><button type="button" class="btn-mini" id="ci_add_oth">+ Outro extra (limpeza, portagem…)</button></div>
+      <details class="ck-rules"><summary>Regras usadas no cálculo</summary>
+        <div class="form-row2">
+          <div><label class="field-label">Tolerância de atraso (horas)</label><input class="input" type="number" min="0" max="48" id="ci_r_grace" value="${rules.late_grace_hours ?? 1}"></div>
+          <div><label class="field-label">Km incluídos por dia <span>(vazio = ilimitado)</span></label><input class="input" type="number" min="1" id="ci_r_kmday" value="${rules.km_per_day ?? ''}"></div>
+          <div><label class="field-label">Preço por km a mais (MT)</label><input class="input" type="number" min="0" step="0.5" id="ci_r_kmfee" value="${rules.extra_km_fee ?? 0}"></div>
+          <div><label class="field-label">Preço por 1/4 de depósito em falta (MT)</label><input class="input" type="number" min="0" id="ci_r_fuel" value="${rules.fuel_fee_per_quarter ?? 0}"></div>
+        </div><label class="check-line"><input type="checkbox" id="ci_r_save"> Guardar como regras da minha frota</label></details></div></div>
+    <div class="ck-step"><div class="ck-n">3</div><div class="ck-body"><h4>Resumo e caução</h4><div id="ci_calc" class="ck-calc"><span class="sub">Preencha a quilometragem e o combustível.</span></div>
+      <label class="field-label">Valor da caução a reter (MT) <span>(por defeito: os extras, até ao valor da caução)</span></label><input class="input big" type="number" min="0" id="ci_retain"></div></div>
+    <div style="display:flex; gap:10px; margin-top:16px;"><button class="btn-ghost" style="flex:1" data-close>Cancelar</button><button class="btn-primary big" style="flex:2" id="ci_save">Fechar contrato</button></div>`, true);
+  const q = id=> b.querySelector('#'+id);
+  const addLine = (kind, desc='', amount='')=>{ const row = document.createElement('div'); row.className = 'ck-line'; row.dataset.kind = kind;
+    row.innerHTML = `<span class="badge ${kind==='dano'?'danger':'neutral'}">${kind==='dano'?'Dano':'Extra'}</span><input class="input" placeholder="Descrição" value="${esc(desc)}"><input class="input" type="number" min="0" placeholder="MT" value="${amount}" style="max-width:120px;"><button type="button" class="btn-mini">✕</button>`;
+    row.querySelector('button').onclick = ()=>{ row.remove(); refresh(); }; row.querySelectorAll('input').forEach(i=> i.addEventListener('input', refresh)); q('ci_lines').appendChild(row); };
+  q('ci_add_dmg').onclick = ()=> addLine('dano'); q('ci_add_oth').onclick = ()=> addLine('outro');
+  const lines = kind=> [...b.querySelectorAll(`.ck-line[data-kind="${kind}"]`)].map(r=>{ const [d,a] = r.querySelectorAll('input'); return {description:d.value, amount:a.value||0}; });
+  const ruleVals = ()=> ({late_grace_hours:q('ci_r_grace').value, km_per_day:q('ci_r_kmday').value, extra_km_fee:q('ci_r_kmfee').value, fuel_fee_per_quarter:q('ci_r_fuel').value});
+  let timer = null, retainTouched = false;
+  q('ci_retain').addEventListener('input', ()=>{ retainTouched = true; refresh(); });
+  const refresh = ()=>{ clearTimeout(timer); timer = setTimeout(async ()=>{
+    if(q('ci_km').value==='' || !fuelOf(b,'ci')) return;
+    try{ const r = await api(`/api/bookings/${bid}/checkin/preview`, {method:'POST', body:JSON.stringify({odometer:q('ci_km').value, fuel_level:fuelOf(b,'ci'),
+        returned_at:q('ci_when').value, damages:lines('dano'), other:lines('outro'), rules:ruleVals(), retain: retainTouched ? q('ci_retain').value : null})});
+      const ex = r.extras, st = r.settle;
+      if(!retainTouched) q('ci_retain').value = st.retained;
+      q('ci_calc').innerHTML = `<div class="sub" style="margin:0 0 6px;">Entrega: ${r.delivery.odometer!=null?money(r.delivery.odometer)+' km':'—'}, ${esc(FUEL_LABEL[r.delivery.fuel]||'—')} → ${ex.km_driven!=null?money(ex.km_driven)+' km percorridos':''}</div>
+        ${ex.lines.length ? ex.lines.map(l=>`<div class="ck-row"><div><b>${esc(l.label)}</b><div class="sub" style="margin:0;">${esc(l.detail)}</div></div><b class="mono">MT ${money(l.amount)}</b></div>`).join('') : '<div class="ck-row"><b>Sem extras</b><b class="mono">MT 0</b></div>'}
+        <div class="ck-row total"><b>Total de extras</b><b class="mono">MT ${money(ex.total)}</b></div>
+        <div class="ck-row"><span>Caução retida</span><b class="mono">MT ${money(st.retained)}</b></div>
+        <div class="ck-row ok"><span>Caução a devolver ao cliente</span><b class="mono">MT ${money(st.to_return)}</b></div>
+        ${st.balance_due ? `<div class="ck-row bad"><span>Cliente ainda deve</span><b class="mono">MT ${money(st.balance_due)}</b></div>` : ''}`;
+    }catch(err){ q('ci_calc').innerHTML = `<span class="sub">${esc(err.message)}</span>`; } }, 300); };
+  wireFuel(b, 'ci', refresh);
+  ['ci_km','ci_when','ci_r_grace','ci_r_kmday','ci_r_kmfee','ci_r_fuel'].forEach(id=> q(id).addEventListener('input', refresh));
+  q('ci_save').onclick = async ()=>{
+    const errBox = q('ci_error'); errBox.classList.add('hidden');
+    if(firstError([[q('ci_km').value!=='' ? null : 'Indique a quilometragem.', 'ci_km'], [fuelOf(b,'ci') ? null : 'Escolha o nível de combustível.', 'ci_fuel']], errBox, b)) return;
+    const fd = new FormData(); inspectionForm(b, 'ci', fd);
+    fd.append('returned_at', q('ci_when').value); fd.append('damages', JSON.stringify(lines('dano'))); fd.append('other', JSON.stringify(lines('outro')));
+    fd.append('rules', JSON.stringify(ruleVals())); fd.append('retain', q('ci_retain').value); if(q('ci_r_save').checked) fd.append('save_rules', '1');
+    q('ci_save').disabled = true;
+    try{ const r = await postForm(`/api/bookings/${bid}/checkin`, fd); b.remove();
+      toast(`Contrato fechado. Devolver ao cliente: MT ${money(r.settle.to_return)}${r.settle.balance_due?` · cliente deve MT ${money(r.settle.balance_due)}`:''}.`);
+      setView(state.view==='dashboard'?'dashboard':'bookings'); }
+    catch(err){ showFormError(errBox, err, {odometer:'ci_km', fuel_level:'ci_fuel', returned_at:'ci_when'}, b); }
+    finally{ q('ci_save').disabled = false; }
+  };
+};
+
 window.openInspections = async (bid, canCreate)=>{
   const backdrop = document.createElement('div'); backdrop.className='modal-backdrop';
   backdrop.innerHTML = `<div class="modal wide"><h3>Inspeções — reserva #${bid}</h3>

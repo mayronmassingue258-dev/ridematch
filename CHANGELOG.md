@@ -1,5 +1,21 @@
 # Changelog
 
+## Entrega e devolução ao balcão — fase B (Dezembro 2026)
+
+- **Entregar carro (check-out):** documentos do condutor conferidos (BI/passaporte, carta e validade — carta que
+  caduca antes do fim do aluguer é recusada), vistoria (km, combustível em botões grandes, acessórios, danos, fotos
+  pela câmara), **assinatura do contrato no ecrã** com o dedo e **caução recebida** (valor, forma e referência).
+- **Receber carro (check-in):** vistoria de devolução comparada com a entrega e **extras calculados sozinhos** —
+  atraso (com tolerância), km a mais (km incluídos por dia), combustível em falta (por 1/4 de depósito), danos e
+  outros extras; **acerto da caução** (retida / a devolver / valor ainda em falta) e **fecho do contrato**.
+- **Regras de devolução** por frota (tolerância, km por dia, preço por km, preço por 1/4 de depósito), ajustáveis em
+  cada devolução e guardáveis como padrão.
+- Os **danos** ficam registados no carro e no cliente responsável; o PDF da reserva passa a incluir a assinatura e o
+  fecho do contrato.
+- Botões "Entregar" e "Receber" no painel de hoje e nas reservas; desenhado para tablet e telemóvel.
+
+**Base de dados (aditiva):** colunas de entrega/devolução em `bookings`; tabelas `damages` e `owner_settings`.
+
 ## Operação diária de Rent-a-Car — fase A (Dezembro 2026)
 
 **Painel "o que tenho hoje?"**

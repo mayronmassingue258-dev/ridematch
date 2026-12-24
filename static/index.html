@@ -542,7 +542,18 @@
   .land-hero.photo .hero-shade{ position:absolute; inset:0; z-index:1; pointer-events:none;
     background:linear-gradient(90deg, #0A1430 0%, #0A1430 36%, rgba(10,20,48,.82) 46%, rgba(10,20,48,.25) 64%, rgba(10,20,48,0) 80%),
                linear-gradient(0deg, rgba(10,20,48,.55) 0%, rgba(10,20,48,0) 30%); }
-  .land-hero.photo .hero-showcase{ display:none !important; }
+  .land-hero.photo .hero-showcase{ position:absolute; right:clamp(24px, 4vw, 64px); bottom:48px; width:300px; z-index:3; margin:0;
+    animation:fadeUp .8s ease .5s both, heroFloat 6s ease-in-out 1.4s infinite; }
+  .land-hero.photo .hero-showcase .car-card{ transform:none; box-shadow:0 30px 60px -20px rgba(0,0,0,.55); }
+  .land-hero.photo .hero-showcase .car-media.has-photos{ aspect-ratio:16/10; }
+  .land-hero.photo .hero-showcase{ color:var(--text); width:280px; }
+  .land-hero.photo .hero-showcase .car-card{ color:var(--text); }
+  .land-hero.photo .hero-showcase .hero-badge{ left:-64px; top:-34px; z-index:5; color:var(--text); }
+  @keyframes heroFloat{ 0%,100%{ transform:translateY(0); } 50%{ transform:translateY(-10px); } }
+  .land-hero.photo .hero-photo img{ animation:heroZoom 18s ease-out both; transform-origin:60% 40%; }
+  @keyframes heroZoom{ from{ transform:scale(1.12); } to{ transform:scale(1); } }
+  @media (max-width:1100px){ .land-hero.photo .hero-showcase{ display:none !important; } }
+  @media (prefers-reduced-motion: reduce){ .land-hero.photo .hero-photo img, .land-hero.photo .hero-showcase{ animation:none; } }
   .land-hero.photo .land-hero-inner{ z-index:2; }
   .land-hero.photo .land-eyebrow{ background:rgba(255,255,255,.12); border-color:rgba(255,255,255,.28); color:#fff; box-shadow:none; backdrop-filter:blur(6px); }
   .land-hero.photo h1{ color:#fff; text-shadow:0 2px 24px rgba(0,0,0,.25); }
@@ -6001,8 +6012,8 @@ const revealObserver = new IntersectionObserver((entries)=>{
   entries.forEach(entry=>{ if(entry.isIntersecting){ entry.target.classList.add('visible'); revealObserver.unobserve(entry.target); } });
 }, {threshold:0.15});
 document.querySelectorAll('#screen-landing .reveal').forEach(el=> revealObserver.observe(el));
-// segurança: nunca deixar secções invisíveis (telemóveis lentos, capturas de ecrã, motores de busca)
-setTimeout(()=> document.querySelectorAll('#screen-landing .reveal:not(.visible)').forEach(el=> el.classList.add('visible')), 2500);
+// sem IntersectionObserver (navegadores muito antigos) mostra tudo logo, para nada ficar invisível
+if(!('IntersectionObserver' in window)) document.querySelectorAll('#screen-landing .reveal').forEach(el=> el.classList.add('visible'));
 
 // contadores animados
 function animateCounter(el){

@@ -2344,16 +2344,9 @@ window.smBook = (vid)=>{
 
 /* ---------- Roteiro de datas comemorativas: legendas que aparecem sozinhas na altura certa ---------- */
 // [início MM-DD, fim MM-DD (inclusive), ícone, título, texto]. Períodos que passam o fim do ano funcionam (ex: 12-27 → 01-03).
-const FESTIVE_SCHEDULE = [
-  ['12-27','01-03','🎉','Feliz e próspero Ano Novo!','Que o novo ano traga saúde, sucesso e muitas boas viagens.'],
-  ['02-01','02-03','🇲🇿','Dia dos Heróis Moçambicanos','Uma homenagem a quem construiu o nosso país.'],
-  ['04-05','04-07','💐','Dia da Mulher Moçambicana','Parabéns a todas as mulheres que movem Moçambique.'],
-  ['04-29','05-01','🛠️','Dia do Trabalhador','Obrigado a todos os que trabalham para levar o país mais longe.'],
-  ['06-22','06-25','🇲🇿','Viva a Independência!','Feliz Dia da Independência, Moçambique.'],
-  ['09-05','09-07','🇲🇿','Dia da Vitória','Celebramos a história de Moçambique.'],
-  ['09-23','09-25','🇲🇿','Dia das Forças Armadas','Uma homenagem a quem protege o país.'],
-  ['10-02','10-04','🕊️','Dia da Paz e Reconciliação','Que a paz nos acompanhe em cada viagem.'],
-];
+// roteiro desligado a pedido do dono da plataforma; para voltar a ligar, acrescente aqui as datas
+// formato: ['MM-DD início','MM-DD fim','ícone','Título','Texto'], ex: ['12-27','01-03','🎉','Feliz Ano Novo!','…']
+const FESTIVE_SCHEDULE = [];
 function currentFestive(d=new Date()){
   const md = `${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;
   const hit = FESTIVE_SCHEDULE.find(([a,b])=> a <= b ? (md >= a && md <= b) : (md >= a || md <= b));

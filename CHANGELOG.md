@@ -2,6 +2,8 @@
 
 ## Roteiro de mensagens comemorativas (Dezembro 2026)
 
+- **Desligado** a pedido: a lista de datas está vazia (o mecanismo fica pronto para voltar a usar).
+
 - Legendas de felicitação que aparecem **sozinhas** na altura certa, sem ser preciso mexer no site: por cima do título
   da página inicial e numa faixa no topo do ecrã de veículos (o cliente pode fechar; não volta a aparecer nesse período).
 - Roteiro: Ano Novo com o ano que começa (27 dez – 3 jan), Dia dos Heróis (3 fev), Dia da Mulher

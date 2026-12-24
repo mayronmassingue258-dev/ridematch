@@ -1,5 +1,13 @@
 # Changelog
 
+## Roteiro de mensagens comemorativas (Dezembro 2026)
+
+- Legendas de felicitação que aparecem **sozinhas** na altura certa, sem ser preciso mexer no site: por cima do título
+  da página inicial e numa faixa no topo do ecrã de veículos (o cliente pode fechar; não volta a aparecer nesse período).
+- Roteiro: Natal (15–26 dez), Ano Novo com o ano que começa (27 dez – 3 jan), Dia dos Heróis (3 fev), Dia da Mulher
+  Moçambicana (7 abr), Dia do Trabalhador (1 mai), Independência (25 jun), Dia da Vitória (7 set), Forças Armadas
+  (25 set) e Dia da Paz (4 out). Fora destas datas não aparece nada. Lista editável em `FESTIVE_SCHEDULE`.
+
 ## Página inicial com fotografia de fundo (Dezembro 2026)
 
 - Título da página inicial sobre uma fotografia real (cliente à janela de um carro): no computador a foto ocupa o lado

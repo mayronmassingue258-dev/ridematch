@@ -534,6 +534,22 @@
   .search-bar{ border-radius:14px; box-shadow:var(--shadow-sm); align-items:center; }
   .search-select{ min-width:170px; }
   #searchProvincia{ min-width:220px; }
+  /* roteiro de datas comemorativas */
+  .festive-caption{ display:inline-flex; align-items:center; gap:10px; margin-bottom:14px; padding:9px 16px 9px 10px; border-radius:100px;
+    background:linear-gradient(100deg, rgba(255,255,255,.18), rgba(255,255,255,.08)); border:1px solid rgba(255,255,255,.3); color:#fff;
+    font-size:14px; line-height:1.35; max-width:620px; backdrop-filter:blur(8px); animation:fadeUp .7s ease both, festiveGlow 3.2s ease-in-out 1s infinite; }
+  .festive-caption.hidden{ display:none; }
+  .festive-caption b{ color:#FFE08A; }
+  .fc-ico{ font-size:22px; flex-shrink:0; display:inline-block; animation:festiveBounce 2.4s ease-in-out infinite; }
+  @keyframes festiveGlow{ 0%,100%{ box-shadow:0 0 0 0 rgba(255,224,138,0); } 50%{ box-shadow:0 0 22px 2px rgba(255,224,138,.28); } }
+  @keyframes festiveBounce{ 0%,100%{ transform:translateY(0) rotate(0); } 50%{ transform:translateY(-3px) rotate(-6deg); } }
+  .festive-banner{ display:flex; align-items:center; gap:10px; padding:11px 14px; margin-bottom:16px; border-radius:14px; font-size:14px;
+    background:linear-gradient(100deg, #0E3FCC, #1B54F0 55%, #3E71FF); color:#fff; box-shadow:var(--shadow-sm); animation:fadeUp .6s ease both; }
+  .festive-banner b{ color:#FFE08A; }
+  .festive-banner span:nth-child(2){ flex:1; }
+  .festive-banner button{ background:rgba(255,255,255,.18); color:#fff; border:none; border-radius:50%; width:28px; height:28px; cursor:pointer; flex-shrink:0; }
+  @media (prefers-reduced-motion: reduce){ .festive-caption, .fc-ico, .festive-banner{ animation:none; } }
+
   /* página inicial: fotografia de fundo atrás do título */
   .land-nav{ background:var(--surface); border-bottom:1px solid var(--border); box-shadow:var(--shadow-sm); }
   .land-hero.photo{ background:#0A1430; color:#fff; min-height:min(100vh, 860px); }
@@ -894,6 +910,7 @@ tr:has(.row-menu[open]){ position:relative; z-index:31; }
     <div class="hero-shade"></div>
     
     <div class="land-hero-inner">
+      <div class="festive-caption hidden" id="festiveCaption"></div>
       <div class="land-eyebrow"><span class="live-dot"></span>A plataforma de aluguer de carros de Moçambique</div>
       <h1>Alugue o carro certo, <span class="hl">onde quer que vá</span> em Moçambique</h1>
       <p class="sub" data-billing-off="Encontre o carro certo em minutos, peça a reserva ao Dono e acompanhe tudo — do levantamento à devolução — num único lugar, com segurança e transparência.">Reserve em minutos, pague com M-Pesa, e-Mola ou cartão, e acompanhe tudo — do levantamento à devolução — num único lugar, com total segurança e transparência.</p>
@@ -2324,10 +2341,43 @@ window.smBook = (vid)=>{
   openBooking(vid, intent);
 };
 
+
+/* ---------- Roteiro de datas comemorativas: legendas que aparecem sozinhas na altura certa ---------- */
+// [início MM-DD, fim MM-DD (inclusive), ícone, título, texto]. Períodos que passam o fim do ano funcionam (ex: 12-27 → 01-03).
+const FESTIVE_SCHEDULE = [
+  ['12-15','12-26','🎄','Feliz Natal!','A RideMatch deseja-lhe boas festas em família e boas viagens.'],
+  ['12-27','01-03','🎉','Feliz e próspero Ano Novo!','Que o novo ano traga saúde, sucesso e muitas boas viagens.'],
+  ['02-01','02-03','🇲🇿','Dia dos Heróis Moçambicanos','Uma homenagem a quem construiu o nosso país.'],
+  ['04-05','04-07','💐','Dia da Mulher Moçambicana','Parabéns a todas as mulheres que movem Moçambique.'],
+  ['04-29','05-01','🛠️','Dia do Trabalhador','Obrigado a todos os que trabalham para levar o país mais longe.'],
+  ['06-22','06-25','🇲🇿','Viva a Independência!','Feliz Dia da Independência, Moçambique.'],
+  ['09-05','09-07','🇲🇿','Dia da Vitória','Celebramos a história de Moçambique.'],
+  ['09-23','09-25','🇲🇿','Dia das Forças Armadas','Uma homenagem a quem protege o país.'],
+  ['10-02','10-04','🕊️','Dia da Paz e Reconciliação','Que a paz nos acompanhe em cada viagem.'],
+];
+function currentFestive(d=new Date()){
+  const md = `${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;
+  const hit = FESTIVE_SCHEDULE.find(([a,b])=> a <= b ? (md >= a && md <= b) : (md >= a || md <= b));
+  if(!hit) return null;
+  const [a,, icon, title, text] = hit;
+  const year = (hit[0] === '12-27' && md >= '12-27') ? d.getFullYear()+1 : null;   // Ano Novo: mostra o ano que começa
+  return {key:`${a}-${d.getFullYear()}`, icon, title: year ? title.replace('Ano Novo!', `Ano Novo ${year}!`) : title, text};
+}
+(function(){
+  const f = currentFestive(), el = document.getElementById('festiveCaption');
+  if(f && el){ el.innerHTML = `<span class="fc-ico">${f.icon}</span><span><b>${esc(f.title)}</b> ${esc(f.text)}</span>`; el.classList.remove('hidden'); }
+})();
+function festiveBannerHtml(){
+  const f = currentFestive(); if(!f) return '';
+  try{ if(localStorage.getItem('rm_festive_closed') === f.key) return ''; }catch(e){}
+  return `<div class="festive-banner" id="festiveBanner"><span class="fc-ico">${f.icon}</span><span><b>${esc(f.title)}</b> ${esc(f.text)}</span>
+    <button type="button" aria-label="Fechar" onclick="try{localStorage.setItem('rm_festive_closed','${f.key}')}catch(e){}; this.parentElement.remove()">✕</button></div>`;
+}
 RENDERERS.browse = async (el)=>{
   const f = window.__vehicleFilters;
   const opts = await api('/api/vehicles/filters').catch(()=>({transmissoes:[],combustiveis:[],cores:[],cilindradas:[],lugares:[]}));
   el.innerHTML = `
+    ${festiveBannerHtml()}
     <div class="sectionhead"><div><h2>Veículos disponíveis</h2><p>Escolha um carro, veja a ficha completa, ou compare vários lado a lado.</p></div></div>
     <div class="search-bar">
       <select class="input search-select" id="searchProvincia">

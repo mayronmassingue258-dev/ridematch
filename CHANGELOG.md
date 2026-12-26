@@ -1,5 +1,24 @@
 # Changelog
 
+## Fase C — Faturas (Dezembro 2026)
+
+Sem gateway de pagamentos: as faturas dizem **para onde** pagar e o dinheiro vai diretamente para quem fatura.
+
+- **Dono → cliente:** em Reservas → Mais ⋯ → **Emitir fatura**. As linhas vêm preenchidas (dias de aluguer, desconto,
+  motorista, entrega e os extras do fecho no balcão) e podem ser editadas; a caução não entra. A fatura leva os
+  **dados de pagamento do Dono** (M-Pesa, e-Mola, banco), NUIT, IVA (sem / incluído / a acrescer, 16% por defeito)
+  e prazo. PDF profissional e botão para **enviar por WhatsApp** com o total e onde pagar.
+- **Novo ecrã "Faturas"** (em Mais): por receber, em atraso, pedidos de fatura dos clientes, filtros; **Recebi**
+  (M-Pesa, e-Mola, banco, numerário, POS) e **Anular** com motivo. Uma fatura paga não se anula; emitida não se edita.
+- **Cliente:** **Pedir fatura** (em nome da empresa, com NUIT) e **descarregar o PDF** em Minhas reservas.
+- **RideMatch → empresas:** recibo automático de cada carregamento de saldo confirmado; **faturas de mensalidade**
+  por escalão da frota, emitidas pelo Admin (só com a faturação ativa); a empresa paga nas contas da RideMatch,
+  regista a referência em "Já paguei" e o **Admin confirma** no extrato.
+- **Segurança:** números seguidos sem duplicados mesmo com pedidos simultâneos; a fatura guarda uma fotografia dos
+  dados (mudar o perfil não altera faturas antigas); só o responsável da conta muda os dados de pagamento; nenhuma
+  empresa ou cliente vê faturas de outros (testado). Nova permissão de equipa "faturas" (gestor de frota e operador
+  de reservas incluídos; motorista não).
+
 ## Roteiro de mensagens comemorativas (Dezembro 2026)
 
 - **Desligado** a pedido: a lista de datas está vazia (o mecanismo fica pronto para voltar a usar).

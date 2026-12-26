@@ -769,6 +769,20 @@ tr:has(.row-menu[open]){ position:relative; z-index:31; }
   border-radius:8px; font-size:12.5px; font-weight:600; background:var(--surface); color:var(--text); user-select:none; }
 .row-menu > summary::-webkit-details-marker{ display:none; }
 .row-menu[open] > summary{ background:var(--surface-2); }
+.inv-issuer{ background:var(--surface-2); border:1px solid var(--border); border-radius:10px; padding:10px 12px; font-size:14px; }
+.inv-line{ display:grid; grid-template-columns:minmax(0,1fr) 70px 110px 110px 34px; gap:8px; align-items:center; margin-bottom:6px; }
+.inv-line.head{ font-size:11.5px; color:var(--text-soft); font-weight:600; text-transform:uppercase; letter-spacing:.03em; margin-bottom:2px; }
+.inv-line .input{ padding:7px 9px; font-size:13.5px; }
+.inv-line .inv-amt{ text-align:right; font-size:13px; }
+.inv-totals{ margin:10px 0 4px auto; max-width:320px; display:grid; gap:4px; font-size:14px; }
+.inv-totals > div{ display:flex; justify-content:space-between; gap:12px; }
+.inv-totals .grand{ border-top:2px solid var(--text); padding-top:6px; font-size:16px; }
+@media (max-width:640px){
+  .inv-line{ grid-template-columns:1fr 1fr 34px; }
+  .inv-line > :first-child{ grid-column:1 / -1; }
+  .inv-line .inv-amt{ grid-column:1 / 3; text-align:left; }
+  .inv-line.head{ display:none; }
+}
 .row-menu-list{ position:absolute; right:0; top:calc(100% + 4px); z-index:30; background:var(--surface); border:1px solid var(--border);
   border-radius:12px; box-shadow:var(--shadow); padding:6px; display:flex; flex-direction:column; gap:2px; min-width:210px; }
 .row-menu-list .btn-mini{ width:100%; text-align:left; justify-content:flex-start; border:none !important; background:transparent !important; color:var(--text) !important; padding:8px 10px; }
@@ -1701,6 +1715,7 @@ const NAV = {
     ["maintenance","Manutenção", `<path d="M14.7 6.3a4 4 0 1 1-5.4 5.4L4 17v3h3l5.3-5.3a4 4 0 0 1 5.4-5.4z"/>`],
     ["fines","Multas", `<path d="M12 9v4M12 17h.01M10.3 3.9L2.7 17a1.6 1.6 0 0 0 1.4 2.4h15.8a1.6 1.6 0 0 0 1.4-2.4L13.7 3.9a1.6 1.6 0 0 0-2.8 0z"/>`],
     ["payments","Pagamentos", `<rect x="2" y="5" width="20" height="14" rx="2"/><path d="M2 10h20"/>`],
+    ["invoices","Faturas", `<path d="M6 2h9l5 5v15l-2.5-1.5L15 22l-2.5-1.5L10 22l-2.5-1.5L5 22V3a1 1 0 0 1 1-1z"/><path d="M9 9h6M9 13h6M9 17h3"/>`],
     ["messages","Mensagens", `<path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/>`],
     ["reviews","Avaliações", `<path d="M12 3l2.6 5.6 6 .8-4.4 4.2 1.1 6-5.3-3-5.3 3 1.1-6-4.4-4.2 6-.8z"/>`],
     ["location","Localização", `<path d="M12 21s7-6.5 7-12a7 7 0 1 0-14 0c0 5.5 7 12 7 12z"/><circle cx="12" cy="9" r="2.5"/>`],
@@ -1720,7 +1735,7 @@ const NAV = {
 // RideMatch Business: cada função da equipa só vê o que pode usar (o servidor volta a verificar tudo)
 const NAV_PERM = {dashboard:'dashboard', profitability:'finance.reports', assistant:'finance.reports', wallet:'finance.wallet', vehicles:'vehicles.view',
   bookings:'bookings.view', calendar:'calendar', maintenance:'maintenance', fines:'fines', payments:'bookings.manage',
-  messages:'messages', reviews:'reviews', location:'location.view', team:'members'};
+  messages:'messages', reviews:'reviews', location:'location.view', team:'members', invoices:'invoices'};
 function teamInfo(){ return (state.user && state.user.team) || null; }
 function can(perm){ const t = teamInfo(); return !t || (t.permissions||[]).includes(perm); }
 function isTeamMember(){ const t = teamInfo(); return !!(t && t.member); }
@@ -2750,6 +2765,8 @@ RENDERERS.mybookings = async (el)=>{
     ${b.status==='em_curso' ? `<button class="btn-mini solid-danger" onclick="openVehicleLocation(${b.vehicle_id})">${IC.live}Viagem em curso — ver localização</button>` : ''}
     ${b.status==='confirmada' ? `<button class="btn-mini" onclick="openVehicleLocation(${b.vehicle_id})">Localização</button>` : ''}
     ${['confirmada','em_curso','concluida'].includes(b.status) ? `<button class="btn-mini" onclick="openReceipt(${b.id})">Comprovativo</button>
+      ${b.invoice_id ? `<button class="btn-mini solid-primary" onclick="downloadInvoice(${b.invoice_id}, '${jsAttrEscape(b.invoice_number)}')">Fatura${b.invoice_status==='paga'?' (paga)':''}</button>`
+        : (b.invoice_requested_at ? '<span class="badge neutral">Fatura pedida ao Dono</span>' : `<button class="btn-mini" onclick="openInvoiceRequest(${b.id})">Pedir fatura</button>`)}
       <button class="btn-mini" onclick="openChat(${b.id}, '${jsAttrEscape(b.vehicle_name)}')">${IC.chat}Chat</button>` : ''}
     ${b.status==='concluida' && !b.has_review ? `<button class="btn-mini" onclick="openReviewModal(${b.id})">Avaliar</button>` : ''}
     ${b.status==='concluida' && b.has_review ? `<span class="badge neutral">Já avaliado</span>` : ''}
@@ -4248,12 +4265,13 @@ RENDERERS.bookings = async (el)=>{
   <td>${fmtPeriod(b.start_date, b.end_date)}${timeRange(b)}${b.delivery_requested?`<br><span class="badge warn" style="margin-top:4px;">${IC.truck}Entregar em: ${esc(b.delivery_address)}</span>`:''}${b.coupon_code?`<br><span class="badge ok" style="margin-top:4px;">Cupão ${esc(b.coupon_code)}</span>`:''}</td>
   <td>${b.with_driver? `Com motorista${b.driver_fee_amount>0?` <span style="color:var(--text-soft);font-size:12px;">(+MT ${money(b.driver_fee_amount)})</span>`:''}${driverCell(b)}` : `Sem motorista${b.driver_license_number?`<br><span class="mono" style="color:var(--text-soft);font-size:12px;">Carta: ${esc(b.driver_license_number)}</span>`:''}`}</td>
   <td class="nowrap"><b>MT ${money(b.total_price-b.discount_amount+b.delivery_fee+(b.driver_fee_amount||0))}</b><br><span style="font-size:11.5px;color:var(--text-soft);">+ caução MT ${money(b.deposit_amount)}</span></td>
-  <td>${badge(b.status)}${b.payment_in_review?'<br><span class="badge warn" style="margin-top:4px;">Pagamento em verificação</span>':''}${b.status==='pendente' && (b.owner_decision==='aguarda' || !billingOn())?'<br><span class="badge warn" style="margin-top:4px;">Aguarda a sua confirmação</span>':''}${billingOn() && b.status==='pendente' && b.owner_decision==='aceite'?'<br><span class="badge ok" style="margin-top:4px;">Aceite — aguarda pagamento</span>':''}${b.trip_started_at?`<br><span style="font-size:11px;color:var(--text-soft);">Iniciada ${esc(fmtDateTime(b.trip_started_at))}</span>`:''}${b.trip_ended_at?`<br><span style="font-size:11px;color:var(--text-soft);">Concluída ${esc(fmtDateTime(b.trip_ended_at))}</span>`:''}</td>
+  <td>${badge(b.status)}${b.invoice_id ? `<br><span class="badge ${b.invoice_status==='paga'?'ok':'neutral'}" style="margin-top:4px;">${b.invoice_status==='paga'?'Fatura paga':'Faturada'}</span>` : (b.invoice_requested_at && !isAdmin ? '<br><span class="badge warn" style="margin-top:4px;">Cliente pediu fatura</span>' : '')}${b.payment_in_review?'<br><span class="badge warn" style="margin-top:4px;">Pagamento em verificação</span>':''}${b.status==='pendente' && (b.owner_decision==='aguarda' || !billingOn())?'<br><span class="badge warn" style="margin-top:4px;">Aguarda a sua confirmação</span>':''}${billingOn() && b.status==='pendente' && b.owner_decision==='aceite'?'<br><span class="badge ok" style="margin-top:4px;">Aceite — aguarda pagamento</span>':''}${b.trip_started_at?`<br><span style="font-size:11px;color:var(--text-soft);">Iniciada ${esc(fmtDateTime(b.trip_started_at))}</span>`:''}${b.trip_ended_at?`<br><span style="font-size:11px;color:var(--text-soft);">Concluída ${esc(fmtDateTime(b.trip_ended_at))}</span>`:''}</td>
   <td class="row-actions">
     ${manage && b.status==='pendente' && (b.owner_decision==='aguarda' || !billingOn()) ? `<button class="btn-mini solid-ok" onclick="decideBooking(${b.id}, 'aceite')">${IC.check}${billingOn() ? 'Aceitar' : 'Confirmar'}</button>
       <button class="btn-mini danger" onclick="decideBooking(${b.id}, 'recusado')">Recusar</button>` : ''}
     ${manage && !isAdmin && b.status==='confirmada' ? `<button class="btn-mini solid-primary" onclick="openCheckout(${b.id})">${IC.key||''}Entregar carro</button>` : ''}
     ${manage && !isAdmin && b.status==='em_curso' ? `<button class="btn-mini solid-primary" onclick="openCheckin(${b.id})">Receber carro</button>` : ''}
+    ${!isAdmin && can('invoices') && b.invoice_requested_at && !b.invoice_id && ['confirmada','em_curso','concluida'].includes(b.status) ? `<button class="btn-mini solid-primary" onclick="openInvoiceForm(${b.id})">Emitir fatura</button>` : ''}
     ${b.customer_phone && ['pendente','confirmada','em_curso','concluida'].includes(b.status) ? waBtn(b.customer_phone, ownerWaText(b)) : ''}
     ${driver ? `    ${b.status==='confirmada' ? `<button class="btn-mini solid-ok" onclick="changeBookingStatus(${b.id}, 'em_curso')">${IC.play}Iniciar viagem</button>` : ''}
     ${['confirmada','em_curso','concluida'].includes(b.status) ? `<button class="btn-mini" onclick="openInspections(${b.id}, true)">Inspeção</button>` : ''}
@@ -4267,6 +4285,7 @@ RENDERERS.bookings = async (el)=>{
     ${manage && b.status==='confirmada' && String(b.start_date).slice(0,10) <= todayIso ? `<button class="btn-mini danger" onclick="markNoShow(${b.id})">Não compareceu</button>` : ''}
     ${manage && ['pendente','confirmada'].includes(b.status) ? `<button class="btn-mini danger" onclick="openCancelBooking(${b.id}, ${b.status==='confirmada'})">Cancelar</button>` : ''}
     ${manage && b.status==='concluida' && b.deposit_status==='pendente' ? `<button class="btn-mini" onclick="openDepositModal(${b.id}, ${b.deposit_amount})">Caução</button>` : ''}
+    ${!isAdmin && can('invoices') && ['confirmada','em_curso','concluida'].includes(b.status) ? (b.invoice_id ? `<button class="btn-mini" onclick="downloadInvoice(${b.invoice_id}, '${jsAttrEscape(b.invoice_number)}')">Fatura ${esc(b.invoice_number)}</button>` : (b.invoice_requested_at ? '' : `<button class="btn-mini" onclick="openInvoiceForm(${b.id})">Emitir fatura</button>`)) : ''}
     ${!driver && b.status!=='pendente' ? `<button class="btn-mini" onclick="openReceipt(${b.id})">Comprovativo</button>` : ''}
     ${b.status!=='cancelada' ? `<button class="btn-mini" onclick="openContract(${b.id})">Contrato</button>` : ''}
     ${!isAdmin && !driver ? `<button class="btn-mini" onclick="openCustomerRep(${b.user_id})">Historial do cliente</button>` : ''}
@@ -5085,10 +5104,12 @@ RENDERERS.billing = async (el)=>{
     <div class="card"><h3 class="card-title">Histórico de alterações</h3>${b.history.length ? b.history.map(h=>`<div class="maint-row"><span>${esc(h.detail)} · ${esc(h.name||'')}</span><span class="sub" style="margin:0;">${esc(fmtDateTime(h.created_at))}</span></div>`).join('') : '<p class="sub">Sem alterações registadas.</p>'}</div>
     <div id="plansAdmin"><div class="empty">A carregar os planos…</div></div>
     <div id="creditAdmin"></div>
+    <div id="invoicesAdmin"></div>
     <div id="aiAdmin"></div>
     <p class="sub">Comissão geral (quando nem o Dono nem o plano têm uma própria): ${b.default_commission_rate}%. Todas as comissões são <b>estimativas</b> enquanto a faturação não estiver ativa.</p>`;
   renderPlansAdmin(el.querySelector('#plansAdmin'));
   renderCreditAdmin(el.querySelector('#creditAdmin'));
+  renderInvoicesAdmin(el.querySelector('#invoicesAdmin'));
   api('/api/admin/ai').then(a=>{ el.querySelector('#aiAdmin').innerHTML = `<div class="card"><h3 class="card-title">RideMatch AI: <span class="badge ${a.enabled?'ok':'neutral'}">${a.enabled ? esc(a.label)+' · '+esc(a.model) : 'Desligada'}</span></h3>
     <p class="sub">${a.enabled ? 'Configurada no servidor (variáveis de ambiente). Sem chave, o assistente responde com os indicadores calculados pelo sistema.' : 'Para ligar, defina GEMINI_API_KEY (ou ANTHROPIC_API_KEY) nas variáveis de ambiente do Render. A plataforma funciona normalmente sem IA.'}</p>
     ${a.enabled ? `<div style="display:flex; gap:10px; align-items:center; flex-wrap:wrap; margin-bottom:10px;"><button class="btn-ghost" id="aiTestBtn">Testar ligação</button><span id="aiTestOut" class="sub" style="margin:0;"></span></div>` : ''}
@@ -5389,6 +5410,245 @@ window.ownerCreditModal = async (oid, name)=>{
     try{ await api(`/api/admin/owners/${oid}/credit`, {method:'POST', body:JSON.stringify({kind:b.querySelector('#oc_kind').value, amount:b.querySelector('#oc_amount').value, note:b.querySelector('#oc_note').value})});
       b.remove(); toast('Movimento lançado.'); ownerCreditModal(oid, name); }
     catch(err){ showFormError(errBox, err, {amount:'oc_amount', note:'oc_note', kind:'oc_kind'}, b); } };
+};
+
+/* ---------- Fase C: faturas ---------- */
+const INV_STATUS = {emitida:['warn','Por pagar'], pagamento_declarado:['warn','Pagamento por confirmar'], paga:['ok','Paga'], anulada:['neutral','Anulada']};
+const INV_PAY = {mpesa:'M-Pesa', emola:'e-Mola', transferencia:'Transferência bancária', numerario:'Numerário', cartao:'Cartão (POS)'};
+function invBadge(i){ const [t,l] = INV_STATUS[i.status]||['neutral',i.status];
+  return `<span class="badge ${i.overdue?'danger':t}">${i.overdue?'Em atraso':l}</span>`; }
+function invFile(i){ return `${(i.title||'fatura').toLowerCase()}_${String(i.number).replace(/\s/g,'_').replace(/\//g,'-')}.pdf`; }
+window.downloadInvoice = (id, number, title='Fatura')=> downloadFile(`/api/invoices/${id}/pdf`, invFile({id, number, title}));
+function phoneFrom(contact){ const p = String(contact||'').split('·')[0].trim(); return /^\+?[\d ]{8,}$/.test(p) ? p : ''; }
+function invWaText(name, number, total, pay){
+  const ways = [pay.mpesa_number && `M-Pesa ${pay.mpesa_number}${pay.mpesa_name?' ('+pay.mpesa_name+')':''}`, pay.emola_number && `e-Mola ${pay.emola_number}${pay.emola_name?' ('+pay.emola_name+')':''}`,
+    (pay.bank_nib||pay.bank_account) && `${pay.bank_name||'Banco'} ${pay.bank_nib?'NIB '+pay.bank_nib:'conta '+pay.bank_account}${pay.bank_holder?' ('+pay.bank_holder+')':''}`].filter(Boolean);
+  return `Olá ${String(name||'').split(' ')[0]}, segue a fatura ${number} do seu aluguer: total MT ${money(total)}.` +
+    (ways.length ? ` Pode pagar por ${ways.join(' ou ')}, indicando a referência ${number}.` : '') + ' Obrigado!';
+}
+
+/* Dono: dados de faturação (pagamentos, IVA, prazo) */
+window.openBillingProfile = async (after)=>{
+  let d; try{ d = await api('/api/owner/billing-profile'); }catch(err){ toast(err.message, true); return; }
+  const p = d.profile, pay = p.payment, ro = d.can_edit ? '' : 'disabled';
+  const inp = (id, label, val, ph='', extra='')=> `<div><label class="field-label">${label}</label><input class="input" id="${id}" value="${esc(val||'')}" placeholder="${esc(ph)}" ${ro} ${extra}></div>`;
+  const b = modalShell(`<h3>Dados de faturação</h3>
+    <p class="sub" style="margin-top:0;">Aparecem em todas as faturas que emitir. O cliente paga <b>diretamente a si</b> — a RideMatch não toca no dinheiro.</p>
+    <div class="inv-issuer"><b>${esc(d.issuer.name)}</b>${d.issuer.nuit?` · NUIT ${esc(d.issuer.nuit)}`:' · <span style="color:var(--danger)">sem NUIT</span>'}<br><span class="sub" style="margin:0;">Nome e NUIT vêm de Perfil / Cadastro.</span></div>
+    ${d.can_edit ? '' : '<div class="card notice" style="margin:10px 0;">Só o responsável da conta pode mudar os dados de pagamento.</div>'}
+    <div class="error hidden" id="bp_error"></div>
+    <h4 style="margin:12px 0 4px;">Onde o cliente paga</h4>
+    <div class="form-row2">${inp('bp_mpn','M-Pesa — número',pay.mpesa_number,'84 000 0000','inputmode="tel"')}${inp('bp_mpt','M-Pesa — nome do titular',pay.mpesa_name)}
+      ${inp('bp_emn','e-Mola — número',pay.emola_number,'86 000 0000','inputmode="tel"')}${inp('bp_emt','e-Mola — nome do titular',pay.emola_name)}
+      ${inp('bp_bn','Banco',pay.bank_name,'ex: BCI, Millennium bim')}${inp('bp_ba','Nº de conta',pay.bank_account)}
+      ${inp('bp_nib','NIB',pay.bank_nib,'21 dígitos')}${inp('bp_bh','Titular da conta',pay.bank_holder)}</div>
+    <h4 style="margin:14px 0 4px;">Regras das faturas</h4>
+    <div class="form-row2"><div><label class="field-label">IVA</label><select class="input" id="bp_vat" ${ro}>${Object.entries(d.vat_modes).map(([k,l])=>`<option value="${k}" ${p.vat_mode===k?'selected':''}>${l}</option>`).join('')}</select></div>
+      ${inp('bp_rate','Taxa de IVA (%)',p.vat_rate,'16','type="number" min="0" max="30" step="0.01"')}
+      ${inp('bp_due','Prazo de pagamento (dias)',p.due_days,'0 = no próprio dia','type="number" min="0" max="90"')}
+      ${inp('bp_addr','Morada na fatura (opcional)',p.address,'ex: Av. 24 de Julho, 100, Maputo')}</div>
+    <label class="field-label">Nota no fim das faturas <span>(opcional)</span></label><textarea class="input" id="bp_note" rows="2" maxlength="300" ${ro} placeholder="ex: Obrigado pela preferência. Caução devolvida na entrega do carro.">${esc(p.note||'')}</textarea>
+    <div style="display:flex; gap:10px; margin-top:16px;"><button class="btn-ghost" style="flex:1" data-close>Fechar</button>${d.can_edit?'<button class="btn-primary" style="flex:1" id="bp_save">Guardar</button>':''}</div>`, true);
+  const rateBox = b.querySelector('#bp_rate').closest('div');
+  const syncVat = ()=> rateBox.style.display = b.querySelector('#bp_vat').value==='sem' ? 'none' : '';
+  b.querySelector('#bp_vat').onchange = syncVat; syncVat();
+  const save = b.querySelector('#bp_save');
+  if(save) save.onclick = async ()=>{ const v = id=> b.querySelector('#'+id).value.trim(), errBox = b.querySelector('#bp_error'); errBox.classList.add('hidden');
+    save.disabled = true;
+    try{ await api('/api/owner/billing-profile', {method:'PUT', body:JSON.stringify({vat_mode:v('bp_vat'), vat_rate:v('bp_rate')||16, due_days:v('bp_due')||0, address:v('bp_addr'), note:v('bp_note'),
+        payment:{mpesa_number:v('bp_mpn'), mpesa_name:v('bp_mpt'), emola_number:v('bp_emn'), emola_name:v('bp_emt'), bank_name:v('bp_bn'), bank_account:v('bp_ba'), bank_nib:v('bp_nib'), bank_holder:v('bp_bh')}})});
+      b.remove(); toast('Dados de faturação guardados.'); if(after) after(); }
+    catch(err){ showFormError(errBox, err, {mpesa_number:'bp_mpn', emola_number:'bp_emn', bank_nib:'bp_nib', vat_rate:'bp_rate', due_days:'bp_due', vat_mode:'bp_vat'}, b); }
+    finally{ save.disabled = false; } };
+};
+
+function invTotals(lines, mode, rate){
+  const gross = Math.round(lines.reduce((s,l)=> s + (+l.qty||0)*(+l.unit_price||0), 0)*100)/100;
+  const r = (mode==='incluido'||mode==='acrescer') ? (+rate||0) : 0;
+  if(!r) return {subtotal:gross, vat:0, total:gross};
+  if(mode==='incluido'){ const vat = Math.round((gross - gross/(1+r/100))*100)/100; return {subtotal:Math.round((gross-vat)*100)/100, vat, total:gross}; }
+  const vat = Math.round(gross*r)/100; return {subtotal:gross, vat, total:Math.round((gross+vat)*100)/100};
+}
+
+/* Dono: emitir a fatura de uma reserva (linhas sugeridas e editáveis) */
+window.openInvoiceForm = async (bid)=>{
+  let d; try{ d = await api(`/api/bookings/${bid}/invoice-draft`); }catch(err){ toast(err.message, true); return; }
+  if(d.existing){ downloadInvoice(d.existing.id, d.existing.number); return; }
+  if(!d.allowed){ toast('Só se fatura uma reserva confirmada, em curso ou concluída.', true); return; }
+  let lines = d.lines.map(l=>({...l}));
+  const p = d.profile;
+  const b = modalShell(`<h3>Emitir fatura · reserva RM-${String(bid).padStart(6,'0')}</h3>
+    ${d.has_payment ? '' : `<div class="card notice" style="margin:0 0 10px;"><b>Ainda não indicou onde o cliente lhe paga.</b> Sem isso a fatura sai sem M-Pesa/e-Mola/banco. <button class="btn-mini" id="if_prof">Adicionar dados de pagamento</button></div>`}
+    ${d.requested ? '<div class="badge warn" style="margin-bottom:8px;">O cliente pediu esta fatura</div>' : ''}
+    <div class="error hidden" id="if_error"></div>
+    <div class="form-row2"><div><label class="field-label">Cliente (nome na fatura)</label><input class="input" id="if_name" maxlength="120" value="${esc(d.customer.name||'')}"></div>
+      <div><label class="field-label">NUIT do cliente <span>(opcional)</span></label><input class="input" id="if_nuit" inputmode="numeric" maxlength="9" value="${esc(d.customer.nuit||'')}" placeholder="9 dígitos"></div></div>
+    <label class="field-label">Morada do cliente <span>(opcional)</span></label><input class="input" id="if_addr" maxlength="160" value="${esc(d.customer.address||'')}">
+    <h4 style="margin:14px 0 6px;">Linhas</h4>
+    <div class="inv-lines" id="if_lines"></div>
+    <button class="btn-mini" id="if_add" type="button">+ Linha</button>
+    <div class="inv-totals" id="if_tot"></div>
+    ${d.deposit_note ? '<p class="sub" style="margin:4px 0 0;">A caução não entra na fatura (devolve-se no fim ou cobre os extras, que já aparecem como linhas).</p>' : ''}
+    <label class="field-label">Observações <span>(opcional)</span></label><input class="input" id="if_notes" maxlength="300" placeholder="ex: Pagamento em 2 prestações">
+    <div style="display:flex; gap:10px; margin-top:16px;"><button class="btn-ghost" style="flex:1" data-close>Cancelar</button><button class="btn-primary" style="flex:1" id="if_ok">Emitir fatura</button></div>
+    <p class="sub" style="margin:8px 0 0; font-size:12px;">Depois de emitida, a fatura não se altera: se houver um erro, anula-se e emite-se outra.</p>`, true);
+  const box = b.querySelector('#if_lines'), tot = b.querySelector('#if_tot');
+  const draw = ()=>{
+    box.innerHTML = `<div class="inv-line head"><span>Descrição</span><span>Qtd.</span><span>Preço (MT)</span><span>Valor</span><span></span></div>` + lines.map((l,i)=>`<div class="inv-line">
+      <input class="input" data-i="${i}" data-k="description" value="${esc(l.description)}" maxlength="160" aria-label="Descrição">
+      <input class="input" data-i="${i}" data-k="qty" type="number" step="0.01" min="0" value="${l.qty}" aria-label="Quantidade">
+      <input class="input" data-i="${i}" data-k="unit_price" type="number" step="0.01" value="${l.unit_price}" aria-label="Preço unitário">
+      <span class="mono inv-amt">MT ${money((+l.qty||0)*(+l.unit_price||0))}</span>
+      <button class="btn-mini danger" type="button" data-del="${i}" title="Remover linha" ${lines.length<2?'disabled':''}>✕</button></div>`).join('');
+    showTot();
+  };
+  const showTot = ()=>{ const t = invTotals(lines, p.vat_mode, p.vat_rate);
+    box.querySelectorAll('.inv-amt').forEach((s,i)=> s.textContent = 'MT ' + money((+lines[i].qty||0)*(+lines[i].unit_price||0)));
+    tot.innerHTML = (t.vat ? `<div><span>Subtotal (sem IVA)</span><b class="mono">MT ${money(t.subtotal)}</b></div><div><span>IVA ${String(p.vat_rate).replace('.',',')}%${p.vat_mode==='incluido'?' (incluído)':''}</span><b class="mono">MT ${money(t.vat)}</b></div>` : '')
+      + `<div class="grand"><span>Total</span><b class="mono">MT ${money(t.total)}</b></div>` + (p.vat_mode==='sem' ? '<div class="sub" style="margin:0;">Sem IVA · muda em Dados de faturação</div>' : ''); };
+  box.addEventListener('input', e=>{ const i = e.target.dataset.i; if(i===undefined) return; lines[i][e.target.dataset.k] = e.target.value; showTot(); });
+  box.addEventListener('click', e=>{ const i = e.target.dataset.del; if(i===undefined) return; lines.splice(+i,1); draw(); });
+  b.querySelector('#if_add').onclick = ()=>{ lines.push({description:'', qty:1, unit_price:0}); draw(); box.querySelector(`[data-i="${lines.length-1}"][data-k="description"]`).focus(); };
+  const prof = b.querySelector('#if_prof'); if(prof) prof.onclick = ()=>{ b.remove(); openBillingProfile(()=> openInvoiceForm(bid)); };
+  draw();
+  b.querySelector('#if_ok').onclick = async ()=>{
+    const errBox = b.querySelector('#if_error'); errBox.classList.add('hidden');
+    const v = id=> b.querySelector('#'+id).value.trim();
+    if(firstError([[v('if_name').length>=2 ? null : 'Indique o nome do cliente.', 'if_name'], [!v('if_nuit') || /^\d{9}$/.test(v('if_nuit')) ? null : 'O NUIT tem 9 dígitos.', 'if_nuit'],
+      [lines.every(l=> String(l.description).trim().length>=2) ? null : 'Escreva a descrição de todas as linhas.', 'if_lines'], [invTotals(lines,p.vat_mode,p.vat_rate).total>0 ? null : 'O total tem de ser maior que zero.', 'if_lines']], errBox, b)) return;
+    const ok = b.querySelector('#if_ok'); ok.disabled = true;
+    try{
+      const r = await api(`/api/bookings/${bid}/invoice`, {method:'POST', body:JSON.stringify({customer:{name:v('if_name'), nuit:v('if_nuit'), address:v('if_addr')}, lines, notes:v('if_notes')})});
+      b.remove();
+      const phone = phoneFrom(d.customer.contact);
+      const done = modalShell(`<div class="pay-success"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><path d="M8 12l3 3 5-6"/></svg>
+        <h3>Fatura ${esc(r.number)} emitida</h3><p class="sub">Total MT ${money(r.total)}. O cliente já a pode descarregar na conta dele${phone?'; também lha pode enviar por WhatsApp':''}.</p>
+        <div style="display:flex; gap:10px; flex-wrap:wrap; justify-content:center; margin-top:14px;"><button class="btn-primary" id="dn_pdf">Descarregar PDF</button>
+        ${phone ? waBtn(phone, invWaText(v('if_name'), r.number, r.total, p.payment), 'Enviar por WhatsApp') : ''}<button class="btn-ghost" data-close>Fechar</button></div></div>`);
+      done.querySelector('#dn_pdf').onclick = ()=> downloadInvoice(r.id, r.number);
+      if(['bookings','invoices'].includes(state.view)) setView(state.view);
+    }catch(err){ showFormError(errBox, err, {customer_name:'if_name', customer_nuit:'if_nuit', lines:'if_lines'}, b); }
+    finally{ ok.disabled = false; }
+  };
+};
+
+window.markInvoicePaid = (id, number, total)=>{
+  const b = modalShell(`<h3>Pagamento recebido · ${esc(number)}</h3><p class="sub" style="margin-top:0;">Confirme só depois de ver o dinheiro (SMS do M-Pesa, extrato…). MT ${money(total)}.</p>
+    <div class="error hidden" id="mp_error"></div>
+    <div class="form-row2"><div><label class="field-label">Como recebeu</label><select class="input" id="mp_m">${Object.entries(INV_PAY).map(([k,l])=>`<option value="${k}">${l}</option>`).join('')}</select></div>
+      <div><label class="field-label">Referência <span>(opcional)</span></label><input class="input" id="mp_ref" maxlength="60" placeholder="ex: código do SMS"></div></div>
+    <div style="display:flex; gap:10px; margin-top:16px;"><button class="btn-ghost" style="flex:1" data-close>Voltar</button><button class="btn-primary" style="flex:1" id="mp_ok">Marcar como paga</button></div>`);
+  b.querySelector('#mp_ok').onclick = async ()=>{ try{ await api(`/api/invoices/${id}/pay`, {method:'POST', body:JSON.stringify({method:b.querySelector('#mp_m').value, reference:b.querySelector('#mp_ref').value})});
+      b.remove(); toast(`${number} marcada como paga.`); setView(state.view); }
+    catch(err){ showFormError(b.querySelector('#mp_error'), err, {method:'mp_m'}, b); } };
+};
+window.cancelInvoice = async (id, number)=>{
+  const reason = prompt(`Anular a ${number}? Indique o motivo (ex: valor errado — vou emitir outra):`, '');
+  if(!reason) return;
+  try{ await api(`/api/invoices/${id}/cancel`, {method:'POST', body:JSON.stringify({reason})}); toast(`${number} anulada.`); setView(state.view); }
+  catch(err){ toast(err.message, true); }
+};
+
+/* Dono: ecrã Faturas */
+RENDERERS.invoices = async (el)=>{
+  const flt = window.__invFilter || '';
+  const [d, rm] = await Promise.all([api('/api/owner/invoices' + (flt?`?status=${flt}`:'')), api('/api/owner/ridematch-invoices').catch(()=>({invoices:[]}))]);
+  const rows = d.invoices;
+  el.innerHTML = `<div class="sectionhead"><div><h2>Faturas</h2><p>Fature aos seus clientes com os <b>seus</b> dados de pagamento. O cliente paga-lhe diretamente; aqui marca o que já recebeu.</p></div>
+      <button class="btn-ghost" onclick="openBillingProfile(()=>setView('invoices'))">Dados de faturação</button></div>
+    ${d.has_payment ? '' : `<div class="card notice"><b>Falta indicar onde os clientes lhe pagam</b> (M-Pesa, e-Mola ou banco) — aparece em todas as faturas. <button class="btn-mini solid-primary" onclick="openBillingProfile(()=>setView('invoices'))">Adicionar agora</button></div>`}
+    <div class="kpis"><div class="kpi blue"><b>MT ${money(d.to_receive)}</b><span>Por receber</span></div><div class="kpi"><b>${d.open_count}</b><span>Faturas em aberto</span></div>
+      <div class="kpi ${d.overdue_count?'danger':''}"><b>${d.overdue_count}</b><span>Em atraso</span></div><div class="kpi"><b>${d.requested.length}</b><span>Pedidos de fatura</span></div></div>
+    ${d.requested.length ? `<div class="card"><h3 class="card-title">Clientes à espera da fatura</h3>${d.requested.map(r=>`<div class="maint-row"><div><b>${esc(r.customer_name)}</b> · ${esc(r.vehicle_name)} · RM-${String(r.id).padStart(6,'0')}${r.invoice_name?`<div class="sub" style="margin:0;">Em nome de ${esc(r.invoice_name)}</div>`:''}</div>
+      <button class="btn-mini solid-primary" onclick="openInvoiceForm(${r.id})">Emitir fatura</button></div>`).join('')}</div>` : ''}
+    <div class="bk-filters"><div class="chip-row">${[['','Todas'],['emitida','Por pagar'],['paga','Pagas'],['anulada','Anuladas']].map(([k,l])=>`<button class="chip-btn${flt===k?' active':''}" onclick="window.__invFilter='${k}'; setView('invoices')">${l}</button>`).join('')}</div></div>
+    <div class="card">${rows.length ? `<table class="rt"><thead><tr><th>Nº</th><th>Cliente</th><th>Data</th><th>Total</th><th>Estado</th><th></th></tr></thead><tbody>
+      ${rows.map(i=>`<tr><td class="mono"><b>${esc(i.number)}</b>${i.vehicle_name?`<br><span class="sub" style="margin:0;">${esc(i.vehicle_name)}</span>`:''}</td><td>${esc(i.customer_name)}${i.customer_nuit?`<br><span class="sub" style="margin:0;">NUIT ${esc(i.customer_nuit)}</span>`:''}</td>
+        <td>${esc(fmtDayPt(i.issue_date))}${i.due_date && i.status==='emitida'?`<br><span class="sub" style="margin:0;">pagar até ${esc(fmtDayPt(i.due_date))}</span>`:''}</td><td class="mono"><b>MT ${money(i.total)}</b></td>
+        <td>${invBadge(i)}${i.status==='paga'?`<br><span class="sub" style="margin:0;">${esc(INV_PAY[i.paid_method]||'')}</span>`:''}${i.status==='anulada'&&i.cancel_reason?`<br><span class="sub" style="margin:0;">${esc(i.cancel_reason)}</span>`:''}</td>
+        <td class="row-actions"><button class="btn-mini" onclick="downloadInvoice(${i.id}, '${jsAttrEscape(i.number)}')">PDF</button>
+          ${i.status==='emitida' ? `<button class="btn-mini solid-ok" onclick="markInvoicePaid(${i.id}, '${jsAttrEscape(i.number)}', ${i.total})">Recebi</button>
+          <button class="btn-mini danger" onclick="cancelInvoice(${i.id}, '${jsAttrEscape(i.number)}')">Anular</button>` : ''}</td></tr>`).join('')}</tbody></table>`
+      : `<div class="empty-cta"><b>${flt ? 'Nenhuma fatura com este filtro' : 'Ainda não emitiu faturas'}</b><p>Em <b>Reservas</b>, abra <b>Mais ⋯ → Emitir fatura</b> numa reserva confirmada. As linhas (dias, motorista, entrega, extras) vêm preenchidas.</p>
+        <button class="btn-primary" onclick="setView('bookings')">Ir para Reservas</button></div>`}</div>
+    ${rm.invoices.length ? `<div class="card"><h3 class="card-title">Da RideMatch</h3><p class="sub" style="margin-top:0;">Mensalidades do plano e recibos dos carregamentos de saldo. Pague nas contas da RideMatch e registe aqui a referência.</p>
+      <table class="rt"><thead><tr><th>Nº</th><th>Descrição</th><th>Total</th><th>Estado</th><th></th></tr></thead><tbody>
+      ${rm.invoices.map(i=>`<tr><td class="mono"><b>${esc(i.number)}</b><br><span class="sub" style="margin:0;">${esc(fmtDayPt(i.issue_date))}</span></td><td>${esc(i.kind_label)}${i.period?` · ${esc(i.period)}`:''}</td>
+        <td class="mono"><b>MT ${money(i.total)}</b></td><td>${invBadge(i)}${i.status==='pagamento_declarado'?`<br><span class="sub" style="margin:0;">ref. ${esc(i.declared_reference)}</span>`:''}</td>
+        <td class="row-actions"><button class="btn-mini" onclick="downloadInvoice(${i.id}, '${jsAttrEscape(i.number)}', '${i.title}')">PDF</button>
+        ${i.status==='emitida' && rm.can_declare ? `<button class="btn-mini solid-primary" onclick="declareInvoicePayment(${i.id}, '${jsAttrEscape(i.number)}', ${i.total})">Já paguei</button>` : ''}</td></tr>`).join('')}</tbody></table></div>` : ''}`;
+  window.__rmPay = rm.payment_details || {};
+};
+window.declareInvoicePayment = (id, number, total)=>{
+  const pd = window.__rmPay || {};
+  const b = modalShell(`<h3>Pagar ${esc(number)} · MT ${money(total)}</h3>
+    <p class="sub" style="margin-top:0;">1) Transfira para uma destas contas da RideMatch. 2) Indique a referência da transação. 3) A RideMatch confirma no extrato.</p>
+    <div class="pay-box">${paymentDetailsHtml(pd)}</div><div class="error hidden" id="dp_error"></div>
+    <div class="form-row2"><div><label class="field-label">Como pagou</label><select class="input" id="dp_m"><option value="mpesa">M-Pesa</option><option value="emola">e-Mola</option><option value="transferencia">Transferência bancária</option></select></div>
+      <div><label class="field-label">Referência</label><input class="input" id="dp_ref" maxlength="40" placeholder="ex: código do SMS"></div></div>
+    <div style="display:flex; gap:10px; margin-top:16px;"><button class="btn-ghost" style="flex:1" data-close>Voltar</button><button class="btn-primary" style="flex:1" id="dp_ok">Registar pagamento</button></div>`);
+  b.querySelector('#dp_ok').onclick = async ()=>{ try{ await api(`/api/invoices/${id}/declare`, {method:'POST', body:JSON.stringify({method:b.querySelector('#dp_m').value, reference:b.querySelector('#dp_ref').value})});
+      b.remove(); toast('Pagamento registado. A RideMatch confirma no extrato.'); setView('invoices'); }
+    catch(err){ showFormError(b.querySelector('#dp_error'), err, {method:'dp_m', reference:'dp_ref'}, b); } };
+};
+
+/* Cliente: pedir a fatura de uma reserva */
+window.openInvoiceRequest = (bid)=>{
+  const b = modalShell(`<h3>Pedir fatura</h3><p class="sub" style="margin-top:0;">O Dono recebe o pedido e emite a fatura, com os dados de pagamento dele. Fica disponível aqui em Minhas reservas.</p>
+    <div class="error hidden" id="ir_error"></div>
+    <label class="field-label">Em nome de <span>(opcional — ex: a sua empresa)</span></label><input class="input" id="ir_name" maxlength="120" placeholder="${esc(state.user.name)}">
+    <label class="field-label">NUIT <span>(opcional)</span></label><input class="input" id="ir_nuit" inputmode="numeric" maxlength="9" placeholder="9 dígitos">
+    <label class="field-label">Morada <span>(opcional)</span></label><input class="input" id="ir_addr" maxlength="160">
+    <div style="display:flex; gap:10px; margin-top:16px;"><button class="btn-ghost" style="flex:1" data-close>Voltar</button><button class="btn-primary" style="flex:1" id="ir_ok">Pedir fatura</button></div>`);
+  b.querySelector('#ir_ok').onclick = async ()=>{ const v = id=> b.querySelector('#'+id).value.trim(), errBox = b.querySelector('#ir_error');
+    if(firstError([[!v('ir_nuit') || /^\d{9}$/.test(v('ir_nuit')) ? null : 'O NUIT tem 9 dígitos.', 'ir_nuit']], errBox, b)) return;
+    try{ await api(`/api/bookings/${bid}/invoice-request`, {method:'POST', body:JSON.stringify({name:v('ir_name'), nuit:v('ir_nuit'), address:v('ir_addr')})});
+      b.remove(); toast('Pedido enviado ao Dono.'); setView('mybookings'); }
+    catch(err){ showFormError(errBox, err, {nuit:'ir_nuit'}, b); } };
+};
+
+/* Admin: faturas da RideMatch (mensalidades e recibos) */
+async function renderInvoicesAdmin(box, period){
+  let d; try{ d = await api('/api/admin/invoices' + (period?`?period=${period}`:'')); }catch(err){ box.innerHTML=''; return; }
+  const co = d.company, open = d.invoices.filter(i=> i.status==='pagamento_declarado');
+  const inp = (id, label, val, ph='')=> `<div><label class="field-label">${label}</label><input class="input" id="${id}" value="${esc(val||'')}" placeholder="${esc(ph)}"></div>`;
+  box.innerHTML = `<div class="card"><h3 class="card-title">Faturas da RideMatch ${open.length?`<span class="badge warn">${open.length} pagamento(s) por confirmar</span>`:''}</h3>
+    <p class="sub" style="margin-top:0;">Mensalidades das empresas (plano com mensalidade) e recibos dos carregamentos de saldo (emitidos sozinhos ao confirmar).</p>
+    <h4 style="margin:10px 0 4px;">Dados da RideMatch nas faturas</h4>
+    <div class="form-row2">${inp('rc_name','Nome / firma',co.name,'RideMatch, Lda')}${inp('rc_nuit','NUIT',co.nuit,'9 dígitos')}${inp('rc_addr','Morada',co.address)}${inp('rc_ct','Contactos',co.contact,'telefone · email')}</div>
+    <button class="btn-ghost" style="margin-top:8px;" id="rc_save">Guardar dados</button>
+    <h4 style="margin:16px 0 4px;">Mensalidades de <input type="month" class="input" id="rc_period" value="${d.period}" style="display:inline-block; width:auto; padding:5px 8px;"></h4>
+    ${d.billing_active ? '' : '<div class="card notice" style="margin:6px 0;">Só é possível emitir mensalidades com a faturação <b>ativa</b>. Pode ver aqui a simulação.</div>'}
+    ${d.candidates.length ? `<table class="rt"><thead><tr><th></th><th>Empresa</th><th>Frota</th><th>Mensalidade</th><th>${esc(d.period_label)}</th></tr></thead><tbody>
+      ${d.candidates.map(c=>`<tr><td>${!c.invoice && c.price ? `<input type="checkbox" class="rc_pick" value="${c.owner_id}" ${c.founding_partner?'':'checked'} aria-label="Faturar ${esc(c.name)}">` : ''}</td>
+        <td>${esc(c.name)}${c.founding_partner?' <span class="badge founder">Fundador</span>':''}<br><span class="sub" style="margin:0;">${esc(c.plan)}</span></td><td>${c.fleet_size} · ${esc(c.tier||'')}</td>
+        <td class="mono">${c.price ? 'MT '+money(c.price) : '<span class="sub" style="margin:0;">por definir</span>'}</td><td>${c.invoice ? `<span class="mono">${esc(c.invoice.number)}</span> ${invBadge(c.invoice)}` : '—'}</td></tr>`).join('')}</tbody></table>
+      <button class="btn-primary" style="margin-top:10px;" id="rc_issue" ${d.billing_active?'':'disabled'}>Emitir faturas selecionadas</button>`
+      : '<p class="sub">Nenhuma empresa com plano de mensalidade.</p>'}
+    <h4 style="margin:16px 0 6px;">Faturas e recibos emitidos</h4>
+    ${d.invoices.length ? `<table class="rt"><thead><tr><th>Nº</th><th>Empresa</th><th>Tipo</th><th>Total</th><th>Estado</th><th></th></tr></thead><tbody>
+      ${d.invoices.map(i=>`<tr><td class="mono"><b>${esc(i.number)}</b><br><span class="sub" style="margin:0;">${esc(fmtDayPt(i.issue_date))}</span></td><td>${esc(i.customer_name)}</td><td>${esc(i.kind_label)}${i.period?' · '+esc(i.period):''}</td>
+        <td class="mono">MT ${money(i.total)}</td><td>${invBadge(i)}${i.status==='pagamento_declarado'?`<br><span class="sub" style="margin:0;">${esc(INV_PAY[i.declared_method]||'')} · ref. <span class="mono">${esc(i.declared_reference)}</span></span>`:''}</td>
+        <td class="row-actions"><button class="btn-mini" onclick="downloadInvoice(${i.id}, '${jsAttrEscape(i.number)}', '${i.title}')">PDF</button>
+        ${['emitida','pagamento_declarado'].includes(i.status) ? `<button class="btn-mini solid-ok" onclick="adminConfirmInvoice(${i.id}, '${jsAttrEscape(i.number)}', ${i.status==='pagamento_declarado'})">Confirmar pagamento</button>
+          <button class="btn-mini danger" onclick="cancelInvoice(${i.id}, '${jsAttrEscape(i.number)}')">Anular</button>` : ''}</td></tr>`).join('')}</tbody></table>` : '<p class="sub">Ainda sem faturas.</p>'}</div>`;
+  box.querySelector('#rc_save').onclick = async ()=>{ const v = id=> box.querySelector('#'+id).value;
+    try{ await api('/api/admin/ridematch-company', {method:'PUT', body:JSON.stringify({name:v('rc_name'), nuit:v('rc_nuit'), address:v('rc_addr'), contact:v('rc_ct')})}); toast('Dados guardados.'); }
+    catch(err){ toast(err.message, true); } };
+  box.querySelector('#rc_period').onchange = e=> renderInvoicesAdmin(box, e.target.value);
+  const issue = box.querySelector('#rc_issue');
+  if(issue) issue.onclick = async ()=>{ const ids = [...box.querySelectorAll('.rc_pick:checked')].map(x=> +x.value);
+    if(!ids.length){ toast('Escolha pelo menos uma empresa.', true); return; }
+    if(!confirm(`Emitir ${ids.length} fatura(s) de mensalidade de ${d.period_label}? As empresas são avisadas.`)) return;
+    try{ const r = await api('/api/admin/plan-invoices', {method:'POST', body:JSON.stringify({period:d.period, owner_ids:ids})});
+      toast(`${r.issued.length} fatura(s) emitida(s).` + (r.skipped.length ? ' ' + r.skipped.join('; ') : '')); renderInvoicesAdmin(box, d.period); }
+    catch(err){ toast(err.message, true); } };
+}
+window.adminConfirmInvoice = async (id, number, declared)=>{
+  if(declared){ if(!confirm(`Confirma que viu o pagamento da ${number} no extrato, com a referência indicada?`)) return;
+    try{ await api(`/api/invoices/${id}/pay`, {method:'POST', body:'{}'}); toast(`${number} paga.`); setView('billing'); }catch(err){ toast(err.message, true); }
+    return; }
+  markInvoicePaid(id, number, 0);
 };
 
 /* ---------- Dono: o meu plano ---------- */

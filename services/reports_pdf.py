@@ -263,3 +263,117 @@ def booking_document_pdf(number, owner_name, period_from, period_to, contract_ti
         story.append(t)
     doc.build(story, onFirstPage=footer, onLaterPages=footer)
     return buf.getvalue()
+
+
+def invoice_pdf(inv):
+    """Fatura / recibo em A4 vertical. inv: {title, number, issue_date, due_date, status, status_label, issuer{name, nuit,
+    address, contact}, customer{name, nuit, address, contact}, lines[{description, qty, unit_price, amount}], subtotal,
+    vat_mode_label, vat_rate, vat_amount, total, payment{...}, notes, ridematch(bool), paid_info, footer}"""
+    from reportlab.lib.pagesizes import A4 as PORTRAIT
+    buf = io.BytesIO()
+    st = _styles()
+    st["body"] = ParagraphStyle("b", parent=st["sub"], fontSize=9, textColor=colors.black, leading=12.5)
+    st["big"] = ParagraphStyle("big", parent=st["title"], fontSize=20, alignment=TA_RIGHT, spaceAfter=0)
+    st["right"] = ParagraphStyle("r", parent=st["sub"], alignment=TA_RIGHT)
+    st["h3"] = ParagraphStyle("h3", parent=st["sub"], fontName="Helvetica-Bold", fontSize=8, textColor=SOFT, leading=11)
+    width = PORTRAIT[0] - 30 * mm
+    title = f"{inv['title']} {inv['number']}"
+
+    def footer(canvas, doc):
+        canvas.saveState()
+        canvas.setFont("Helvetica", 7)
+        canvas.setFillColor(SOFT)
+        canvas.drawString(15 * mm, 9 * mm, inv.get("footer") or f"{title} · emitida através da RideMatch")
+        canvas.drawRightString(doc.pagesize[0] - 15 * mm, 9 * mm, f"Página {doc.page}")
+        if inv.get("status") in ("paga", "anulada"):
+            canvas.setFont("Helvetica-Bold", 46)
+            canvas.setFillColor(colors.HexColor("#1F9D55" if inv["status"] == "paga" else "#D64545"))
+            canvas.setFillAlpha(0.13)
+            canvas.translate(doc.pagesize[0] / 2, doc.pagesize[1] / 2)
+            canvas.rotate(28)
+            canvas.drawCentredString(0, 0, "PAGA" if inv["status"] == "paga" else "ANULADA")
+        canvas.restoreState()
+    doc = SimpleDocTemplate(buf, pagesize=PORTRAIT, leftMargin=15 * mm, rightMargin=15 * mm, topMargin=14 * mm,
+                            bottomMargin=18 * mm, title=title, author=inv["issuer"].get("name") or "RideMatch")
+
+    def party(label, p):
+        lines = [f"<b>{_esc(p.get('name') or '—')}</b>"]
+        if p.get("nuit"):
+            lines.append(f"NUIT {_esc(p['nuit'])}")
+        for k in ("address", "contact"):
+            if p.get(k):
+                lines.append(_esc(p[k]))
+        return [Paragraph(label, st["h3"]), Paragraph("<br/>".join(lines), st["body"])]
+
+    left = []
+    if inv.get("ridematch") and os.path.exists(LOGO):
+        try:
+            left.append(Image(LOGO, width=36 * mm, height=10 * mm, hAlign="LEFT", kind="proportional"))
+        except Exception:  # noqa: BLE001
+            pass
+    left += party("EMITENTE", inv["issuer"])
+    right = [Paragraph(_esc(inv["title"]).upper(), st["big"]), Paragraph(f"<b>{_esc(inv['number'])}</b>", st["right"]),
+             Paragraph(f"Data: {_esc(inv['issue_date'])}", st["right"])]
+    if inv.get("due_date"):
+        right.append(Paragraph(f"Pagar até: {_esc(inv['due_date'])}", st["right"]))
+    right.append(Paragraph(f"Estado: <b>{_esc(inv.get('status_label') or '')}</b>", st["right"]))
+    head = Table([[left, right]], colWidths=[width * 0.58, width * 0.42])
+    head.setStyle(TableStyle([("VALIGN", (0, 0), (-1, -1), "TOP"), ("LEFTPADDING", (0, 0), (-1, -1), 0),
+                              ("RIGHTPADDING", (0, 0), (-1, -1), 0)]))
+    story = [head, Spacer(1, 6 * mm)]
+    cust = Table([[party("CLIENTE", inv["customer"])]], colWidths=[width])
+    cust.setStyle(TableStyle([("BACKGROUND", (0, 0), (-1, -1), ZEBRA), ("BOX", (0, 0), (-1, -1), 0.4, LINE),
+                              ("LEFTPADDING", (0, 0), (-1, -1), 8), ("TOPPADDING", (0, 0), (-1, -1), 6),
+                              ("BOTTOMPADDING", (0, 0), (-1, -1), 8)]))
+    story += [cust, Spacer(1, 6 * mm)]
+
+    def qty(v):
+        v = float(v)
+        return str(int(v)) if v == int(v) else f"{v:.2f}".replace(".", ",")
+    rows = [[Paragraph("<b>Descrição</b>", st["cell"]), Paragraph("<b>Qtd.</b>", st["cellr"]),
+             Paragraph("<b>Preço unit.</b>", st["cellr"]), Paragraph("<b>Valor</b>", st["cellr"])]]
+    for ln in inv["lines"]:
+        rows.append([Paragraph(_esc(ln["description"]), st["cell"]), Paragraph(qty(ln["qty"]), st["cellr"]),
+                     Paragraph(_mt(ln["unit_price"]), st["cellr"]), Paragraph(_mt(ln["amount"]), st["cellr"])])
+    t = Table(rows, colWidths=[width - 82 * mm, 16 * mm, 33 * mm, 33 * mm], repeatRows=1)
+    t.setStyle(TableStyle([("BACKGROUND", (0, 0), (-1, 0), ZEBRA), ("LINEBELOW", (0, 0), (-1, -1), 0.3, LINE),
+                           ("VALIGN", (0, 0), (-1, -1), "TOP"), ("TOPPADDING", (0, 0), (-1, -1), 5),
+                           ("BOTTOMPADDING", (0, 0), (-1, -1), 5)]))
+    story.append(t)
+    tot = []
+    if inv.get("vat_amount"):
+        tot += [["Subtotal (sem IVA)", _mt(inv["subtotal"])], [f"IVA {_pct(inv['vat_rate'])}", _mt(inv["vat_amount"])]]
+    tot.append(["TOTAL", _mt(inv["total"])])
+    tt = Table([[Paragraph(f"<b>{a}</b>" if a == "TOTAL" else a, st["cellr"]),
+                 Paragraph(f"<b>{b}</b>" if a == "TOTAL" else b, st["cellr"])] for a, b in tot],
+               colWidths=[width - 40 * mm, 40 * mm])
+    tt.setStyle(TableStyle([("LINEABOVE", (0, -1), (-1, -1), 0.8, NAVY), ("TOPPADDING", (0, 0), (-1, -1), 4)]))
+    story += [Spacer(1, 2 * mm), tt]
+    if inv.get("vat_mode_label") and not inv.get("vat_amount"):
+        story.append(Paragraph(_esc(inv["vat_mode_label"]), st["note"]))
+    story.append(Spacer(1, 6 * mm))
+    if inv.get("paid_info"):
+        story.append(Paragraph(f"<b>Pagamento:</b> {_esc(inv['paid_info'])}", st["body"]))
+        story.append(Spacer(1, 3 * mm))
+    pay = inv.get("payment") or {}
+    pay_rows = []
+    if pay.get("mpesa_number"):
+        pay_rows.append(["M-Pesa", pay["mpesa_number"] + (f" ({pay['mpesa_name']})" if pay.get("mpesa_name") else "")])
+    if pay.get("emola_number"):
+        pay_rows.append(["e-Mola", pay["emola_number"] + (f" ({pay['emola_name']})" if pay.get("emola_name") else "")])
+    if pay.get("bank_account") or pay.get("bank_nib"):
+        bank = " · ".join(x for x in (pay.get("bank_name"), f"Conta {pay['bank_account']}" if pay.get("bank_account") else "",
+                                       f"NIB {pay['bank_nib']}" if pay.get("bank_nib") else "") if x)
+        pay_rows.append(["Banco", bank + (f" — titular: {pay['bank_holder']}" if pay.get("bank_holder") else "")])
+    if pay_rows and inv.get("status") not in ("paga", "anulada"):
+        story.append(Paragraph("COMO PAGAR", st["h3"]))
+        pt = Table([[Paragraph(f"<b>{_esc(a)}</b>", st["cell"]), Paragraph(_esc(b), st["cell"])] for a, b in pay_rows],
+                   colWidths=[28 * mm, width - 28 * mm])
+        pt.setStyle(TableStyle([("BOX", (0, 0), (-1, -1), 0.4, LINE), ("LINEBELOW", (0, 0), (-1, -1), 0.3, LINE),
+                                ("BACKGROUND", (0, 0), (0, -1), ZEBRA)]))
+        story += [pt, Paragraph(f"Indique a referência <b>{_esc(inv['number'])}</b> no pagamento.", st["note"]),
+                  Spacer(1, 4 * mm)]
+    if inv.get("notes"):
+        story.append(Paragraph(_esc(inv["notes"]).replace("\n", "<br/>"), st["note"]))
+    doc.build(story, onFirstPage=footer, onLaterPages=footer)
+    return buf.getvalue()

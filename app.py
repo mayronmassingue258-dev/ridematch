@@ -58,6 +58,7 @@ from services import listing_help
 from services import operations as ops
 from services import checkin as ck
 from services import credits as cr
+from services import invoices as inv_svc
 from services.nl_parser import FIELD_LABELS as NL_FIELD_LABELS, interpret as nl_interpret
 from services.gps import (clean_position as gps_clean_position, geofence_transitions as gps_geofence_transitions,
                           parse_osmand as gps_parse_osmand,
@@ -1310,6 +1311,54 @@ CREATE TABLE IF NOT EXISTS ai_usage (
     status TEXT NOT NULL DEFAULT 'ok',
     created_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
+
+CREATE TABLE IF NOT EXISTS owner_billing (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    owner_id INTEGER NOT NULL UNIQUE REFERENCES users(id),
+    profile TEXT NOT NULL,
+    updated_at TEXT
+);
+
+CREATE TABLE IF NOT EXISTS invoices (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    issuer_id INTEGER NOT NULL DEFAULT 0,
+    series TEXT NOT NULL DEFAULT 'FT',
+    year INTEGER NOT NULL,
+    seq INTEGER NOT NULL,
+    number TEXT NOT NULL,
+    kind TEXT NOT NULL DEFAULT 'aluguer',
+    booking_id INTEGER REFERENCES bookings(id),
+    customer_id INTEGER REFERENCES users(id),
+    customer_name TEXT NOT NULL,
+    customer_nuit TEXT,
+    customer_address TEXT,
+    customer_contact TEXT,
+    issuer_json TEXT NOT NULL,
+    payment_json TEXT,
+    lines_json TEXT NOT NULL,
+    subtotal REAL NOT NULL,
+    vat_mode TEXT NOT NULL DEFAULT 'sem',
+    vat_rate REAL NOT NULL DEFAULT 0,
+    vat_amount REAL NOT NULL DEFAULT 0,
+    total REAL NOT NULL,
+    issue_date TEXT NOT NULL,
+    due_date TEXT,
+    notes TEXT,
+    period TEXT,
+    topup_id INTEGER,
+    status TEXT NOT NULL DEFAULT 'emitida',
+    declared_at TEXT,
+    declared_method TEXT,
+    declared_reference TEXT,
+    paid_at TEXT,
+    paid_method TEXT,
+    paid_reference TEXT,
+    paid_by INTEGER REFERENCES users(id),
+    cancelled_at TEXT,
+    cancel_reason TEXT,
+    created_by INTEGER REFERENCES users(id),
+    created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
 """
 EXTRA_TABLES_SQL_POSTGRES = (
     EXTRA_TABLES_SQL
@@ -1576,6 +1625,8 @@ def migrate_db_postgres():
         ("bookings", "checkin_at", "TEXT"), ("bookings", "checkin_by", "INTEGER"), ("bookings", "extras_json", "TEXT"),
         ("bookings", "extras_total", "REAL"), ("bookings", "deposit_retained", "REAL"), ("bookings", "deposit_returned", "REAL"),
         ("bookings", "balance_due", "REAL"), ("bookings", "contract_closed_at", "TEXT"),
+        ("bookings", "invoice_requested_at", "TEXT"), ("bookings", "invoice_name", "TEXT"),
+        ("bookings", "invoice_nuit", "TEXT"), ("bookings", "invoice_address", "TEXT"),
         ("inspections", "accessories", "TEXT"),           # JSON: acessórios presentes
         ("inspections", "damages", "TEXT"),
         ("inspections", "customer_response", "TEXT"),     # confirmada / contestada
@@ -1704,6 +1755,13 @@ def migrate_db_postgres():
         "CREATE UNIQUE INDEX IF NOT EXISTS idx_credit_commission_once ON credit_ledger(booking_id) WHERE kind='comissao'",
         "CREATE UNIQUE INDEX IF NOT EXISTS idx_credit_topup_ref ON credit_topups(method, UPPER(reference)) WHERE status <> 'rejeitado'",
         "CREATE INDEX IF NOT EXISTS idx_damages_customer ON damages(customer_id)",
+        # faturas: números seguidos e únicos por emissor/série/ano; uma fatura válida por reserva, por mês de
+        # mensalidade e por carregamento
+        "CREATE UNIQUE INDEX IF NOT EXISTS idx_invoices_number ON invoices(issuer_id, series, year, seq)",
+        "CREATE UNIQUE INDEX IF NOT EXISTS idx_invoices_booking_once ON invoices(booking_id) WHERE kind='aluguer' AND status <> 'anulada'",
+        "CREATE UNIQUE INDEX IF NOT EXISTS idx_invoices_period_once ON invoices(customer_id, period) WHERE kind='mensalidade' AND status <> 'anulada'",
+        "CREATE UNIQUE INDEX IF NOT EXISTS idx_invoices_topup_once ON invoices(topup_id) WHERE kind='carregamento'",
+        "CREATE INDEX IF NOT EXISTS idx_invoices_customer ON invoices(customer_id)",
         "ALTER TABLE reviews DROP CONSTRAINT IF EXISTS reviews_status_check",
         "ALTER TABLE reviews ADD CONSTRAINT reviews_status_check CHECK (status IN ('publicada','removida'))",
         "ALTER TABLE vehicles DROP CONSTRAINT IF EXISTS vehicles_reservation_mode_check",
@@ -2124,6 +2182,10 @@ ENDPOINT_PERMISSIONS = {
     "list_gps_devices": "location.view", "gps_device_diagnostics": "location.view", "create_gps_device": "vehicles.manage", "update_gps_device": "vehicles.manage",
     "gps_fleet": "location.view", "vehicle_track": "location.view", "list_geofences": "location.view",
     "create_geofence": "vehicles.manage", "delete_geofence": "vehicles.manage", "list_gps_alerts": "location.view",
+    # Fase C (faturas)
+    "owner_billing_get": "invoices", "owner_billing_set": None, "owner_invoices": "invoices",
+    "booking_invoice_draft": "invoices", "booking_invoice_create": "invoices", "invoice_mark_paid": None,
+    "invoice_cancel": None, "invoice_pdf": None, "owner_ridematch_invoices": "invoices", "invoice_declare_payment": None,
 }
 
 
@@ -2367,14 +2429,14 @@ def owner_verification_state(db, owner_id):
 ALL_TEAM_PERMS = frozenset({
     "dashboard", "vehicles.view", "vehicles.manage", "bookings.view", "bookings.manage", "trips", "inspections",
     "calendar", "maintenance", "finance.reports", "finance.wallet", "messages", "reviews", "fines",
-    "location.view", "location.share", "members", "company_profile"})
+    "location.view", "location.share", "members", "company_profile", "invoices"})
 ROLE_PERMISSIONS = {
     "admin_empresa": ALL_TEAM_PERMS - {"company_profile"},
     "gestor_frota": frozenset({"dashboard", "vehicles.view", "vehicles.manage", "bookings.view", "bookings.manage",
                                "trips", "inspections", "calendar", "maintenance", "finance.reports", "messages",
-                               "reviews", "fines", "location.view", "location.share"}),
+                               "reviews", "fines", "location.view", "location.share", "invoices"}),
     "operador_reservas": frozenset({"dashboard", "vehicles.view", "bookings.view", "bookings.manage", "trips",
-                                    "inspections", "calendar", "messages", "reviews", "fines", "location.view"}),
+                                    "inspections", "calendar", "messages", "reviews", "fines", "location.view", "invoices"}),
     "motorista": frozenset({"bookings.view", "trips", "inspections", "messages", "location.view", "location.share"}),
 }
 TEAM_ROLE_LABELS = {"dono": "Dono", "admin_empresa": "Administrador da empresa", "gestor_frota": "Gestor de frota",
@@ -3651,6 +3713,9 @@ def list_bookings():
                       EXISTS(SELECT 1 FROM reviews r WHERE r.booking_id=b.id) AS has_review,
                       (SELECT COUNT(*) FROM inspections i WHERE i.booking_id=b.id AND i.customer_response IS NULL) AS inspections_to_confirm,
                       (SELECT a.status FROM appeals a WHERE a.kind='caucao' AND a.target_id=b.id ORDER BY a.id DESC LIMIT 1) AS deposit_appeal,
+                      (SELECT i.id FROM invoices i WHERE i.booking_id=b.id AND i.kind='aluguer' AND i.status<>'anulada' LIMIT 1) AS invoice_id,
+                      (SELECT i.number FROM invoices i WHERE i.booking_id=b.id AND i.kind='aluguer' AND i.status<>'anulada' LIMIT 1) AS invoice_number,
+                      (SELECT i.status FROM invoices i WHERE i.booking_id=b.id AND i.kind='aluguer' AND i.status<>'anulada' LIMIT 1) AS invoice_status,
                       EXISTS(SELECT 1 FROM payments p WHERE p.booking_id=b.id AND p.status='pendente' AND p.provider='manual') AS payment_in_review
                FROM bookings b
                JOIN vehicles v ON v.id=b.vehicle_id WHERE b.user_id=? ORDER BY b.id DESC""",
@@ -3665,6 +3730,9 @@ def list_bookings():
                       (SELECT dr.name FROM users dr WHERE dr.id=b.assigned_driver_id) AS driver_name,
                       EXISTS(SELECT 1 FROM customer_reviews cr WHERE cr.booking_id=b.id) AS customer_reviewed,
                       (SELECT COUNT(*) FROM inspections i WHERE i.booking_id=b.id AND i.customer_response='contestada') AS inspections_contested,
+                      (SELECT i.id FROM invoices i WHERE i.booking_id=b.id AND i.kind='aluguer' AND i.status<>'anulada' LIMIT 1) AS invoice_id,
+                      (SELECT i.number FROM invoices i WHERE i.booking_id=b.id AND i.kind='aluguer' AND i.status<>'anulada' LIMIT 1) AS invoice_number,
+                      (SELECT i.status FROM invoices i WHERE i.booking_id=b.id AND i.kind='aluguer' AND i.status<>'anulada' LIMIT 1) AS invoice_status,
                       EXISTS(SELECT 1 FROM payments p WHERE p.booking_id=b.id AND p.status='pendente' AND p.provider='manual') AS payment_in_review
                FROM bookings b
                JOIN vehicles v ON v.id=b.vehicle_id
@@ -6829,6 +6897,7 @@ def admin_credit_topup_review(tid):
         db.execute("INSERT INTO credit_ledger (owner_id, kind, amount, topup_id, note, created_by) VALUES (?,?,?,?,?,?)",
                    (t["owner_id"], "carregamento", t["amount"], tid, f"{cr.TOPUP_METHODS.get(t['method'], t['method'])} ref. {t['reference']}",
                     g.current_user["id"]))
+        issue_topup_receipt(db, t)
     db.commit()
     log_action(g.current_user["id"], "saldo_carregamento_" + decision, f"id={tid} dono={t['owner_id']} MT {t['amount']:.2f}")
     if decision == "confirmar":
@@ -8793,6 +8862,548 @@ def occupancy_calendar():
     return jsonify({"month": month, "from": f, "to": t, "days_in_month": (p_to - p_from).days + 1 if request.args.get("from")
                     else calendar_module.monthrange(p_from.year, p_from.month)[1],
                     "today": today.isoformat(), "vehicles": out, "conflicts": conflicts})
+
+
+# ---------------------------------------------------------------------------
+# Fase C — Faturas (services/invoices.py). Sem gateway: o Dono fatura ao cliente com os SEUS dados de pagamento;
+# a RideMatch (emissor 0) fatura às empresas a mensalidade e passa recibos dos carregamentos de saldo.
+# ---------------------------------------------------------------------------
+INVOICE_LOCK = 7303
+
+
+def billing_profile(db, owner_id):
+    row = db.execute("SELECT profile FROM owner_billing WHERE owner_id=?", (owner_id,)).fetchone()
+    try:
+        saved = json.loads(row["profile"]) if row else {}
+    except ValueError:
+        saved = {}
+    prof = dict(inv_svc.default_profile(), **saved)
+    prof["payment"] = dict(inv_svc.default_profile()["payment"], **(prof.get("payment") or {}))
+    return prof
+
+
+def owner_issuer(db, owner_id, profile=None):
+    """Dados do emitente (Dono) como aparecem na fatura: firma, NUIT, morada e contactos."""
+    r = db.execute("SELECT u.name, u.nuit, u.phone, u.email, u.address, u.city, c.legal_name, c.trade_name, "
+                   "c.nuit AS company_nuit, c.address AS company_address, c.city AS company_city "
+                   "FROM users u LEFT JOIN companies c ON c.owner_id=u.id WHERE u.id=?", (owner_id,)).fetchone()
+    profile = profile or billing_profile(db, owner_id)
+    name = (r["legal_name"] or r["name"]) if r else "—"
+    if r and r["trade_name"] and r["legal_name"] and r["trade_name"] != r["legal_name"]:
+        name = f"{r['legal_name']} ({r['trade_name']})"
+    address = profile.get("address") or (r and (", ".join(x for x in (r["company_address"] or r["address"],
+                                                                      r["company_city"] or r["city"]) if x))) or ""
+    contact = " · ".join(x for x in ((r["phone"] if r else None),
+                                      (r["email"] if r and not str(r["email"]).endswith("ridematch.invalid") else None)) if x)
+    return {"name": name, "nuit": (r["company_nuit"] or r["nuit"]) if r else None, "address": address, "contact": contact}
+
+
+def ridematch_issuer():
+    try:
+        d = json.loads(meta_get("ridematch_company", "{}") or "{}")
+    except ValueError:
+        d = {}
+    return {"name": d.get("name") or "RideMatch", "nuit": d.get("nuit") or "", "address": d.get("address") or "",
+            "contact": d.get("contact") or ""}
+
+
+def _create_invoice(db, issuer_id, series, kind, customer, lines, vat_mode, vat_rate, payment, notes=None,
+                    booking_id=None, period=None, topup_id=None, due_days=0, status="emitida", paid=None, issuer=None):
+    """Numera e grava a fatura dentro de um bloqueio (dois pedidos ao mesmo tempo nunca têm o mesmo número).
+    O chamador faz o commit."""
+    today = _local_now().date()
+    db.lock(INVOICE_LOCK, issuer_id)
+    seq = db.execute("SELECT COALESCE(MAX(seq),0)+1 AS n FROM invoices WHERE issuer_id=? AND series=? AND year=?",
+                     (issuer_id, series, today.year)).fetchone()["n"]
+    tot = inv_svc.totals(lines, vat_mode, vat_rate)
+    issuer = issuer or (ridematch_issuer() if issuer_id == inv_svc.RIDEMATCH_ISSUER else owner_issuer(db, issuer_id))
+    paid = paid or {}
+    cur = db.execute(
+        "INSERT INTO invoices (issuer_id, series, year, seq, number, kind, booking_id, customer_id, customer_name, "
+        "customer_nuit, customer_address, customer_contact, issuer_json, payment_json, lines_json, subtotal, vat_mode, "
+        "vat_rate, vat_amount, total, issue_date, due_date, notes, period, topup_id, status, paid_at, paid_method, "
+        "paid_reference, paid_by, created_by) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+        (issuer_id, series, today.year, seq, inv_svc.number(series, today.year, seq), kind, booking_id,
+         customer.get("id"), customer["name"], customer.get("nuit") or None, customer.get("address") or None,
+         customer.get("contact") or None, json.dumps(issuer), json.dumps(payment or {}), json.dumps(lines),
+         tot["subtotal"], vat_mode if tot["vat_rate"] else "sem", tot["vat_rate"], tot["vat_amount"], tot["total"],
+         today.isoformat(), inv_svc.due_date(today, due_days) if status != "paga" else None, notes, period, topup_id,
+         status, paid.get("at"), paid.get("method"), paid.get("reference"), paid.get("by"),
+         g.current_user["id"] if g.get("current_user") is not None else None))
+    return cur.lastrowid, inv_svc.number(series, today.year, seq), tot["total"]
+
+
+def invoice_dict(row):
+    d = row_to_dict(row)
+    for k, default in (("lines_json", []), ("issuer_json", {}), ("payment_json", {})):
+        try:
+            d[k[:-5]] = json.loads(d.pop(k) or "null") or default
+        except ValueError:
+            d[k[:-5]] = default
+    d["title"] = inv_svc.SERIES_TITLES.get(d["series"], "Fatura")
+    d["status_label"] = inv_svc.STATUS_LABELS.get(d["status"], d["status"])
+    d["kind_label"] = inv_svc.KIND_LABELS.get(d["kind"], d["kind"])
+    d["from_ridematch"] = d["issuer_id"] == inv_svc.RIDEMATCH_ISSUER
+    d["overdue"] = d["status"] == "emitida" and bool(d.get("due_date")) and d["due_date"] < _local_now().date().isoformat()
+    return d
+
+
+def _invoice_for_viewer(db, iid):
+    """Quem pode ver uma fatura: o Admin; a equipa do Dono que a emitiu (com a permissão de faturas); a empresa a
+    quem a RideMatch faturou; o cliente a quem o Dono faturou. Nunca outra empresa ou outro cliente."""
+    row = db.execute("SELECT * FROM invoices WHERE id=?", (iid,)).fetchone()
+    if not row:
+        return None, (jsonify({"error": "Fatura não encontrada."}), 404)
+    user = g.current_user
+    if user["role"] == "admin":
+        return row, None
+    if user["role"] == "operador":
+        oid = fleet_owner_id()
+        if row["issuer_id"] == oid and row["issuer_id"] != inv_svc.RIDEMATCH_ISSUER and has_perm("invoices"):
+            return row, None
+        if row["issuer_id"] == inv_svc.RIDEMATCH_ISSUER and row["customer_id"] == oid and has_perm("invoices"):
+            return row, None
+    if user["role"] == "cliente" and row["issuer_id"] != inv_svc.RIDEMATCH_ISSUER and row["customer_id"] == user["id"]:
+        return row, None
+    return None, (jsonify({"error": "Esta fatura não lhe pertence."}), 403)
+
+
+def _inv_error(e):
+    raise ValidationError(str(e), e.field)
+
+
+@app.get("/api/owner/billing-profile")
+@require_roles("operador")
+def owner_billing_get():
+    db = get_db()
+    oid = fleet_owner_id()
+    prof = billing_profile(db, oid)
+    return jsonify({"profile": prof, "issuer": owner_issuer(db, oid, prof), "vat_modes": inv_svc.VAT_MODES,
+                    "has_payment": inv_svc.has_payment(prof["payment"]),
+                    "can_edit": not team_context()["member"]})
+
+
+@app.put("/api/owner/billing-profile")
+@require_roles("operador")
+def owner_billing_set():
+    """Dados de pagamento e regras das faturas. Só o responsável da conta muda para onde vai o dinheiro."""
+    if team_context()["member"]:
+        return jsonify({"error": "Só o responsável da conta pode mudar os dados de pagamento das faturas."}), 403
+    data = request.get_json(force=True, silent=True) or {}
+    db = get_db()
+    oid = g.current_user["id"]
+    try:
+        prof = inv_svc.clean_profile(data, billing_profile(db, oid))
+    except inv_svc.InvoiceError as e:
+        _inv_error(e)
+    db.execute("INSERT INTO owner_billing (owner_id, profile, updated_at) VALUES (?, ?, datetime('now')) "
+               "ON CONFLICT (owner_id) DO UPDATE SET profile=EXCLUDED.profile, updated_at=EXCLUDED.updated_at",
+               (oid, json.dumps(prof)))
+    db.commit()
+    log_action(oid, "faturacao_perfil", json.dumps({"vat_mode": prof["vat_mode"], "due_days": prof["due_days"],
+                                                     "pagamento": inv_svc.has_payment(prof["payment"])}))
+    return jsonify({"ok": True, "profile": prof, "has_payment": inv_svc.has_payment(prof["payment"])})
+
+
+@app.get("/api/owner/invoices")
+@require_roles("operador")
+def owner_invoices():
+    db = get_db()
+    oid = fleet_owner_id()
+    status = request.args.get("status")
+    sql = ("SELECT i.*, (SELECT v.name FROM bookings b JOIN vehicles v ON v.id=b.vehicle_id WHERE b.id=i.booking_id) AS vehicle_name "
+           "FROM invoices i WHERE i.issuer_id=? AND i.issuer_id<>0")
+    args = [oid]
+    if status in inv_svc.STATUS_LABELS:
+        sql += " AND i.status=?"
+        args.append(status)
+    rows = [invoice_dict(r) for r in db.execute(sql + " ORDER BY i.id DESC LIMIT 300", tuple(args)).fetchall()]
+    open_ = [r for r in rows if r["status"] in ("emitida", "pagamento_declarado")]
+    requested = db.execute(
+        "SELECT b.id, b.invoice_requested_at, b.invoice_name, u.name AS customer_name, v.name AS vehicle_name "
+        "FROM bookings b JOIN vehicles v ON v.id=b.vehicle_id JOIN users u ON u.id=b.user_id "
+        "WHERE v.owner_id=? AND b.invoice_requested_at IS NOT NULL AND NOT EXISTS (SELECT 1 FROM invoices i "
+        "WHERE i.booking_id=b.id AND i.kind='aluguer' AND i.status<>'anulada') ORDER BY b.invoice_requested_at", (oid,)).fetchall()
+    prof = billing_profile(db, oid)
+    return jsonify({"invoices": rows, "status_labels": inv_svc.STATUS_LABELS, "pay_methods": inv_svc.PAY_METHODS,
+                    "to_receive": round(sum(r["total"] for r in open_), 2), "open_count": len(open_),
+                    "overdue_count": sum(1 for r in rows if r["overdue"]),
+                    "requested": [row_to_dict(r) for r in requested], "has_payment": inv_svc.has_payment(prof["payment"])})
+
+
+def _booking_invoice_customer(b, data=None):
+    """Cliente da fatura: o que o cliente pediu (nome/NUIT/morada para a fatura) ou os dados da conta."""
+    data = data or {}
+    u = get_db().execute("SELECT name, nuit, address, city, phone, email FROM users WHERE id=?", (b["user_id"],)).fetchone()
+    email = u["email"] if u and not str(u["email"]).endswith("ridematch.invalid") else None
+    return {"id": b["user_id"],
+            "name": data.get("name") or b["invoice_name"] or (u["name"] if u else b["customer_name"]),
+            "nuit": data.get("nuit") if "nuit" in data else (b["invoice_nuit"] or (u["nuit"] if u else None)),
+            "address": data.get("address") if "address" in data else (b["invoice_address"] or (u and ", ".join(
+                x for x in (u["address"], u["city"]) if x)) or ""),
+            "contact": " · ".join(x for x in ((u["phone"] if u else None), email) if x)}
+
+
+INVOICEABLE = ("confirmada", "em_curso", "concluida")
+
+
+@app.get("/api/bookings/<int:bid>/invoice-draft")
+@require_roles("operador")
+def booking_invoice_draft(bid):
+    """Fatura sugerida para uma reserva: linhas do aluguer + extras do fecho, cliente e dados de pagamento."""
+    db = get_db()
+    b, err = _booking_for_viewer(db, bid)
+    if err:
+        return err
+    existing = db.execute("SELECT id, number FROM invoices WHERE booking_id=? AND kind='aluguer' AND status<>'anulada'",
+                          (bid,)).fetchone()
+    try:
+        extras = json.loads(b["extras_json"] or "{}").get("lines", [])
+    except ValueError:
+        extras = []
+    oid = fleet_owner_id()
+    prof = billing_profile(db, oid)
+    return jsonify({"existing": row_to_dict(existing) if existing else None, "allowed": b["status"] in INVOICEABLE,
+                    "lines": inv_svc.booking_lines(b, f"{b['vehicle_name']} ({b['plate']})" if b["plate"] else b["vehicle_name"], extras),
+                    "customer": _booking_invoice_customer(b), "requested": bool(b["invoice_requested_at"]),
+                    "profile": prof, "issuer": owner_issuer(db, oid, prof), "vat_modes": inv_svc.VAT_MODES,
+                    "has_payment": inv_svc.has_payment(prof["payment"]),
+                    "deposit_note": float(b["deposit_amount"] or 0) > 0})
+
+
+@app.post("/api/bookings/<int:bid>/invoice")
+@require_roles("operador")
+def booking_invoice_create(bid):
+    db = get_db()
+    b, err = _booking_for_viewer(db, bid)
+    if err:
+        return err
+    if b["status"] not in INVOICEABLE:
+        return jsonify({"error": "Só se fatura uma reserva confirmada, em curso ou concluída."}), 409
+    data = request.get_json(force=True, silent=True) or {}
+    cust_in = data.get("customer") if isinstance(data.get("customer"), dict) else {}
+    name = clean_text(cust_in.get("name"), 120)
+    if len(name) < 2:
+        raise ValidationError("Indique o nome do cliente na fatura.", "customer_name")
+    nuit = v_document("nuit", cust_in.get("nuit"), "customer_nuit", required=False)
+    customer = _booking_invoice_customer(b, {"name": name, "nuit": nuit, "address": clean_text(cust_in.get("address"), 160)})
+    try:
+        lines = inv_svc.clean_lines(data.get("lines"))
+    except inv_svc.InvoiceError as e:
+        _inv_error(e)
+    oid = fleet_owner_id()
+    prof = billing_profile(db, oid)
+    tot = inv_svc.totals(lines, prof["vat_mode"], prof["vat_rate"])
+    if tot["total"] <= 0:
+        raise ValidationError("O total da fatura tem de ser maior que zero.", "lines")
+    notes = "\n".join(x for x in (clean_text(data.get("notes"), 300), prof.get("note"),
+                                  f"Reserva RM-{bid:06d}. A caução não está incluída nesta fatura." if float(b["deposit_amount"] or 0) > 0
+                                  else f"Reserva RM-{bid:06d}.") if x)
+    try:
+        iid, number, total = _create_invoice(db, oid, "FT", "aluguer", customer, lines, prof["vat_mode"], prof["vat_rate"],
+                                             prof["payment"], notes=notes, booking_id=bid, due_days=prof["due_days"])
+        booking_event(db, bid, "fatura", f"Fatura {number} emitida (MT {total:.2f})")
+        db.commit()
+    except DB_INTEGRITY_ERROR:
+        db.rollback()
+        return jsonify({"error": "Esta reserva já tem uma fatura. Anule-a primeiro se precisar de emitir outra."}), 409
+    log_action(g.current_user["id"], "fatura_emitida", f"{number} reserva={bid} MT {total:.2f}")
+    notify(b["user_id"], f"Fatura {number}", f"{company_display_name(oid)} emitiu a fatura da sua reserva: "
+           f"MT {total:,.2f}. Pode descarregá-la em Minhas reservas.".replace(",", " "), "info")
+    return jsonify({"id": iid, "number": number, "total": total}), 201
+
+
+@app.post("/api/invoices/<int:iid>/pay")
+@require_roles("operador", "admin")
+def invoice_mark_paid(iid):
+    """Marcar como paga: o Dono nas suas faturas (dinheiro recebido por M-Pesa, numerário…); o Admin nas da RideMatch,
+    depois de ver o valor no extrato."""
+    db = get_db()
+    row, err = _invoice_for_viewer(db, iid)
+    if err:
+        return err
+    mine = g.current_user["role"] == "operador" and row["issuer_id"] == fleet_owner_id() and row["issuer_id"] != 0
+    if not (mine or (g.current_user["role"] == "admin" and row["issuer_id"] == inv_svc.RIDEMATCH_ISSUER)):
+        return jsonify({"error": "Só quem emitiu a fatura pode confirmar o pagamento."}), 403
+    data = request.get_json(force=True, silent=True) or {}
+    method = data.get("method") or row["declared_method"]
+    if method not in inv_svc.PAY_METHODS:
+        raise ValidationError("Escolha como recebeu o pagamento.", "method")
+    ref = clean_text(data.get("reference") or row["declared_reference"] or "", 60) or None
+    db.lock(INVOICE_LOCK + 1, iid)
+    fresh = db.execute("SELECT status FROM invoices WHERE id=?", (iid,)).fetchone()
+    if fresh["status"] not in ("emitida", "pagamento_declarado"):
+        db.rollback()
+        return jsonify({"error": "Esta fatura já está " + inv_svc.STATUS_LABELS.get(fresh["status"], "").lower() + "."}), 409
+    now = datetime.datetime.utcnow().strftime("%Y-%m-%d %H:%M:%S")
+    db.execute("UPDATE invoices SET status='paga', paid_at=?, paid_method=?, paid_reference=?, paid_by=? WHERE id=?",
+               (now, method, ref, g.current_user["id"], iid))
+    if row["booking_id"]:
+        booking_event(db, row["booking_id"], "fatura", f"Fatura {row['number']} paga ({inv_svc.PAY_METHODS[method]})")
+    db.commit()
+    log_action(g.current_user["id"], "fatura_paga", f"{row['number']} emissor={row['issuer_id']} {method} {ref or ''}")
+    if row["issuer_id"] == inv_svc.RIDEMATCH_ISSUER and row["customer_id"]:
+        notify(row["customer_id"], "Pagamento confirmado", f"A RideMatch confirmou o pagamento da {row['number']}. Obrigado!", "sucesso")
+    return jsonify({"ok": True, "status": "paga"})
+
+
+@app.post("/api/invoices/<int:iid>/cancel")
+@require_roles("operador", "admin")
+def invoice_cancel(iid):
+    db = get_db()
+    row, err = _invoice_for_viewer(db, iid)
+    if err:
+        return err
+    mine = g.current_user["role"] == "operador" and row["issuer_id"] == fleet_owner_id() and row["issuer_id"] != 0
+    if not (mine or (g.current_user["role"] == "admin" and row["issuer_id"] == inv_svc.RIDEMATCH_ISSUER)):
+        return jsonify({"error": "Só quem emitiu a fatura a pode anular."}), 403
+    if row["kind"] == "carregamento":
+        return jsonify({"error": "Os recibos de carregamento não se anulam (use um ajuste no saldo)."}), 409
+    reason = clean_text((request.get_json(force=True, silent=True) or {}).get("reason"), 200)
+    if len(reason) < 3:
+        raise ValidationError("Indique o motivo da anulação.", "reason")
+    db.lock(INVOICE_LOCK + 1, iid)
+    fresh = db.execute("SELECT status FROM invoices WHERE id=?", (iid,)).fetchone()
+    if fresh["status"] == "paga":
+        db.rollback()
+        return jsonify({"error": "Uma fatura paga não se anula."}), 409
+    if fresh["status"] == "anulada":
+        db.rollback()
+        return jsonify({"error": "Esta fatura já está anulada."}), 409
+    db.execute("UPDATE invoices SET status='anulada', cancelled_at=?, cancel_reason=? WHERE id=?",
+               (datetime.datetime.utcnow().strftime("%Y-%m-%d %H:%M:%S"), reason, iid))
+    if row["booking_id"]:
+        booking_event(db, row["booking_id"], "fatura", f"Fatura {row['number']} anulada: {reason}")
+    db.commit()
+    log_action(g.current_user["id"], "fatura_anulada", f"{row['number']} emissor={row['issuer_id']}: {reason}")
+    if row["customer_id"]:
+        notify(row["customer_id"], f"Fatura {row['number']} anulada", f"Motivo: {reason}", "info")
+    return jsonify({"ok": True, "status": "anulada"})
+
+
+@app.get("/api/invoices/<int:iid>/pdf")
+@require_roles("operador", "admin", "cliente")
+def invoice_pdf(iid):
+    db = get_db()
+    row, err = _invoice_for_viewer(db, iid)
+    if err:
+        return err
+    d = invoice_dict(row)
+    paid_info = None
+    if d["status"] == "paga":
+        paid_info = f"recebido em {fmt_dt_pt(d['paid_at'])[:10]} por {inv_svc.PAY_METHODS.get(d['paid_method'], d['paid_method'] or '—')}" \
+                    + (f" (ref. {d['paid_reference']})" if d.get("paid_reference") else "")
+    elif d["status"] == "anulada":
+        paid_info = f"fatura anulada em {fmt_dt_pt(d['cancelled_at'])[:10]}: {d['cancel_reason']}"
+    pdf = reports_pdf.invoice_pdf({
+        "title": d["title"], "number": d["number"], "issue_date": fmt_dt_pt(d["issue_date"]),
+        "due_date": fmt_dt_pt(d["due_date"]) if d.get("due_date") and d["status"] != "paga" else None,
+        "status": d["status"], "status_label": d["status_label"], "issuer": d["issuer"],
+        "customer": {"name": d["customer_name"], "nuit": d["customer_nuit"], "address": d["customer_address"],
+                     "contact": d["customer_contact"]},
+        "lines": d["lines"], "subtotal": d["subtotal"], "vat_rate": d["vat_rate"], "vat_amount": d["vat_amount"],
+        "vat_mode_label": "Sem IVA." if d["vat_mode"] == "sem" else None, "total": d["total"], "payment": d["payment"],
+        "notes": d.get("notes"), "ridematch": d["from_ridematch"], "paid_info": paid_info,
+        "footer": f"{d['title']} {d['number']} · " + ("RideMatch" if d["from_ridematch"]
+                                                      else f"emitida por {d['issuer'].get('name')} através da RideMatch")})
+    log_action(g.current_user["id"], "fatura_pdf", d["number"])
+    return _pdf_response(f"{d['title'].lower()}_{d['number'].replace(' ', '_').replace('/', '-')}.pdf", pdf)
+
+
+# --- cliente: pedir fatura e ver as suas faturas
+@app.post("/api/bookings/<int:bid>/invoice-request")
+@require_roles("cliente")
+def booking_invoice_request(bid):
+    db = get_db()
+    b, err = _booking_for_viewer(db, bid)
+    if err:
+        return err
+    if b["status"] not in INVOICEABLE:
+        return jsonify({"error": "Pode pedir a fatura depois de a reserva estar confirmada."}), 409
+    if db.execute("SELECT 1 FROM invoices WHERE booking_id=? AND kind='aluguer' AND status<>'anulada'", (bid,)).fetchone():
+        return jsonify({"error": "A fatura desta reserva já foi emitida — está em Minhas reservas."}), 409
+    data = request.get_json(force=True, silent=True) or {}
+    name = clean_text(data.get("name"), 120) or None
+    nuit = v_document("nuit", data.get("nuit"), "nuit", required=False)
+    address = clean_text(data.get("address"), 160) or None
+    first = not b["invoice_requested_at"]
+    db.execute("UPDATE bookings SET invoice_requested_at=COALESCE(invoice_requested_at, ?), invoice_name=?, invoice_nuit=?, "
+               "invoice_address=? WHERE id=?", (datetime.datetime.utcnow().strftime("%Y-%m-%d %H:%M:%S"), name, nuit, address, bid))
+    booking_event(db, bid, "fatura", "Cliente pediu fatura" + (f" em nome de {name}" if name else "") + (f" (NUIT {nuit})" if nuit else ""))
+    db.commit()
+    if first:
+        notify(b["vehicle_owner_id"], "Pedido de fatura", f"{b['customer_name']} pediu a fatura da reserva RM-{bid:06d} "
+               f"({b['vehicle_name']}). Emita-a em Reservas → Mais → Emitir fatura.", "alerta")
+    return jsonify({"ok": True})
+
+
+@app.get("/api/my/invoices")
+@require_roles("cliente")
+def my_invoices():
+    rows = get_db().execute("SELECT * FROM invoices WHERE customer_id=? AND issuer_id<>0 ORDER BY id DESC",
+                            (g.current_user["id"],)).fetchall()
+    return jsonify({"invoices": [invoice_dict(r) for r in rows]})
+
+
+# --- RideMatch → empresas: faturas de mensalidade e recibos dos carregamentos
+@app.get("/api/owner/ridematch-invoices")
+@require_roles("operador")
+def owner_ridematch_invoices():
+    db = get_db()
+    rows = db.execute("SELECT * FROM invoices WHERE issuer_id=0 AND customer_id=? ORDER BY id DESC LIMIT 100",
+                      (fleet_owner_id(),)).fetchall()
+    return jsonify({"invoices": [invoice_dict(r) for r in rows], "payment_details": _payment_details(),
+                    "methods": cr.TOPUP_METHODS, "can_declare": not team_context()["member"]})
+
+
+@app.post("/api/invoices/<int:iid>/declare")
+@require_roles("operador")
+def invoice_declare_payment(iid):
+    """A empresa avisa que pagou a fatura da RideMatch (com a referência). Só fica paga quando um Admin confirmar."""
+    if team_context()["member"]:
+        return jsonify({"error": "Só o responsável da conta pode registar pagamentos à RideMatch."}), 403
+    db = get_db()
+    row, err = _invoice_for_viewer(db, iid)
+    if err:
+        return err
+    if row["issuer_id"] != inv_svc.RIDEMATCH_ISSUER:
+        return jsonify({"error": "Só as faturas da RideMatch se pagam por aqui."}), 409
+    if row["status"] != "emitida":
+        return jsonify({"error": "Esta fatura já não está por pagar."}), 409
+    data = request.get_json(force=True, silent=True) or {}
+    method = data.get("method")
+    if method not in cr.TOPUP_METHODS:
+        raise ValidationError("Escolha como pagou.", "method")
+    ref = re.sub(r"\s+", "", str(data.get("reference") or "")).upper()[:40]
+    if len(ref) < 4:
+        raise ValidationError("Indique a referência/código da transação.", "reference")
+    db.execute("UPDATE invoices SET status='pagamento_declarado', declared_at=?, declared_method=?, declared_reference=? "
+               "WHERE id=? AND status='emitida'", (datetime.datetime.utcnow().strftime("%Y-%m-%d %H:%M:%S"), method, ref, iid))
+    db.commit()
+    log_action(g.current_user["id"], "fatura_pagamento_declarado", f"{row['number']} {method} {ref}")
+    for adm in db.execute("SELECT id FROM users WHERE role='admin' AND status='ativo'").fetchall():
+        notify(adm["id"], "Pagamento de fatura por confirmar", f"{g.current_user['name']}: {row['number']} — "
+               f"MT {row['total']:,.2f} por {cr.TOPUP_METHODS[method]} (ref. {ref}).".replace(",", " "), "alerta")
+    return jsonify({"ok": True, "status": "pagamento_declarado"})
+
+
+def issue_topup_receipt(db, topup):
+    """Recibo da RideMatch para um carregamento confirmado (já pago). Um só por carregamento."""
+    if db.execute("SELECT 1 FROM invoices WHERE topup_id=? AND kind='carregamento'", (topup["id"],)).fetchone():
+        return None
+    u = db.execute("SELECT name FROM users WHERE id=?", (topup["owner_id"],)).fetchone()
+    customer = {"id": topup["owner_id"], **{k: v for k, v in owner_issuer(db, topup["owner_id"]).items() if k != "name"},
+                "name": company_display_name(topup["owner_id"]) or (u["name"] if u else "—")}
+    method = cr.TOPUP_METHODS.get(topup["method"], topup["method"])
+    lines = [{"description": f"Carregamento de saldo RideMatch ({method}, ref. {topup['reference']})", "qty": 1,
+              "unit_price": round(float(topup["amount"]), 2), "amount": round(float(topup["amount"]), 2)}]
+    iid, number, _ = _create_invoice(
+        db, inv_svc.RIDEMATCH_ISSUER, "RC", "carregamento", customer, lines, "sem", 0, {}, topup_id=topup["id"],
+        notes="Valor creditado no saldo pré-pago da RideMatch, usado para as comissões das reservas que vêm da plataforma.",
+        status="paga", paid={"at": datetime.datetime.utcnow().strftime("%Y-%m-%d %H:%M:%S"), "method": topup["method"],
+                             "reference": topup["reference"], "by": g.current_user["id"]})
+    return number
+
+
+def _plan_invoice_candidates(db, period):
+    """Empresas com plano de mensalidade, frota, escalão e valor do mês (None = por definir) e se já foi faturado."""
+    out = []
+    for o in db.execute("SELECT u.id, u.name, u.owner_type, u.founding_partner FROM users u WHERE u.role='operador' "
+                        "AND u.status='ativo' AND NOT EXISTS (SELECT 1 FROM business_members bm WHERE bm.user_id=u.id) "
+                        "ORDER BY u.id").fetchall():
+        _, plan = owner_plan(db, o["id"])
+        if not plan or plan.get("billing_model") != "mensalidade":
+            continue
+        fleet = db.execute("SELECT COUNT(*) c FROM vehicles WHERE owner_id=?", (o["id"],)).fetchone()["c"]
+        price, tier = plan_monthly_for(plan, fleet)
+        done = db.execute("SELECT number, status FROM invoices WHERE customer_id=? AND period=? AND kind='mensalidade' "
+                          "AND status<>'anulada'", (o["id"], period)).fetchone()
+        out.append({"owner_id": o["id"], "name": company_display_name(o["id"]) or o["name"], "plan": plan["name"],
+                    "fleet_size": fleet, "tier": tier, "price": price, "founding_partner": bool(o["founding_partner"]),
+                    "invoice": row_to_dict(done) if done else None})
+    return out
+
+
+@app.get("/api/admin/invoices")
+@require_roles("admin")
+def admin_invoices():
+    db = get_db()
+    period = request.args.get("period") or _local_now().strftime("%Y-%m")
+    try:
+        period = inv_svc.clean_period(period)
+    except inv_svc.InvoiceError as e:
+        _inv_error(e)
+    rows = db.execute("SELECT * FROM invoices WHERE issuer_id=0 ORDER BY CASE status WHEN 'pagamento_declarado' THEN 0 "
+                      "WHEN 'emitida' THEN 1 ELSE 2 END, id DESC LIMIT 200").fetchall()
+    return jsonify({"invoices": [invoice_dict(r) for r in rows], "billing_active": billing_active(), "period": period,
+                    "period_label": inv_svc.period_label(period), "candidates": _plan_invoice_candidates(db, period),
+                    "company": ridematch_issuer(), "payment_details": _payment_details(), "pay_methods": inv_svc.PAY_METHODS,
+                    "status_labels": inv_svc.STATUS_LABELS})
+
+
+@app.put("/api/admin/ridematch-company")
+@require_roles("admin")
+def admin_ridematch_company():
+    data = request.get_json(force=True, silent=True) or {}
+    nuit = v_document("nuit", data.get("nuit"), "nuit", required=False)
+    clean = {"name": clean_text(data.get("name"), 120) or "RideMatch", "nuit": nuit or "",
+             "address": clean_text(data.get("address"), 160), "contact": clean_text(data.get("contact"), 120)}
+    meta_set("ridematch_company", json.dumps(clean))
+    get_db().commit()
+    log_action(g.current_user["id"], "ridematch_dados_faturacao", json.dumps(clean))
+    return jsonify({"ok": True, "company": clean})
+
+
+@app.post("/api/admin/plan-invoices")
+@require_roles("admin")
+def admin_plan_invoices():
+    """Emitir as faturas de mensalidade de um mês. Só com a faturação ATIVA (cobranças autorizadas)."""
+    if not billing_active():
+        return jsonify({"error": "As faturas de mensalidade só podem ser emitidas com a faturação ativa."}), 409
+    data = request.get_json(force=True, silent=True) or {}
+    try:
+        period = inv_svc.clean_period(data.get("period"))
+    except inv_svc.InvoiceError as e:
+        _inv_error(e)
+    wanted = {int(x) for x in (data.get("owner_ids") or []) if str(x).isdigit()}
+    if not wanted:
+        raise ValidationError("Escolha pelo menos uma empresa.", "owner_ids")
+    db = get_db()
+    pay = _payment_details()
+    try:
+        due_days = int(data.get("due_days") if data.get("due_days") not in (None, "") else 10)
+    except (TypeError, ValueError):
+        due_days = 10
+    due_days = min(max(due_days, 0), 60)
+    issued, skipped = [], []
+    for c in _plan_invoice_candidates(db, period):
+        if c["owner_id"] not in wanted:
+            continue
+        if c["invoice"]:
+            skipped.append(f"{c['name']}: já faturado ({c['invoice']['number']})")
+            continue
+        if not c["price"]:
+            skipped.append(f"{c['name']}: mensalidade por definir para {c['tier'] or 'esta frota'}")
+            continue
+        customer = {"id": c["owner_id"], **{k: v for k, v in owner_issuer(db, c["owner_id"]).items() if k != "name"},
+                    "name": c["name"]}
+        lines = [{"description": f"Mensalidade do plano {c['plan']} — {inv_svc.period_label(period)} ({c['tier']})",
+                  "qty": 1, "unit_price": float(c["price"]), "amount": float(c["price"])}]
+        try:
+            iid, number, total = _create_invoice(db, inv_svc.RIDEMATCH_ISSUER, "FT", "mensalidade", customer, lines, "sem", 0,
+                                                 pay, period=period, due_days=due_days,
+                                                 notes="Pague por M-Pesa, e-Mola ou transferência e registe a referência em "
+                                                       "Faturas → Da RideMatch, para confirmarmos.")
+            db.commit()
+        except DB_INTEGRITY_ERROR:
+            db.rollback()
+            skipped.append(f"{c['name']}: já faturado")
+            continue
+        issued.append(number)
+        notify(c["owner_id"], f"Fatura {number} da RideMatch", f"Mensalidade de {inv_svc.period_label(period)}: "
+               f"MT {total:,.2f}. Veja como pagar em Faturas → Da RideMatch.".replace(",", " "), "alerta")
+    log_action(g.current_user["id"], "faturas_mensalidade", f"{period}: {len(issued)} emitidas")
+    return jsonify({"issued": issued, "skipped": skipped})
 
 
 # ---------------------------------------------------------------------------

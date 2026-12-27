@@ -769,6 +769,26 @@ tr:has(.row-menu[open]){ position:relative; z-index:31; }
   border-radius:8px; font-size:12.5px; font-weight:600; background:var(--surface); color:var(--text); user-select:none; }
 .row-menu > summary::-webkit-details-marker{ display:none; }
 .row-menu[open] > summary{ background:var(--surface-2); }
+.vf-head{ display:flex; gap:14px; align-items:flex-start; }
+.vf-photo{ width:110px; height:80px; object-fit:cover; border-radius:10px; flex-shrink:0; background:var(--surface-2); }
+.vf-photo.empty{ display:block; }
+.vf-actions{ display:flex; gap:6px; flex-wrap:wrap; margin:12px 0 4px; }
+.vf-kpis{ margin:12px 0 0; }
+.vf-sec{ border-top:1px solid var(--border); margin-top:14px; padding-top:10px; }
+.vf-sec-h{ display:flex; justify-content:space-between; align-items:center; gap:8px; }
+.vf-sec-h h4{ margin:0 0 6px; font-size:14.5px; }
+.vf-row{ display:flex; justify-content:space-between; align-items:flex-start; gap:10px; padding:7px 0; border-bottom:1px dashed var(--border); font-size:13.5px; }
+.vf-row:last-child{ border-bottom:0; }
+.vf-more summary{ cursor:pointer; font-size:13px; color:var(--primary); margin:6px 0; }
+.vf-thumbs{ display:flex; gap:6px; margin-top:6px; }
+.vf-thumbs img{ width:54px; height:42px; object-fit:cover; border-radius:6px; }
+.kpi b.neg{ color:var(--danger); }
+.pl-vehicles{ max-height:190px; overflow:auto; border:1px solid var(--border); border-radius:10px; padding:4px 10px; }
+.notice-soft{ background:var(--surface-2); border:1px solid var(--border); border-left:3px solid var(--warn, #d97706); border-radius:8px; padding:8px 12px; font-size:13px; margin-bottom:10px; }
+.notice-soft ul{ margin:4px 0 0 18px; padding:0; }
+.cal-clickable .cal-cell, .cal-clickable [data-cv]{ cursor:pointer; }
+.cal-clickable .cal-cell:not(.blocked):not(.busy):hover, .cal-clickable td.cal-free:hover{ outline:2px dashed var(--border-strong, #94a3b8); outline-offset:-2px; }
+@media (max-width:640px){ .vf-head{ flex-wrap:wrap; } .vf-photo{ width:100%; height:150px; } .vf-row{ flex-wrap:wrap; } }
 .inv-issuer{ background:var(--surface-2); border:1px solid var(--border); border-radius:10px; padding:10px 12px; font-size:14px; }
 .inv-line{ display:grid; grid-template-columns:minmax(0,1fr) 70px 110px 110px 34px; gap:8px; align-items:center; margin-bottom:6px; }
 .inv-line.head{ font-size:11.5px; color:var(--text-soft); font-weight:600; text-transform:uppercase; letter-spacing:.03em; margin-bottom:2px; }
@@ -1389,8 +1409,8 @@ ICONS.coupe = ICONS.sedan; ICONS.cabrio = ICONS.sedan; ICONS.outro = ICONS.hatch
 // carroçaria (categoria comercial) — NUNCA misturar com tração
 const CAT_LABEL = {hatchback:"Hatchback", sedan:"Sedan", suv:"SUV", pickup:"Pickup", carrinha:"Carrinha", minivan:"Minivan", minibus:"Minibus / Hiace", autocarro:"Autocarro / Coaster", camiao:"Camião", coupe:"Coupé", cabrio:"Convertível", outro:"Outros"};
 const PROVINCIAS = ["Maputo Cidade","Maputo Província","Gaza","Inhambane","Sofala","Manica","Tete","Zambézia","Nampula","Cabo Delgado","Niassa"];
-const STATUS_LABEL = {pendente:"Pendente", confirmada:"Confirmada", em_curso:"Em curso", concluida:"Concluída", cancelada:"Cancelada", no_show:"Não compareceu", paga:"Paga", contestada:"Contestada", disponivel:"Disponível", alugado:"Alugado", manutencao:"Manutenção", ativo:"Ativo", suspenso:"Suspenso", pending:"Pendente", under_review:"Em análise", verified:"Verificado", rejected:"Rejeitado", suspended:"Suspenso"};
-const STATUS_TONE = {pendente:"warn", confirmada:"ok", em_curso:"ok", concluida:"neutral", cancelada:"danger", no_show:"danger", paga:"ok", contestada:"warn", disponivel:"ok", alugado:"warn", manutencao:"danger", ativo:"ok", suspenso:"danger", pending:"warn", under_review:"warn", verified:"ok", rejected:"danger", suspended:"danger"};
+const STATUS_LABEL = {pendente:"Pendente", confirmada:"Confirmada", em_curso:"Em curso", concluida:"Concluída", cancelada:"Cancelada", no_show:"Não compareceu", paga:"Paga", contestada:"Contestada", disponivel:"Disponível", alugado:"Alugado", manutencao:"Manutenção", inativo:"Inativo", ativo:"Ativo", suspenso:"Suspenso", pending:"Pendente", under_review:"Em análise", verified:"Verificado", rejected:"Rejeitado", suspended:"Suspenso"};
+const STATUS_TONE = {pendente:"warn", confirmada:"ok", em_curso:"ok", concluida:"neutral", cancelada:"danger", no_show:"danger", paga:"ok", contestada:"warn", disponivel:"ok", alugado:"warn", manutencao:"danger", inativo:"neutral", ativo:"ok", suspenso:"danger", pending:"warn", under_review:"warn", verified:"ok", rejected:"danger", suspended:"danger"};
 
 function toast(msg, isErr){
   const t = document.getElementById('toast');
@@ -3402,8 +3422,9 @@ RENDERERS.vehicles = async (el)=>{
       <td class="mono">MT ${money(v.price_per_day)}</td><td>${badge(v.status)}</td>
       <td>${approvalBadge(v)}${!isAdmin && (v.approval_status!=='approved' || !v.cover_photo) ? `<br><button class="btn-mini solid-primary" style="margin-top:4px;" onclick="openPublishChecklist(${v.id}, '${jsAttrEscape(v.name)}')">O que falta</button>` : ''}</td>
       <td style="display:flex; gap:6px; align-items:center; flex-wrap:wrap;">
-        ${can('vehicles.manage') ? `<select class="input" style="padding:5px 8px; font-size:12.5px;" onchange="changeVehicleStatus(${v.id}, this.value)">
-          ${['disponivel','alugado','manutencao'].map(s=>`<option value="${s}" ${s===v.status?'selected':''}>${STATUS_LABEL[s]}</option>`).join('')}
+        ${!isAdmin ? `<button class="btn-mini solid-primary" onclick="openVehicleFile(${v.id})">Ficha</button>` : ''}
+        ${can('vehicles.manage') ? `<select class="input" style="padding:5px 8px; font-size:12.5px;" onchange="changeVehicleStatus(${v.id}, this.value, '${jsAttrEscape(v.name)}')">
+          ${['disponivel','alugado','manutencao','inativo'].map(s=>`<option value="${s}" ${s===v.status?'selected':''}>${STATUS_LABEL[s]}</option>`).join('')}
         </select>
         <button class="btn-mini" onclick="openEditVehicle(${v.id})">Editar</button>
         <button class="btn-mini" onclick="openManagePhotos(${v.id}, '${jsAttrEscape(v.name)}')">Fotos</button>` : ''}
@@ -3477,9 +3498,10 @@ window.rejectVehiclePrompt = (id)=>{
     .then(()=>{ toast('Veículo rejeitado.'); setView('vehicles'); })
     .catch(err=> toast(err.message, true));
 };
-window.changeVehicleStatus = async (id, status)=>{
-  try{ await api(`/api/vehicles/${id}`, {method:'PUT', body:JSON.stringify({status})}); toast('Estado do veículo atualizado.'); }
-  catch(err){ toast(err.message, true); }
+window.changeVehicleStatus = async (id, status, name)=>{
+  if(status==='inativo'){ setVehicleInactive(id, name||'veículo', ()=> setView('vehicles')); return; }
+  try{ await api(`/api/vehicles/${id}`, {method:'PUT', body:JSON.stringify({status})}); toast('Estado do veículo atualizado.'); setView('vehicles'); }
+  catch(err){ toast(err.message, true); setView('vehicles'); }
 };
 window.openEditVehicle = async (id)=>{
   try{
@@ -3881,6 +3903,10 @@ RENDERERS.calendar = async (el)=>{
   el.querySelector('#calNext').onclick = ()=> shift(1);
   el.querySelector('#calToday').onclick = ()=>{ window.__calMonth = today.slice(0,7); window.__calDate = today; setView('calendar'); };
   body.querySelectorAll('[data-day]').forEach(x=> x.onclick = ()=>{ window.__calView = 'day'; window.__calDate = x.dataset.day; setView('calendar'); });
+  if(can('vehicles.manage')){
+    body.classList.add('cal-clickable');
+    body.querySelectorAll('[data-cv]').forEach(x=> x.onclick = (e)=>{ e.stopPropagation(); calQuickAction(+x.dataset.cv, x.dataset.ci, data); });
+  }
 };
 
 function calMonthHtml(data){
@@ -3892,9 +3918,9 @@ function calMonthHtml(data){
       ${days.map(d=>{
         const iso = `${month}-${String(d).padStart(2,'0')}`;
         const bl = calBlockOn(v, iso);
-        if(bl) return `<td><div class="cal-cell blocked" title="${esc('Bloqueado — '+(BLOCK_REASON_LABEL[bl.reason]||bl.reason)+(bl.notes?': '+bl.notes:''))}"></div></td>`;
+        if(bl) return `<td><div class="cal-cell blocked" data-cv="${v.id}" data-ci="${iso}" title="${esc('Bloqueado — '+(BLOCK_REASON_LABEL[bl.reason]||bl.reason)+(bl.notes?': '+bl.notes:''))}"></div></td>`;
         const b = calBookingOn(v, iso);
-        return `<td><div class="cal-cell ${calCellClass(b)}" title="${b? esc(b.customer_name+' — '+calBookingLabel(b)) : ''}"></div></td>`;
+        return `<td><div class="cal-cell ${calCellClass(b)}" data-cv="${v.id}" data-ci="${iso}" title="${b? esc(b.customer_name+' — '+calBookingLabel(b)) : 'Livre — toque para bloquear'}"></div></td>`;
       }).join('')}</tr>`).join('')}</tbody></table></div>`;
 }
 
@@ -3904,13 +3930,13 @@ function calWeekHtml(data, monday, today){
   return `<div class="card cal-wrap"><table class="cal-table cal-week">
     <thead><tr><th style="text-align:left;">Veículo</th>${days.map((iso,i)=>`<th class="cal-day-head ${iso===today?'today':''}" data-day="${iso}" title="Ver o dia">${wd[i]}<br><span>${calParse(iso).getDate()}</span></th>`).join('')}</tr></thead>
     <tbody>${data.vehicles.map(v=>`<tr><td class="veh-name">${escapeHtml((v.marca? v.marca+' ' : '')+v.name)}<br><span class="mono" style="font-weight:400; color:var(--text-soft); font-size:10.5px;">${esc(v.plate)}</span>
-        ${v.status==='manutencao' ? '<br><span class="badge warn">Em manutenção</span>' : ''}</td>
+        ${v.status==='manutencao' ? '<br><span class="badge warn">Em manutenção</span>' : v.status==='inativo' ? '<br><span class="badge neutral">Inativo</span>' : ''}</td>
       ${days.map(iso=>{
         const bl = calBlockOn(v, iso);
-        if(bl) return `<td><div class="cal-slot blocked">${esc(BLOCK_REASON_LABEL[bl.reason]||'Bloqueado')}</div></td>`;
+        if(bl) return `<td><div class="cal-slot blocked" data-cv="${v.id}" data-ci="${iso}">${esc(BLOCK_REASON_LABEL[bl.reason]||'Bloqueado')}</div></td>`;
         const b = calBookingOn(v, iso);
         const ret = (v.bookings||[]).find(x=> x.end_date===iso && ['confirmada','em_curso'].includes(x.status));
-        if(!b) return `<td>${ret ? `<div class="cal-slot ret">↩ Devolução<br><span>${esc(ret.customer_name.split(' ')[0])}</span></div>` : ''}</td>`;
+        if(!b) return `<td class="cal-free" data-cv="${v.id}" data-ci="${iso}">${ret ? `<div class="cal-slot ret">↩ Devolução<br><span>${esc(ret.customer_name.split(' ')[0])}</span></div>` : ''}</td>`;
         const start = b.start_date===iso;
         return `<td><div class="cal-slot ${calCellClass(b)}" title="${esc(b.customer_name+' — '+calBookingLabel(b)+' ('+b.start_date+' a '+b.end_date+')')}">
           ${start ? '→ ' : ''}${esc(b.customer_name.split(' ')[0])}<br><span>${start ? 'Levantamento' : esc(calBookingLabel(b))}</span>${ret ? '<br><span>↩ outra devolução</span>' : ''}</div></td>`;
@@ -3926,6 +3952,7 @@ function calDayHtml(data, iso){
     let state, tone;
     if(bl){ state = `Bloqueado — ${BLOCK_REASON_LABEL[bl.reason]||bl.reason}${bl.notes?': '+bl.notes:''}`; tone = 'warn'; }
     else if(v.status==='manutencao'){ state = 'Em manutenção'; tone = 'warn'; }
+    else if(v.status==='inativo'){ state = 'Inativo'; tone = 'neutral'; }
     else if(on){ state = on.status==='pendente' ? 'Pedido por confirmar' : (on.start_date===iso ? 'Levantamento hoje' : 'Em viagem / alugado'); tone = on.status==='pendente' ? 'warn' : 'ok'; }
     else { state = 'Livre'; tone = 'neutral'; }
     const ev = [];
@@ -3938,46 +3965,69 @@ function calDayHtml(data, iso){
   });
   const counts = {pickups: data.vehicles.filter(v=> (v.bookings||[]).some(b=> b.start_date===iso && b.status!=='concluida')).length,
                   returns: data.vehicles.filter(v=> (v.bookings||[]).some(b=> b.end_date===iso && ['confirmada','em_curso','concluida'].includes(b.status))).length,
-                  free: data.vehicles.filter(v=> !calBlockOn(v, iso) && !calBookingOn(v, iso) && v.status!=='manutencao').length};
+                  free: data.vehicles.filter(v=> !calBlockOn(v, iso) && !calBookingOn(v, iso) && !['manutencao','inativo'].includes(v.status)).length};
   return `<div class="kpis"><div class="kpi"><b>${counts.pickups}</b><span>Levantamentos</span></div><div class="kpi"><b>${counts.returns}</b><span>Devoluções</span></div>
     <div class="kpi"><b>${counts.free}</b><span>Veículos livres</span></div></div><div class="card">${rows.join('')}</div>`;
 }
 
 /* ================= MANUTENÇÃO ================= */
-const MAINT_TYPE_LABEL = {troca_oleo:"Troca de óleo", pneus:"Pneus", revisao:"Revisão geral", seguro:"Seguro", inspecao:"Inspeção", outro:"Outro"};
+const MAINT_TYPE_LABEL = {troca_oleo:"Troca de óleo", pneus:"Pneus", revisao:"Revisão geral", travoes:"Travões", bateria:"Bateria", seguro:"Seguro", inspecao:"Inspeção", outro:"Outro"};
 RENDERERS.maintenance = async (el)=>{
-  const [upcoming, vehicles] = await Promise.all([api('/api/maintenance/upcoming'), api('/api/vehicles')]);
+  const [upcoming, pl] = await Promise.all([api('/api/maintenance/upcoming'), api('/api/maintenance/plans')]);
+  const vehicles = pl.vehicles, plans = pl.plans;
+  const due = plans.filter(p=> ['atrasada','proxima'].includes(p.status));
   el.innerHTML = `
-  <div class="sectionhead"><div><h2>Manutenção da frota</h2><p>Próximos 30 dias e itens em atraso.</p></div>
-  <button class="btn-primary" id="addMaintBtn">+ Registar manutenção</button></div>
-  <div class="card">${upcoming.length ? upcoming.map(m=>`
+  <div class="sectionhead"><div><h2>Manutenção da frota</h2><p>Planos com aviso automático e o que está agendado.</p></div>
+  <div style="display:flex; gap:8px; flex-wrap:wrap;"><button class="btn-ghost" id="addPlanBtn">+ Plano</button><button class="btn-primary" id="addMaintBtn">+ Registar manutenção</button></div></div>
+  <div class="kpis"><div class="kpi"><b class="${plans.some(p=>p.status==='atrasada')?'neg':''}">${plans.filter(p=>p.status==='atrasada').length}</b><span>Em atraso</span></div>
+    <div class="kpi"><b>${plans.filter(p=>p.status==='proxima').length + upcoming.length}</b><span>A chegar (30 dias / 1 000 km)</span></div>
+    <div class="kpi"><b>${new Set(plans.map(p=>p.vehicle_id)).size}/${vehicles.length}</b><span>Veículos com plano</span></div></div>
+  ${!plans.length ? `<div class="card notice">${IC.alert} <b>Crie um plano</b> (ex: óleo a cada 10 000 km ou 6 meses) e a RideMatch avisa quando cada carro estiver a chegar à manutenção. <button class="btn-mini solid-primary" id="planCta">Criar plano</button></div>` : ''}
+  <div class="card"><h3 style="margin-top:0;">A fazer</h3>${due.length || upcoming.length ? due.map(p=>`
+    <div class="maint-row"><div><b>${escapeHtml((p.marca?p.marca+' ':'')+p.vehicle_name)}</b> <span class="mono" style="color:var(--text-soft); font-size:12px;">${esc(p.plate)}</span><br>
+      <span style="font-size:13px;">${esc(p.type_label)} — ${esc(planDueText(p))}</span></div>
+      <div style="text-align:right;"><span class="badge ${PLAN_TONE[p.status]}">${esc(p.status_label)}</span><br><button class="btn-mini" style="margin-top:4px;" data-done="${p.vehicle_id}" data-type="${p.type}">Já fiz</button></div></div>`).join('')
+    + upcoming.map(m=>`
     <div class="maint-row">
       <div><b>${escapeHtml(m.vehicle_name)}</b> <span class="mono" style="color:var(--text-soft); font-size:12px;">${esc(m.plate)}</span><br>
         <span style="font-size:13px;">${MAINT_TYPE_LABEL[m.type]||esc(m.type)}${m.description? ' — '+esc(m.description) : ''}</span></div>
       <div style="text-align:right;">
-        <span class="badge ${m.overdue?'danger':'warn'}">${m.overdue?'Em atraso':'Agendado'} · ${esc(m.next_due_at)}</span>
-        ${m.cost ? `<div class="mono" style="font-size:12px; color:var(--text-soft); margin-top:4px;">MT ${m.cost.toLocaleString('pt-PT')}</div>` : ''}
+        <span class="badge ${m.overdue?'danger':'warn'}">${m.overdue?'Em atraso':'Agendado'} · ${fmtDate(m.next_due_at)}</span>
+        ${m.cost ? `<div class="mono" style="font-size:12px; color:var(--text-soft); margin-top:4px;">MT ${money(m.cost)}</div>` : ''}
       </div>
-    </div>`).join('') : '<div class="empty">Sem manutenções agendadas nos próximos 30 dias.</div>'}
-  </div>`;
-  document.getElementById('addMaintBtn').onclick = ()=>{ if(!vehicles.length){ toast('Adicione primeiro um veículo.', true); return; } openAddMaintenance(vehicles); };
+    </div>`).join('') : '<div class="empty">Nada a fazer nos próximos 30 dias.</div>'}
+  </div>
+  ${plans.length ? `<div class="card"><h3 style="margin-top:0;">Planos</h3><table><thead><tr><th>Veículo</th><th>O quê</th><th>Regra</th><th>Próxima</th><th>Estado</th><th></th></tr></thead><tbody>
+    ${plans.map(p=>`<tr><td><b>${esc((p.marca?p.marca+' ':'')+p.vehicle_name)}</b><br><span class="mono" style="font-size:11.5px; color:var(--text-soft);">${esc(p.plate)} · ${kmFmt(p.vehicle_km)}</span></td>
+      <td>${esc(p.type_label)}</td><td style="font-size:12.5px;">${esc(p.rule_label)}</td><td style="font-size:12.5px;">${esc(planDueText(p))}</td>
+      <td><span class="badge ${PLAN_TONE[p.status]}">${esc(p.status_label)}</span></td>
+      <td><button class="btn-mini" onclick="openVehicleFile(${p.vehicle_id})">Ficha</button> <button class="btn-mini danger" onclick="stopPlan(${p.id})">Parar</button></td></tr>`).join('')}</tbody></table></div>` : ''}`;
+  const needV = (fn)=> ()=>{ if(!vehicles.length){ toast('Adicione primeiro um veículo.', true); return; } fn(); };
+  document.getElementById('addMaintBtn').onclick = needV(()=> openAddMaintenance(vehicles));
+  document.getElementById('addPlanBtn').onclick = needV(()=> openPlanForm(vehicles, ()=> setView('maintenance')));
+  const cta = document.getElementById('planCta'); if(cta) cta.onclick = needV(()=> openPlanForm(vehicles, ()=> setView('maintenance')));
+  el.querySelectorAll('[data-done]').forEach(x=> x.onclick = ()=> openAddMaintenance(vehicles, null, {vehicle_id:+x.dataset.done, type:x.dataset.type}));
 };
-function openAddMaintenance(vehicles){
+function openAddMaintenance(vehicles, after, pre={}){
+  const today = calIso(new Date());
   const backdrop = document.createElement('div'); backdrop.className='modal-backdrop';
   backdrop.innerHTML = `<div class="modal">
     <h3>Registar manutenção</h3>
     <label class="field-label">Veículo</label>
-    <select class="input" id="mt_vehicle">${vehicles.map(v=>`<option value="${v.id}">${esc(v.name)} — ${esc(v.plate)}</option>`).join('')}</select>
+    <select class="input" id="mt_vehicle">${vehicles.map(v=>`<option value="${v.id}" ${v.id===pre.vehicle_id?'selected':''}>${esc(v.name)} — ${esc(v.plate)}</option>`).join('')}</select>
     <label class="field-label">Tipo</label>
-    <select class="input" id="mt_type">${Object.entries(MAINT_TYPE_LABEL).map(([k,v])=>`<option value="${k}">${v}</option>`).join('')}</select>
+    <select class="input" id="mt_type">${Object.entries(MAINT_TYPE_LABEL).map(([k,v])=>`<option value="${k}" ${k===pre.type?'selected':''}>${v}</option>`).join('')}</select>
     <label class="field-label">Descrição (opcional)</label>
     <input class="input" id="mt_desc" placeholder="Ex: óleo sintético 5W30">
     <div class="row-2">
-      <div><label class="field-label">Feito em</label><input class="input" type="date" id="mt_done"></div>
-      <div><label class="field-label">Próxima em</label><input class="input" type="date" id="mt_next"></div>
+      <div><label class="field-label">Feito em</label><input class="input" type="date" id="mt_done" max="${today}" value="${pre.type?today:''}"></div>
+      <div><label class="field-label">Km no dia <span>(opcional)</span></label><input class="input" type="number" min="0" id="mt_km" placeholder="${esc(String((vehicles.find(v=>v.id===pre.vehicle_id)||vehicles[0]||{}).odometer_km||'85000'))}"></div>
     </div>
-    <label class="field-label">Custo (MT, opcional)</label>
-    <input class="input" type="number" id="mt_cost" placeholder="2500">
+    <div class="row-2">
+      <div><label class="field-label">Custo (MT, opcional)</label><input class="input" type="number" id="mt_cost" placeholder="2500"></div>
+      <div><label class="field-label">Próxima em <span>(se não tiver plano)</span></label><input class="input" type="date" id="mt_next"></div>
+    </div>
+    <div id="mt_error" class="auth-error hidden"></div>
     <div style="display:flex; gap:10px; margin-top:20px;">
       <button class="btn-ghost" style="flex:1" id="mt_cancel">Cancelar</button>
       <button class="btn-primary" style="flex:1" id="mt_save">Guardar</button>
@@ -3992,12 +4042,198 @@ function openAddMaintenance(vehicles){
         description: backdrop.querySelector('#mt_desc').value,
         done_at: backdrop.querySelector('#mt_done').value || null,
         next_due_at: backdrop.querySelector('#mt_next').value || null,
+        odometer_km: backdrop.querySelector('#mt_km').value || null,
         cost: parseFloat(backdrop.querySelector('#mt_cost').value) || null,
       })});
-      toast('Manutenção registada.'); backdrop.remove(); setView('maintenance');
-    }catch(err){ toast(err.message, true); }
+      toast('Manutenção registada.'); backdrop.remove(); if(after) after(); else setView('maintenance');
+    }catch(err){ showFormError(backdrop.querySelector('#mt_error'), err, {done_at:'mt_done', next_due_at:'mt_next', odometer_km:'mt_km', cost:'mt_cost'}, backdrop); }
   };
 }
+
+/* ---------- Fase D: ficha do veículo, danos, planos de manutenção ---------- */
+const INACTIVE_LABEL = {vendido:'Vendido', avariado:'Avariado / parado', sem_documentos:'Documentos em falta', fora_de_servico:'Fora de serviço', outro:'Outro'};
+const DMG_PART = {frente:'Frente', traseira:'Traseira', lado_esq:'Lado esquerdo', lado_dir:'Lado direito', tejadilho:'Tejadilho', vidros:'Vidros / espelhos', interior:'Interior', pneus_jantes:'Pneus / jantes', mecanica:'Mecânica', outro:'Outro'};
+const DMG_SEV = {ligeiro:'Ligeiro', medio:'Médio', grave:'Grave'};
+const DMG_STATUS = {registado:'Por reparar', em_reparacao:'Em reparação', reparado:'Reparado', sem_reparacao:'Não será reparado'};
+const DMG_TONE = {registado:'danger', em_reparacao:'warn', reparado:'ok', sem_reparacao:'neutral'};
+const PLAN_TONE = {atrasada:'danger', proxima:'warn', em_dia:'ok', sem_registo:'neutral'};
+const kmFmt = n=> n==null ? '—' : `${String(Math.round(Number(n))).replace(/\B(?=(\d{3})+(?!\d))/g,' ')} km`;
+function planDueText(p){
+  const bits = [];
+  if(p.next_date) bits.push(fmtDate(p.next_date) + (p.days_left!=null ? (p.days_left<0 ? ` (há ${-p.days_left} dias)` : p.days_left===0 ? ' (hoje)' : ` (daqui a ${p.days_left} dias)`) : ''));
+  if(p.next_km!=null) bits.push(`aos ${kmFmt(p.next_km)}` + (p.km_left!=null ? (p.km_left<=0 ? ` (passou ${kmFmt(-p.km_left)})` : ` (faltam ${kmFmt(p.km_left)})`) : ''));
+  return bits.join(' ou ') || 'Registe a última vez para calcular';
+}
+
+window.setVehicleInactive = (id, name, after)=>{
+  const b = modalShell(`<h3>Inativar ${esc(name)}</h3>
+    <div class="sub">Um carro inativo deixa de aparecer aos clientes, não se aluga no balcão e não conta para a mensalidade. Os dados e o histórico ficam guardados; pode reativá-lo quando quiser.</div>
+    <label class="field-label">Motivo</label><select class="input" id="ia_reason">${Object.entries(INACTIVE_LABEL).map(([k,l])=>`<option value="${k}">${l}</option>`).join('')}</select>
+    <label class="field-label">Nota <span>(opcional)</span></label><input class="input" id="ia_note" maxlength="200" placeholder="ex: vendido ao Sr. Tembe">
+    <div id="ia_error" class="auth-error hidden"></div>
+    <div style="display:flex; gap:10px; margin-top:18px;"><button class="btn-ghost" style="flex:1" data-close>Cancelar</button><button class="btn-primary" style="flex:1" id="ia_ok">Inativar</button></div>`);
+  b.addEventListener('click', e=>{ if(e.target.dataset.close!==undefined && after) after(); });
+  b.querySelector('#ia_ok').onclick = async ()=>{
+    try{ await api(`/api/vehicles/${id}`, {method:'PUT', body:JSON.stringify({status:'inativo', inactive_reason:b.querySelector('#ia_reason').value, inactive_note:b.querySelector('#ia_note').value})});
+      b.remove(); toast('Veículo inativado.'); after && after(); }
+    catch(err){ showFormError(b.querySelector('#ia_error'), err); }
+  };
+};
+
+window.openVehicleFile = async (vid)=>{
+  let f;
+  try{ f = await api(`/api/vehicles/${vid}/file`); }catch(err){ toast(err.message, true); return; }
+  const v = f.vehicle, m = f.money, manage = can('vehicles.manage');
+  const reload = ()=>{ document.querySelectorAll('.modal-backdrop').forEach(x=>x.remove()); openVehicleFile(vid); };
+  const photo = v.photos.length ? `<img class="vf-photo" src="${esc(v.photos[0].thumb_url||v.photos[0].url)}" alt="">` : `<div class="vf-photo empty">${IC.car||''}</div>`;
+  const st = v.status==='inativo' ? `<span class="badge neutral">Inativo${v.inactive_reason_label?' — '+esc(v.inactive_reason_label):''}</span>` : badge(v.status);
+  const sec = (title, body, action='')=> `<div class="vf-sec"><div class="vf-sec-h"><h4>${title}</h4>${action}</div>${body}</div>`;
+  const b = modalShell(`<div class="vf-head">${photo}<div style="flex:1; min-width:0;">
+      <h3 style="margin:0;">${esc((v.marca? v.marca+' ' : '')+v.name)}</h3>
+      <div class="sub" style="margin:4px 0;"><span class="mono">${esc(v.plate)}</span> · ${CAT_LABEL[v.category]||esc(v.category)}${v.year? ' · '+v.year : ''}${v.color? ' · '+esc(v.color) : ''}</div>
+      <div style="display:flex; gap:6px; flex-wrap:wrap; align-items:center;">${st}<span class="badge neutral">${kmFmt(v.odometer_km)}</span>
+        ${f.open_damages? `<span class="badge danger">${f.open_damages} dano${f.open_damages>1?'s':''} por reparar</span>`:''}
+        ${f.plans.some(p=>p.status==='atrasada')? '<span class="badge danger">Manutenção em atraso</span>' : f.plans.some(p=>p.status==='proxima')? '<span class="badge warn">Manutenção a chegar</span>' : ''}</div>
+      ${v.status==='inativo' && v.inactive_since ? `<div class="sub" style="margin:6px 0 0;">Inativo desde ${fmtDate(v.inactive_since)}${v.inactive_note?' · '+esc(v.inactive_note):''}</div>`:''}
+    </div><button class="btn-mini" data-close aria-label="Fechar">✕</button></div>
+    ${manage ? `<div class="vf-actions"><button class="btn-mini solid-primary" id="vf_dmg">+ Dano</button>${can('maintenance')?'<button class="btn-mini" id="vf_mt">+ Manutenção</button>':''}
+      <button class="btn-mini" id="vf_bl">Bloquear datas</button><button class="btn-mini" id="vf_edit">Editar dados</button>
+      ${v.status==='inativo' ? '<button class="btn-mini solid-ok" id="vf_act">Reativar</button>' : '<button class="btn-mini" id="vf_inact">Inativar</button>'}</div>` : ''}
+    ${m ? `<div class="kpis vf-kpis"><div class="kpi"><b>MT ${money(m.revenue)}</b><span>Faturado em ${m.year}</span></div>
+      <div class="kpi"><b>MT ${money(m.expenses + m.maintenance)}</b><span>Despesas e manutenção</span></div>
+      <div class="kpi"><b class="${m.result<0?'neg':''}">MT ${money(m.result)}</b><span>Resultado estimado</span></div>
+      <div class="kpi"><b>${m.days_rented}</b><span>Dias alugado (${Math.round(100*m.days_rented/Math.max(1,m.days_so_far))}% do ano)</span></div></div>` : ''}
+    ${sec('Manutenção', (f.plans.length ? f.plans.map(p=>`<div class="vf-row"><div><b>${esc(p.type_label)}</b><br><span class="sub" style="margin:0;">${esc(p.rule_label)} · próxima: ${esc(planDueText(p))}</span></div><span class="badge ${PLAN_TONE[p.status]}">${esc(p.status_label)}</span></div>`).join('')
+        : `<div class="empty" style="padding:10px;">Sem plano de manutenção. ${can('maintenance')?'<a href="#" id="vf_plan">Criar um plano</a> e a RideMatch avisa quando estiver a chegar.':''}</div>`)
+      + (f.maintenance.length ? `<details class="vf-more"><summary>Histórico (${f.maintenance.length})</summary>${f.maintenance.map(r=>`<div class="vf-row"><div>${esc(r.type_label)}${r.description?' — '+esc(r.description):''}<br><span class="sub" style="margin:0;">${r.done_at?'Feito em '+fmtDate(r.done_at):'Agendado para '+fmtDate(r.next_due_at)}${r.odometer_km!=null?' · '+kmFmt(r.odometer_km):''}</span></div>${r.cost?`<span class="mono">MT ${money(r.cost)}</span>`:''}</div>`).join('')}</details>` : ''))}
+    ${sec('Danos', f.damages.length ? f.damages.map(d=>`<div class="vf-row"><div><b>${esc(d.description)}</b><br><span class="sub" style="margin:0;">${esc(d.part_label)} · ${esc(d.severity_label)} · ${fmtDate(d.created_at)}${d.booking_id?` · reserva RM-${String(d.booking_id).padStart(6,'0')}${d.customer_name?' ('+esc(d.customer_name)+')':''}`:''}${d.amount?` · cobrado MT ${money(d.amount)}`:''}${d.repair_cost?` · reparação MT ${money(d.repair_cost)}`:''}</span>
+        ${d.photos.length?`<div class="vf-thumbs">${d.photos.slice(0,4).map(u=>`<a href="${esc(u)}" target="_blank" rel="noopener"><img src="${esc(u)}" alt="foto do dano"></a>`).join('')}</div>`:''}</div>
+        <div style="text-align:right;"><span class="badge ${DMG_TONE[d.status]}">${esc(d.status_label)}</span>${manage && d.open?`<br><button class="btn-mini" style="margin-top:4px;" data-dmg="${d.id}">Atualizar</button>`:''}</div></div>`).join('')
+      : '<div class="empty" style="padding:10px;">Sem danos registados.</div>')}
+    ${sec('Documentos', f.documents.length ? f.documents.map(d=>`<div class="vf-row"><div>${esc(d.label)}${d.expires_at?`<br><span class="sub" style="margin:0;">Válido até ${fmtDate(d.expires_at)}</span>`:''}</div>
+        <span class="badge ${d.expired?'danger':d.expiring?'warn':d.status==='verified'?'ok':'neutral'}">${d.expired?'Expirado':d.expiring?'A expirar':STATUS_LABEL[d.status]||esc(d.status)}</span></div>`).join('')
+      : '<div class="empty" style="padding:10px;">Sem documentos do veículo.</div>', manage?`<button class="btn-mini" id="vf_docs">Gerir</button>`:'')}
+    ${sec('Datas bloqueadas', f.blocks.length ? f.blocks.map(x=>`<div class="vf-row"><div>${fmtDate(x.start_date)}${x.end_date!==x.start_date?' a '+fmtDate(x.end_date):''}<br><span class="sub" style="margin:0;">${esc(BLOCK_REASON_LABEL[x.reason]||x.reason)}${x.notes?' · '+esc(x.notes):''}</span></div></div>`).join('') : '<div class="empty" style="padding:10px;">Nenhuma data bloqueada.</div>')}
+    ${sec(`Últimas reservas <span class="sub" style="font-weight:400;">(${f.counts.rentals} aluguer${f.counts.rentals===1?'':'es'} no total)</span>`, f.bookings.length ? f.bookings.map(x=>`<div class="vf-row"><div><b>${esc(x.customer_name)}</b><br><span class="sub" style="margin:0;">RM-${String(x.id).padStart(6,'0')} · ${fmtDate(x.start_date)} a ${fmtDate(x.end_date)}</span></div><div style="text-align:right;">${badge(x.status)}<br><span class="mono" style="font-size:12px;">MT ${money(x.total_price)}</span></div></div>`).join('') : '<div class="empty" style="padding:10px;">Ainda sem reservas.</div>')}`, true);
+  b.querySelector('.modal').classList.add('vf');
+  const on = (id, fn)=>{ const x = b.querySelector('#'+id); if(x) x.onclick = (e)=>{ e.preventDefault(); fn(); }; };
+  on('vf_dmg', ()=> openDamageForm(vid, f.bookings, reload));
+  on('vf_mt', ()=> openAddMaintenance([v], reload));
+  on('vf_plan', ()=> openPlanForm([v], reload, [v.id]));
+  on('vf_bl', ()=>{ b.remove(); openBlocks(vid, v.name); });
+  on('vf_edit', ()=>{ b.remove(); openEditVehicle(vid); });
+  on('vf_docs', ()=>{ b.remove(); openVehicleDocs(vid, v.name); });
+  on('vf_inact', ()=> setVehicleInactive(vid, v.name, ()=>{ reload(); if(state.view==='vehicles') setView('vehicles'); }));
+  on('vf_act', async ()=>{ try{ await api(`/api/vehicles/${vid}`, {method:'PUT', body:JSON.stringify({status:'disponivel'})}); toast('Veículo reativado.'); reload(); if(state.view==='vehicles') setView('vehicles'); }catch(err){ toast(err.message, true); } });
+  b.querySelectorAll('[data-dmg]').forEach(x=> x.onclick = ()=> openDamageUpdate(f.damages.find(d=>d.id==x.dataset.dmg), reload));
+};
+
+window.openDamageForm = (vid, bookings, after)=>{
+  const b = modalShell(`<h3>Registar dano</h3>
+    <div class="sub">Os danos encontrados na devolução já ficam registados sozinhos. Use isto para danos vistos noutra altura (lavagem, oficina, entrega…).</div>
+    <label class="field-label">O que aconteceu</label><input class="input" id="dm_desc" maxlength="300" placeholder="ex: risco na porta da frente do lado do condutor">
+    <div class="row-2"><div><label class="field-label">Zona</label><select class="input" id="dm_part">${Object.entries(DMG_PART).map(([k,l])=>`<option value="${k}">${l}</option>`).join('')}</select></div>
+      <div><label class="field-label">Gravidade</label><select class="input" id="dm_sev">${Object.entries(DMG_SEV).map(([k,l])=>`<option value="${k}">${l}</option>`).join('')}</select></div></div>
+    <label class="field-label">Reserva <span>(opcional — se foi durante um aluguer)</span></label>
+    <select class="input" id="dm_bk"><option value="">Nenhuma</option>${(bookings||[]).filter(x=>['em_curso','concluida','confirmada'].includes(x.status)).map(x=>`<option value="${x.id}">RM-${String(x.id).padStart(6,'0')} · ${esc(x.customer_name)} · ${fmtDate(x.start_date)}</option>`).join('')}</select>
+    <div id="dm_amt_w" class="hidden"><label class="field-label">Valor cobrado ao cliente (MT) <span>(opcional)</span></label><input class="input" type="number" min="0" id="dm_amt"></div>
+    <label class="field-label">Fotos <span>(até 6, opcional)</span></label><input class="input" type="file" id="dm_photos" accept="image/*" multiple>
+    <div id="dm_error" class="auth-error hidden"></div>
+    <div style="display:flex; gap:10px; margin-top:18px;"><button class="btn-ghost" style="flex:1" data-close>Cancelar</button><button class="btn-primary" style="flex:1" id="dm_ok">Registar dano</button></div>`);
+  b.querySelector('#dm_bk').onchange = (e)=> b.querySelector('#dm_amt_w').classList.toggle('hidden', !e.target.value);
+  b.querySelector('#dm_ok').onclick = async (e)=>{
+    const err = b.querySelector('#dm_error');
+    if(firstError([[b.querySelector('#dm_desc').value.trim().length<3 ? 'Descreva o dano (ex: risco na porta da frente).' : null, 'dm_desc']], err, b)) return;
+    const fd = new FormData();
+    fd.append('description', b.querySelector('#dm_desc').value); fd.append('part', b.querySelector('#dm_part').value);
+    fd.append('severity', b.querySelector('#dm_sev').value); fd.append('booking_id', b.querySelector('#dm_bk').value);
+    if(b.querySelector('#dm_bk').value) fd.append('amount', b.querySelector('#dm_amt').value);
+    for(const x of b.querySelector('#dm_photos').files) fd.append('photos', x);
+    e.target.disabled = true;
+    try{ await postForm(`/api/vehicles/${vid}/damages`, fd); b.remove(); toast('Dano registado.'); after && after(); }
+    catch(er){ showFormError(err, er, {description:'dm_desc', amount:'dm_amt', booking_id:'dm_bk', photos:'dm_photos'}, b); e.target.disabled = false; }
+  };
+};
+
+window.openDamageUpdate = (d, after)=>{
+  const today = calIso(new Date());
+  const b = modalShell(`<h3>Reparação do dano</h3><div class="sub">${esc(d.description)} · ${esc(d.part_label)}</div>
+    <label class="field-label">Estado</label><select class="input" id="du_st">${Object.entries(DMG_STATUS).map(([k,l])=>`<option value="${k}" ${k===d.status?'selected':''}>${l}</option>`).join('')}</select>
+    <div class="row-2"><div><label class="field-label">Custo da reparação (MT)</label><input class="input" type="number" min="0" id="du_cost" value="${d.repair_cost||''}"></div>
+      <div id="du_date_w"><label class="field-label">Reparado em</label><input class="input" type="date" id="du_date" max="${today}" value="${today}"></div></div>
+    ${can('finance.reports') ? '<label class="check-line" id="du_exp_w"><input type="checkbox" id="du_exp" checked> Lançar o custo nas despesas deste carro</label>' : ''}
+    <label class="field-label">Nota <span>(opcional)</span></label><input class="input" id="du_note" maxlength="300" value="${esc(d.notes||'')}" placeholder="ex: oficina do Sr. Mabunda">
+    <div id="du_error" class="auth-error hidden"></div>
+    <div style="display:flex; gap:10px; margin-top:18px;"><button class="btn-ghost" style="flex:1" data-close>Cancelar</button><button class="btn-primary" style="flex:1" id="du_ok">Guardar</button></div>`);
+  const sync = ()=>{ const r = b.querySelector('#du_st').value==='reparado'; b.querySelector('#du_date_w').classList.toggle('hidden', !r); const x = b.querySelector('#du_exp_w'); if(x) x.classList.toggle('hidden', !r); };
+  b.querySelector('#du_st').onchange = sync; sync();
+  b.querySelector('#du_ok').onclick = async ()=>{
+    const st = b.querySelector('#du_st').value;
+    try{ const r = await api(`/api/damages/${d.id}`, {method:'PUT', body:JSON.stringify({status:st, repair_cost:b.querySelector('#du_cost').value||null,
+        repaired_at: st==='reparado' ? b.querySelector('#du_date').value : null, add_expense: !!(b.querySelector('#du_exp')||{}).checked, notes:b.querySelector('#du_note').value})});
+      b.remove(); toast(r.expense_id ? 'Guardado — custo lançado nas despesas.' : 'Guardado.'); after && after(); }
+    catch(er){ showFormError(b.querySelector('#du_error'), er, {repair_cost:'du_cost', repaired_at:'du_date'}, b); }
+  };
+};
+
+window.openPlanForm = (vehicles, after, preselect)=>{
+  const tpl = {troca_oleo:[10000,6], revisao:[20000,12], pneus:[40000,''], travoes:[30000,''], seguro:['',12], inspecao:['',12], bateria:['',24], outro:['','']};
+  const pre = new Set(preselect || vehicles.map(v=>v.id));
+  const b = modalShell(`<h3>Plano de manutenção</h3>
+    <div class="sub">Diga de quanto em quanto tempo se faz. A RideMatch calcula a próxima e avisa 30 dias (ou 1 000 km) antes.</div>
+    <label class="field-label">O quê</label><select class="input" id="pl_type">${Object.entries(MAINT_TYPE_LABEL).map(([k,l])=>`<option value="${k}">${l}</option>`).join('')}</select>
+    <div class="row-2"><div><label class="field-label">A cada (km)</label><input class="input" type="number" min="0" id="pl_km" placeholder="10000"></div>
+      <div><label class="field-label">Ou a cada (meses)</label><input class="input" type="number" min="0" id="pl_mo" placeholder="6"></div></div>
+    <div class="row-2"><div><label class="field-label">Última vez <span>(opcional)</span></label><input class="input" type="date" id="pl_last" max="${calIso(new Date())}"></div>
+      <div><label class="field-label">Com quantos km <span>(opcional)</span></label><input class="input" type="number" min="0" id="pl_lastkm"></div></div>
+    <div class="sub" style="margin-top:4px;">Sem "última vez", usa a última manutenção desse tipo já registada.</div>
+    <label class="field-label">Veículos ${vehicles.length>1?'<a href="#" id="pl_all" style="font-weight:400;">todos</a>':''}</label>
+    <div class="pl-vehicles">${vehicles.map(v=>`<label class="check-line"><input type="checkbox" value="${v.id}" ${pre.has(v.id)?'checked':''}> ${esc((v.marca?v.marca+' ':'')+v.name)} <span class="mono sub" style="margin:0;">${esc(v.plate)}</span></label>`).join('')}</div>
+    <div id="pl_error" class="auth-error hidden"></div>
+    <div style="display:flex; gap:10px; margin-top:18px;"><button class="btn-ghost" style="flex:1" data-close>Cancelar</button><button class="btn-primary" style="flex:1" id="pl_ok">Guardar plano</button></div>`);
+  const fill = ()=>{ const [k,mo] = tpl[b.querySelector('#pl_type').value] || ['','']; b.querySelector('#pl_km').value = k; b.querySelector('#pl_mo').value = mo; };
+  b.querySelector('#pl_type').onchange = fill; fill();
+  const all = b.querySelector('#pl_all'); if(all) all.onclick = (e)=>{ e.preventDefault(); b.querySelectorAll('.pl-vehicles input').forEach(x=> x.checked = true); };
+  b.querySelector('#pl_ok').onclick = async ()=>{
+    const ids = [...b.querySelectorAll('.pl-vehicles input:checked')].map(x=> +x.value);
+    try{ const r = await api('/api/maintenance/plans', {method:'POST', body:JSON.stringify({type:b.querySelector('#pl_type').value, every_km:b.querySelector('#pl_km').value,
+        every_months:b.querySelector('#pl_mo').value, last_done_at:b.querySelector('#pl_last').value||null, last_done_km:b.querySelector('#pl_lastkm').value, vehicle_ids:ids})});
+      b.remove(); toast(r.updated && !r.created ? 'Plano atualizado.' : `Plano criado para ${r.created+r.updated} veículo${r.created+r.updated>1?'s':''}.`); after && after(); }
+    catch(er){ showFormError(b.querySelector('#pl_error'), er, {every_km:'pl_km', every_months:'pl_mo', last_done_at:'pl_last', last_done_km:'pl_lastkm'}, b); }
+  };
+};
+window.stopPlan = async (id)=>{
+  if(!confirm('Deixar de seguir este plano? O histórico de manutenção fica guardado.')) return;
+  try{ await api(`/api/maintenance/plans/${id}`, {method:'DELETE'}); toast('Plano parado.'); setView('maintenance'); }catch(err){ toast(err.message, true); }
+};
+
+// Calendário: tocar num dia livre bloqueia; tocar num dia bloqueado desbloqueia
+window.calQuickAction = (vid, iso, data)=>{
+  const v = data.vehicles.find(x=> x.id===vid); if(!v) return;
+  const bl = calBlockOn(v, iso), bk = calBookingOn(v, iso);
+  const name = esc((v.marca? v.marca+' ' : '')+v.name);
+  if(bk){ toast(`${calBookingLabel(bk)} — ${bk.customer_name}. Abra em Reservas para alterar.`); return; }
+  if(bl){
+    const b = modalShell(`<h3>${name} — dia bloqueado</h3><div class="sub">${fmtDate(bl.start_date)}${bl.end_date!==bl.start_date?' a '+fmtDate(bl.end_date):''} · ${esc(BLOCK_REASON_LABEL[bl.reason]||bl.reason)}${bl.notes?' · '+esc(bl.notes):''}</div>
+      <div style="display:flex; gap:10px; margin-top:18px;"><button class="btn-ghost" style="flex:1" data-close>Fechar</button><button class="btn-primary danger" style="flex:1" id="cq_del">Desbloquear</button></div>`);
+    b.querySelector('#cq_del').onclick = async ()=>{ try{ await api(`/api/vehicles/${vid}/blocks/${bl.id}`, {method:'DELETE'}); b.remove(); toast('Datas desbloqueadas.'); setView('calendar'); }catch(err){ toast(err.message, true); } };
+    return;
+  }
+  if(v.status==='inativo'){ toast('Este veículo está inativo.'); return; }
+  if(iso < calIso(new Date())){ toast('Não é possível bloquear dias que já passaram.', true); return; }
+  const b = modalShell(`<h3>Bloquear ${name}</h3><div class="sub">Os clientes veem só "reservado", nunca o motivo.</div>
+    <div class="row-2"><div><label class="field-label">De</label><input class="input" type="date" id="cq_s" value="${iso}" min="${calIso(new Date())}"></div>
+      <div><label class="field-label">Até (inclusive)</label><input class="input" type="date" id="cq_e" value="${iso}" min="${calIso(new Date())}"></div></div>
+    <label class="field-label">Motivo</label><select class="input" id="cq_r">${Object.entries(BLOCK_REASON_LABEL).map(([k,l])=>`<option value="${k}">${l}</option>`).join('')}</select>
+    <label class="field-label">Nota <span>(só para si)</span></label><input class="input" id="cq_n" maxlength="200" placeholder="ex: oficina para revisão">
+    <div id="cq_error" class="auth-error hidden"></div>
+    <div style="display:flex; gap:10px; margin-top:18px;"><button class="btn-ghost" style="flex:1" data-close>Cancelar</button><button class="btn-primary" style="flex:1" id="cq_ok">Bloquear</button></div>`);
+  b.querySelector('#cq_ok').onclick = async ()=>{
+    try{ await api(`/api/vehicles/${vid}/blocks`, {method:'POST', body:JSON.stringify({start_date:b.querySelector('#cq_s').value, end_date:b.querySelector('#cq_e').value, reason:b.querySelector('#cq_r').value, notes:b.querySelector('#cq_n').value})});
+      b.remove(); toast('Datas bloqueadas.'); setView('calendar'); }
+    catch(err){ showFormError(b.querySelector('#cq_error'), err, {start_date:'cq_s', end_date:'cq_e'}, b); }
+  };
+};
 
 /* ================= CUPÕES ================= */
 RENDERERS.coupons = async (el)=>{
@@ -4383,7 +4619,7 @@ window.openCheckout = async (bid)=>{
       ${needLicense ? `<div><label class="field-label">Carta de condução</label><input class="input" id="co_lic" value="${esc(bk.driver_license_number||'')}"></div>
       <div><label class="field-label">Carta válida até</label><input class="input" type="date" id="co_lexp"></div>` : '<div class="sub" style="align-self:end;">Com motorista da frota: não precisa de carta do cliente.</div>'}</div>
       <label class="check-line big"><input type="checkbox" id="co_docs"> Vi os documentos originais e conferem com o cliente</label></div></div>
-    <div class="ck-step"><div class="ck-n">2</div><div class="ck-body"><h4>Vistoria de entrega</h4>${inspectionFields('co')}</div></div>
+    <div class="ck-step"><div class="ck-n">2</div><div class="ck-body"><h4>Vistoria de entrega</h4><div id="co_known"></div>${inspectionFields('co')}</div></div>
     <div class="ck-step"><div class="ck-n">3</div><div class="ck-body"><h4>Contrato</h4>
       <p class="sub" style="margin-top:0;">${onlineContract ? 'O cliente já aceitou o contrato online. A assinatura aqui é opcional.' : 'Mostre o contrato ao cliente e peça-lhe para assinar com o dedo.'} <a href="#" onclick="openContract(${bid}); return false;">Ver contrato</a></p>
       <label class="field-label">Nome de quem assina</label><input class="input" id="co_signer" value="${esc(bk.customer_name)}">
@@ -4394,6 +4630,10 @@ window.openCheckout = async (bid)=>{
       <div><label class="field-label">Referência <span>(opcional)</span></label><input class="input" id="co_dep_ref" maxlength="80" placeholder="ex: código M-Pesa"></div></div></div></div>
     <div style="display:flex; gap:10px; margin-top:16px;"><button class="btn-ghost" style="flex:1" data-close>Cancelar</button><button class="btn-primary big" style="flex:2" id="co_save">Entregar carro</button></div>`, true);
   wireFuel(b, 'co');
+  if(bk.vehicle_id) api(`/api/vehicles/${bk.vehicle_id}/damages?open=1`).then(r=>{
+    const box = b.querySelector('#co_known'); if(!box || !r.damages.length) return;
+    box.innerHTML = `<div class="notice-soft"><b>Danos que o carro já tem</b> (não são deste cliente — mostre-os na vistoria):<ul>${r.damages.map(d=>`<li>${esc(d.description)} · ${esc(d.part_label)}</li>`).join('')}</ul></div>`;
+  }).catch(()=>{});
   const pad = signaturePad(b.querySelector('#co_sig'));
   b.querySelector('#co_sig_clear').onclick = ()=> pad.clear();
   b.querySelector('#co_save').onclick = async ()=>{

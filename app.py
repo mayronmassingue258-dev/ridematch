@@ -48,7 +48,7 @@ from werkzeug.middleware.proxy_fix import ProxyFix
 
 from services.recommendation import (CriteriaError, parse_criteria, recommend as smartmatch_recommend,
                                      load_weights as smartmatch_weights)
-from services.fleet import vehicle_stats as fleet_vehicle_stats, totals as fleet_totals, find_conflicts as fleet_find_conflicts
+from services.fleet import vehicle_stats as fleet_vehicle_stats, totals as fleet_totals, find_conflicts as fleet_find_conflicts, days_in_range as fleet_days_in_range
 from services.alerts import build_alerts, IDLE_DAYS as ALERT_IDLE_DAYS
 from services import reports_pdf
 from services import plans as plan_svc
@@ -59,6 +59,7 @@ from services import operations as ops
 from services import checkin as ck
 from services import credits as cr
 from services import invoices as inv_svc
+from services import fleet_care as care_svc
 from services.nl_parser import FIELD_LABELS as NL_FIELD_LABELS, interpret as nl_interpret
 from services.gps import (clean_position as gps_clean_position, geofence_transitions as gps_geofence_transitions,
                           parse_osmand as gps_parse_osmand,
@@ -704,7 +705,7 @@ CREATE TABLE IF NOT EXISTS vehicles (
     plate TEXT UNIQUE NOT NULL,
     price_per_day REAL NOT NULL,
     location TEXT NOT NULL,
-    status TEXT NOT NULL DEFAULT 'disponivel' CHECK(status IN ('disponivel','alugado','manutencao')),
+    status TEXT NOT NULL DEFAULT 'disponivel' CHECK(status IN ('disponivel','alugado','manutencao','inativo')),
     lat REAL,
     lng REAL,
     last_location_update TEXT,
@@ -1244,7 +1245,13 @@ CREATE TABLE IF NOT EXISTS damages (
     photos TEXT,
     status TEXT NOT NULL DEFAULT 'registado',
     created_by INTEGER REFERENCES users(id),
-    created_at TEXT NOT NULL DEFAULT (datetime('now'))
+    created_at TEXT NOT NULL DEFAULT (datetime('now')),
+    part TEXT,
+    severity TEXT,
+    repair_cost REAL,
+    repaired_at TEXT,
+    notes TEXT,
+    updated_at TEXT
 );
 
 CREATE TABLE IF NOT EXISTS owner_settings (
@@ -1309,6 +1316,20 @@ CREATE TABLE IF NOT EXISTS ai_usage (
     input_tokens INTEGER,
     output_tokens INTEGER,
     status TEXT NOT NULL DEFAULT 'ok',
+    created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+CREATE TABLE IF NOT EXISTS maintenance_plans (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    vehicle_id INTEGER NOT NULL REFERENCES vehicles(id),
+    type TEXT NOT NULL,
+    every_km INTEGER,
+    every_months INTEGER,
+    last_done_at TEXT,
+    last_done_km INTEGER,
+    active INTEGER NOT NULL DEFAULT 1,
+    notified_for TEXT,
+    created_by INTEGER REFERENCES users(id),
     created_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
 
@@ -1548,6 +1569,10 @@ def migrate_db_postgres():
     Corre sempre que a app arranca; cada instrução é segura de repetir (idempotente)."""
     db = _raw_connect()
     column_migrations = [
+        ("vehicles", "inactive_reason", "TEXT"),          # Fase D: porque está inativo (vendido, avariado…)
+        ("vehicles", "inactive_note", "TEXT"),
+        ("vehicles", "inactive_since", "TEXT"),
+        ("maintenance_records", "odometer_km", "INTEGER"),  # km no dia da manutenção (planos por km)
         ("bookings", "deposit_amount", "REAL NOT NULL DEFAULT 0"),
         ("bookings", "deposit_status", "TEXT NOT NULL DEFAULT 'pendente'"),
         ("bookings", "deposit_notes", "TEXT"),
@@ -1755,6 +1780,17 @@ def migrate_db_postgres():
         "CREATE UNIQUE INDEX IF NOT EXISTS idx_credit_commission_once ON credit_ledger(booking_id) WHERE kind='comissao'",
         "CREATE UNIQUE INDEX IF NOT EXISTS idx_credit_topup_ref ON credit_topups(method, UPPER(reference)) WHERE status <> 'rejeitado'",
         "CREATE INDEX IF NOT EXISTS idx_damages_customer ON damages(customer_id)",
+        # Fase D: estado "inativo", detalhes dos danos e planos de manutenção (um plano ativo por veículo e tipo)
+        "ALTER TABLE vehicles DROP CONSTRAINT IF EXISTS vehicles_status_check",
+        "ALTER TABLE vehicles ADD CONSTRAINT vehicles_status_check CHECK (status IN ('disponivel','alugado','manutencao','inativo'))",
+        "ALTER TABLE damages ADD COLUMN IF NOT EXISTS part TEXT",
+        "ALTER TABLE damages ADD COLUMN IF NOT EXISTS severity TEXT",
+        "ALTER TABLE damages ADD COLUMN IF NOT EXISTS repair_cost REAL",
+        "ALTER TABLE damages ADD COLUMN IF NOT EXISTS repaired_at TEXT",
+        "ALTER TABLE damages ADD COLUMN IF NOT EXISTS notes TEXT",
+        "ALTER TABLE damages ADD COLUMN IF NOT EXISTS updated_at TEXT",
+        "CREATE UNIQUE INDEX IF NOT EXISTS idx_maint_plans_once ON maintenance_plans(vehicle_id, type) WHERE active=1",
+        "CREATE INDEX IF NOT EXISTS idx_maint_records_vehicle ON maintenance_records(vehicle_id, type)",
         # faturas: números seguidos e únicos por emissor/série/ano; uma fatura válida por reserva, por mês de
         # mensalidade e por carregamento
         "CREATE UNIQUE INDEX IF NOT EXISTS idx_invoices_number ON invoices(issuer_id, series, year, seq)",
@@ -2150,6 +2186,9 @@ ENDPOINT_PERMISSIONS = {
     "list_payments": "bookings.manage",   # valores pagos: não é para o motorista
     "list_messages": "messages", "send_message": "messages", "list_conversations": "messages",
     "create_maintenance": "maintenance", "list_vehicle_maintenance": "maintenance", "upcoming_maintenance": "maintenance",
+    "list_maintenance_plans": "maintenance", "save_maintenance_plan": "maintenance", "stop_maintenance_plan": "maintenance",
+    "list_vehicle_damages": "vehicles.view", "create_vehicle_damage": "vehicles.manage", "update_damage": "vehicles.manage",
+    "vehicle_file": "vehicles.view",
     "list_vehicle_blocks": "vehicles.view", "create_vehicle_block": "vehicles.manage",
     "delete_vehicle_block": "vehicles.manage",
     "list_expenses": "finance.reports", "create_expense": "finance.reports", "delete_expense": "finance.reports",
@@ -2868,7 +2907,7 @@ def user_payload(user):
 
 PUBLIC_VEHICLE_SQL = (
     " AND EXISTS (SELECT 1 FROM vehicle_photos vp WHERE vp.vehicle_id = v.id)"
-    " AND v.approval_status='approved' AND v.status != 'manutencao'"
+    " AND v.approval_status='approved' AND v.status NOT IN ('manutencao','inativo')"
     " AND v.owner_id IN (SELECT id FROM users WHERE status='ativo' AND (role='admin' OR verification_status='verified'))"
     " AND NOT (EXISTS (SELECT 1 FROM app_meta am WHERE am.key='billing_status' AND am.value='ativa')"
     "  AND EXISTS (SELECT 1 FROM app_meta am WHERE am.key='prepaid_credit' AND am.value='ligado')"
@@ -3453,12 +3492,25 @@ def update_vehicle(vid):
         return jsonify({"error": "Veículo não encontrado."}), 404
     if not owns_vehicle(vehicle, g.current_user):
         return jsonify({"error": "Sem permissão para alterar este veículo."}), 403
-    if "status" in data and data["status"] not in ("disponivel", "alugado", "manutencao"):
+    if "status" in data and data["status"] not in ("disponivel", "alugado", "manutencao", "inativo"):
         return jsonify({"error": "Estado inválido."}), 400
     updates = {}
     if "status" in data:
         updates["status"] = data["status"]
-    spec_keys = set(data) - {"status", "plate", "owner_id"}
+        if data["status"] == "inativo" and vehicle["status"] != "inativo":
+            reason = data.get("inactive_reason")
+            if reason not in care_svc.INACTIVE_REASONS:
+                raise ValidationError("Escolha o motivo (vendido, avariado…).", "inactive_reason")
+            busy = db.execute("SELECT id, start_date FROM bookings WHERE vehicle_id=? AND status IN ('pendente','confirmada','em_curso') "
+                              "ORDER BY start_date LIMIT 1", (vid,)).fetchone()
+            if busy:
+                return jsonify({"error": f"Este veículo ainda tem a reserva RM-{busy['id']:06d} ({fmt_dt_pt(busy['start_date'])}) "
+                                         "por cumprir. Termine-a ou cancele-a antes de o inativar."}), 409
+            updates.update({"inactive_reason": reason, "inactive_note": clean_text(data.get("inactive_note"), 200) or None,
+                            "inactive_since": _local_now().strftime("%Y-%m-%d")})
+        elif data["status"] != "inativo" and vehicle["status"] == "inativo":
+            updates.update({"inactive_reason": None, "inactive_note": None, "inactive_since": None})
+    spec_keys = set(data) - {"status", "plate", "owner_id", "inactive_reason", "inactive_note"}
     if spec_keys:
         # valida o veículo completo (o que já existia + o que mudou), nunca só os campos enviados
         merged = {**row_to_dict(vehicle), **{k: data[k] for k in spec_keys}}
@@ -3467,16 +3519,17 @@ def update_vehicle(vid):
     if updates:
         set_clause = ", ".join(f"{k}=?" for k in updates)
         db.execute(f"UPDATE vehicles SET {set_clause} WHERE id=?", (*updates.values(), vid))
-        if vehicle["approval_status"] == "rejected" and g.current_user["role"] != "admin" and set(updates) - {"status"}:
+        status_keys = {"status", "inactive_reason", "inactive_note", "inactive_since"}
+        if vehicle["approval_status"] == "rejected" and g.current_user["role"] != "admin" and set(updates) - status_keys:
             # corrigido depois de rejeitado pelo Admin -> volta à revisão humana
             db.execute("UPDATE vehicles SET approval_status='pending', approval_reason=? WHERE id=?",
                        ("Em revisão pela equipa: corrigido depois de rejeitado", vid))
             notify_role("admin", "Veículo reenviado para revisão",
                         f"{g.current_user['name']} corrigiu o veículo '{vehicle['name']}' e reenviou-o para aprovação.")
         db.commit()
-        if set(updates) - {"status"}:
+        if set(updates) - status_keys:
             auto_review_vehicle(db, vid)
-    log_action(g.current_user["id"], "veiculo_atualizado", f"id={vid}")
+    log_action(g.current_user["id"], "veiculo_atualizado", f"id={vid}" + (f" estado={updates['status']}" if "status" in updates else ""))
     row = db.execute("SELECT * FROM vehicles WHERE id=?", (vid,)).fetchone()
     return jsonify(row_to_dict(row))
 
@@ -4979,7 +5032,7 @@ def owner_plan_get():
     oid = fleet_owner_id()
     u, plan = owner_plan(db, oid)
     enforced = plans_enforced()
-    fleet = db.execute("SELECT COUNT(*) c FROM vehicles WHERE owner_id=?", (oid,)).fetchone()["c"]
+    fleet = db.execute("SELECT COUNT(*) c FROM vehicles WHERE owner_id=? AND status<>'inativo'", (oid,)).fetchone()["c"]
     owner_type = u["owner_type"] or "individual"
     catalog = [p for p in (plan_dict(r) for r in db.execute("SELECT * FROM plans WHERE active=1 ORDER BY sort_order, id").fetchall())
                if plan_svc.audience_allows(p["audience"], owner_type)]
@@ -5588,7 +5641,7 @@ def update_coupon_status(cid):
 @require_roles("admin", "operador")
 def create_maintenance(vid):
     data = request.get_json(force=True)
-    if data.get("type") not in ("troca_oleo", "pneus", "revisao", "seguro", "inspecao", "outro"):
+    if data.get("type") not in care_svc.MAINT_TYPES:
         raise ValidationError("Escolha o tipo de manutenção.", "type")
     for k in ("done_at", "next_due_at"):
         if data.get(k):
@@ -5602,6 +5655,7 @@ def create_maintenance(vid):
         raise ValidationError("A data 'Feito em' não pode ser no futuro.", "done_at")
     data["cost"] = v_number(data.get("cost"), "cost", "o custo (MT)", 0, 10000000, required=False)
     data["description"] = clean_text(data.get("description"), 300) or None
+    km = v_number(data.get("odometer_km"), "odometer_km", "a quilometragem (km)", 0, 3000000, required=False, integer=True)
     db = get_db()
     vehicle = db.execute("SELECT * FROM vehicles WHERE id=?", (vid,)).fetchone()
     if not vehicle:
@@ -5609,11 +5663,18 @@ def create_maintenance(vid):
     if not owns_vehicle(vehicle, g.current_user):
         return jsonify({"error": "Sem permissão para registar manutenção neste veículo."}), 403
     cur = db.execute(
-        """INSERT INTO maintenance_records (vehicle_id,type,description,done_at,next_due_at,cost,created_by)
-           VALUES (?,?,?,?,?,?,?)""",
+        """INSERT INTO maintenance_records (vehicle_id,type,description,done_at,next_due_at,cost,created_by,odometer_km)
+           VALUES (?,?,?,?,?,?,?,?)""",
         (vid, data["type"], data.get("description"), data.get("done_at"), data.get("next_due_at"),
-         data.get("cost"), g.current_user["id"]),
+         data.get("cost"), g.current_user["id"], km),
     )
+    if km is not None:
+        db.execute("UPDATE vehicles SET odometer_km=? WHERE id=? AND (odometer_km IS NULL OR odometer_km < ?)", (km, vid, km))
+    if data.get("done_at"):
+        # o plano deste tipo passa a contar a partir desta manutenção (se for a mais recente)
+        db.execute("UPDATE maintenance_plans SET last_done_at=?, last_done_km=COALESCE(?, last_done_km), notified_for=NULL "
+                   "WHERE vehicle_id=? AND type=? AND active=1 AND (last_done_at IS NULL OR last_done_at <= ?)",
+                   (data["done_at"], km if km is not None else vehicle["odometer_km"], vid, data["type"], data["done_at"]))
     db.commit()
     log_action(g.current_user["id"], "manutencao_registada", f"veiculo id={vid} tipo={data['type']}")
     return jsonify({"id": cur.lastrowid}), 201
@@ -5646,6 +5707,8 @@ def upcoming_maintenance():
         f"""SELECT m.*, v.name AS vehicle_name, v.plate FROM maintenance_records m
            JOIN vehicles v ON v.id=m.vehicle_id
            WHERE m.next_due_at IS NOT NULL AND m.next_due_at <= ? {owner_filter}
+             AND v.status <> 'inativo'
+             AND NOT EXISTS (SELECT 1 FROM maintenance_plans mp WHERE mp.vehicle_id=m.vehicle_id AND mp.type=m.type AND mp.active=1)
            ORDER BY m.next_due_at ASC""", params
     ).fetchall()
     result = []
@@ -5654,6 +5717,324 @@ def upcoming_maintenance():
         d["overdue"] = d["next_due_at"] < today
         result.append(d)
     return jsonify(result)
+
+
+# ---------------------------------------------------------------------------
+# Fase D — planos de manutenção, danos e ficha do veículo (regras em services/fleet_care.py)
+# ---------------------------------------------------------------------------
+def _care_error(exc):
+    raise ValidationError(str(exc), exc.field)
+
+
+def _plan_out(p, odometer_km=None):
+    d = row_to_dict(p)
+    d.update(care_svc.plan_due(d, odometer_km))
+    d["type_label"] = care_svc.MAINT_TYPES.get(d["type"], d["type"])
+    d["rule_label"] = care_svc.plan_rule_label(d)
+    return d
+
+
+def fleet_plans(db, vehicle_id=None):
+    """Planos ativos da frota de quem pede (ou de um veículo), com a próxima data/km e o estado."""
+    scope, params = fleet_scope()
+    q = (f"SELECT mp.*, v.name AS vehicle_name, v.marca, v.plate, v.odometer_km AS vehicle_km FROM maintenance_plans mp "
+         f"JOIN vehicles v ON v.id=mp.vehicle_id WHERE mp.active=1 AND v.status<>'inativo' {scope}")
+    if vehicle_id:
+        q += " AND mp.vehicle_id=?"
+        params = params + [vehicle_id]
+    order = {"atrasada": 0, "proxima": 1, "sem_registo": 2, "em_dia": 3}
+    out = [_plan_out(p, p["vehicle_km"]) for p in db.execute(q + " ORDER BY v.name, mp.type", params).fetchall()]
+    return sorted(out, key=lambda x: (order[x["status"]], x["next_date"] or "9999"))
+
+
+_last_maint_check = 0.0
+MAINT_PLAN_LOCK = 7404   # um pedido de planos de cada vez por frota (evita planos duplicados)
+
+
+def check_maintenance_due(db, force=False):
+    """Avisa a equipa (no máximo 1x/hora) quando um plano fica "a chegar" ou "em atraso" — uma vez por ciclo."""
+    global _last_maint_check
+    if not force and time.time() - _last_maint_check < 3600:
+        return
+    _last_maint_check = time.time()
+    rows = db.execute("SELECT mp.*, v.owner_id, v.name AS vehicle_name, v.plate, v.odometer_km AS vehicle_km "
+                      "FROM maintenance_plans mp JOIN vehicles v ON v.id=mp.vehicle_id "
+                      "WHERE mp.active=1 AND v.status<>'inativo' AND v.owner_id IS NOT NULL").fetchall()
+    sent = False
+    for p in rows:
+        due = care_svc.plan_due(row_to_dict(p), p["vehicle_km"])
+        if due["status"] not in ("proxima", "atrasada"):
+            continue
+        key = f"{due['status']}|{due['next_date']}|{due['next_km']}"
+        if p["notified_for"] == key:
+            continue
+        label = care_svc.MAINT_TYPES.get(p["type"], p["type"])
+        when = " e ".join(x for x in (f"em {fmt_dt_pt(due['next_date'])}" if due["next_date"] else "",
+                                      f"aos {due['next_km']:,} km".replace(",", " ") if due["next_km"] else "") if x)
+        late = due["status"] == "atrasada"
+        notify_team(p["owner_id"], "Manutenção em atraso" if late else "Manutenção a chegar",
+                    f"{label} de {p['vehicle_name']} ({p['plate']}) {'estava marcada' if late else 'está marcada'} {when}. "
+                    "Depois de a fazer, registe-a em Manutenção.", "alerta", roles=("admin_empresa", "gestor_frota"))
+        db.execute("UPDATE maintenance_plans SET notified_for=? WHERE id=?", (key, p["id"]))
+        sent = True
+    if sent:
+        db.commit()
+
+
+@app.get("/api/maintenance/plans")
+@require_roles("admin", "operador")
+def list_maintenance_plans():
+    db = get_db()
+    check_maintenance_due(db)
+    scope, params = fleet_scope()
+    vehicles = db.execute(f"SELECT v.id, v.name, v.marca, v.plate, v.odometer_km FROM vehicles v WHERE v.status<>'inativo' {scope} "
+                          "ORDER BY v.name", params).fetchall()
+    return jsonify({"plans": fleet_plans(db), "vehicles": [row_to_dict(v) for v in vehicles],
+                    "templates": care_svc.PLAN_TEMPLATES, "types": care_svc.MAINT_TYPES})
+
+
+@app.post("/api/maintenance/plans")
+@require_roles("admin", "operador")
+def save_maintenance_plan():
+    """Cria (ou atualiza) o plano de um tipo para um ou vários veículos da frota."""
+    data = request.get_json(force=True, silent=True) or {}
+    try:
+        plan = care_svc.clean_plan(data, _local_now().date())
+    except care_svc.FleetCareError as exc:
+        _care_error(exc)
+    try:
+        ids = sorted({int(x) for x in (data.get("vehicle_ids") or [])})
+    except (TypeError, ValueError):
+        ids = []
+    if not ids or len(ids) > 500:
+        raise ValidationError("Escolha pelo menos um veículo.", "vehicle_ids")
+    db = get_db()
+    vehicles = []
+    for vid in ids:
+        v, err = fleet_vehicle(db, vid)
+        if err:
+            return err
+        vehicles.append(v)
+    db.lock(MAINT_PLAN_LOCK, fleet_owner_id() or 0)
+    created = updated = 0
+    for v in vehicles:
+        last_at, last_km = plan["last_done_at"], plan["last_done_km"]
+        if not last_at:
+            # sem data indicada: usa a última manutenção desse tipo já registada
+            prev = db.execute("SELECT done_at, odometer_km FROM maintenance_records WHERE vehicle_id=? AND type=? AND done_at IS NOT NULL "
+                              "ORDER BY done_at DESC, id DESC LIMIT 1", (v["id"], plan["type"])).fetchone()
+            if prev:
+                last_at, last_km = prev["done_at"], last_km if last_km is not None else prev["odometer_km"]
+        if last_km is None and last_at and plan["every_km"]:
+            last_km = v["odometer_km"]
+        cur = db.execute("SELECT id FROM maintenance_plans WHERE vehicle_id=? AND type=? AND active=1", (v["id"], plan["type"])).fetchone()
+        if cur:
+            db.execute("UPDATE maintenance_plans SET every_km=?, every_months=?, last_done_at=COALESCE(?, last_done_at), "
+                       "last_done_km=COALESCE(?, last_done_km), notified_for=NULL WHERE id=?",
+                       (plan["every_km"], plan["every_months"], last_at, last_km, cur["id"]))
+            updated += 1
+        else:
+            db.execute("INSERT INTO maintenance_plans (vehicle_id, type, every_km, every_months, last_done_at, last_done_km, created_by) "
+                       "VALUES (?,?,?,?,?,?,?)", (v["id"], plan["type"], plan["every_km"], plan["every_months"], last_at, last_km,
+                                                  g.current_user["id"]))
+            created += 1
+    db.commit()
+    log_action(g.current_user["id"], "plano_manutencao", f"tipo={plan['type']} veiculos={ids}")
+    return jsonify({"created": created, "updated": updated, "plans": fleet_plans(db)}), 201
+
+
+@app.delete("/api/maintenance/plans/<int:pid>")
+@require_roles("admin", "operador")
+def stop_maintenance_plan(pid):
+    """Deixa de seguir um plano (fica guardado, desativado)."""
+    db = get_db()
+    p = db.execute("SELECT * FROM maintenance_plans WHERE id=? AND active=1", (pid,)).fetchone()
+    if not p:
+        return jsonify({"error": "Plano não encontrado."}), 404
+    _, err = fleet_vehicle(db, p["vehicle_id"])
+    if err:
+        return err
+    db.execute("UPDATE maintenance_plans SET active=0 WHERE id=?", (pid,))
+    db.commit()
+    log_action(g.current_user["id"], "plano_manutencao_parado", f"plano id={pid}")
+    return jsonify({"ok": True})
+
+
+def _damage_out(r):
+    d = row_to_dict(r)
+    d["part_label"] = care_svc.DAMAGE_PARTS.get(d.get("part") or "outro", "Outro")
+    d["severity_label"] = care_svc.DAMAGE_SEVERITY.get(d.get("severity") or "ligeiro", "Ligeiro")
+    d["status_label"] = care_svc.DAMAGE_STATUS.get(d["status"], d["status"])
+    d["open"] = d["status"] in care_svc.OPEN_DAMAGE
+    try:
+        d["photos"] = json.loads(d.get("photos") or "[]")
+    except ValueError:
+        d["photos"] = []
+    return d
+
+
+def vehicle_damages(db, vid, only_open=False):
+    q = ("SELECT d.*, u.name AS customer_name FROM damages d LEFT JOIN users u ON u.id=d.customer_id WHERE d.vehicle_id=?"
+         + (" AND d.status IN ('registado','em_reparacao')" if only_open else "") + " ORDER BY d.id DESC LIMIT 200")
+    return [_damage_out(r) for r in db.execute(q, (vid,)).fetchall()]
+
+
+@app.get("/api/vehicles/<int:vid>/damages")
+@require_roles("admin", "operador")
+def list_vehicle_damages(vid):
+    db = get_db()
+    _, err = fleet_vehicle(db, vid)
+    if err:
+        return err
+    return jsonify({"damages": vehicle_damages(db, vid, request.args.get("open") == "1"),
+                    "parts": care_svc.DAMAGE_PARTS, "severity": care_svc.DAMAGE_SEVERITY, "status": care_svc.DAMAGE_STATUS})
+
+
+@app.post("/api/vehicles/<int:vid>/damages")
+@require_roles("admin", "operador")
+def create_vehicle_damage(vid):
+    """Regista um dano encontrado no carro (fora da devolução, que já os regista sozinha). Fotos opcionais (até 6)."""
+    db = get_db()
+    v, err = fleet_vehicle(db, vid)
+    if err:
+        return err
+    f = request.form if request.form else (request.get_json(force=True, silent=True) or {})
+    try:
+        dmg = care_svc.clean_damage(f)
+    except care_svc.FleetCareError as exc:
+        _care_error(exc)
+    booking_id = customer_id = None
+    if f.get("booking_id"):
+        try:
+            b = db.execute("SELECT id, user_id FROM bookings WHERE id=? AND vehicle_id=?", (int(f.get("booking_id")), vid)).fetchone()
+        except (TypeError, ValueError):
+            b = None
+        if not b:
+            raise ValidationError("Essa reserva não é deste veículo.", "booking_id")
+        booking_id, customer_id = b["id"], b["user_id"]
+    amount = v_number(f.get("amount"), "amount", "o valor cobrado ao cliente (MT)", 0, 10000000, required=False) or 0
+    if amount and not booking_id:
+        raise ValidationError("Só se cobra ao cliente um dano ligado a uma reserva.", "amount")
+    files = [x for x in request.files.getlist("photos") if x and x.filename] if request.files else []
+    if len(files) > 6:
+        raise ValidationError("Máximo de 6 fotos por dano.", "photos")
+    photos = []
+    for x in files:
+        content = x.read()
+        if not image_kind(content):
+            raise ValidationError(f"{x.filename}: não é uma imagem JPG/PNG/WEBP.", "photos")
+        content, kind = optimize_image(content, 1600)
+        name = f"{uuid.uuid4().hex}.{kind}"
+        with open(os.path.join(UPLOAD_FOLDER, name), "wb") as out:
+            out.write(content)
+        photos.append(f"/uploads/inspections/{name}")
+    cur = db.execute("INSERT INTO damages (vehicle_id, booking_id, customer_id, description, amount, photos, created_by, part, severity, updated_at) "
+                     "VALUES (?,?,?,?,?,?,?,?,?,?)", (vid, booking_id, customer_id, dmg["description"], amount, json.dumps(photos),
+                                                      g.current_user["id"], dmg["part"], dmg["severity"], _local_now().strftime("%Y-%m-%d %H:%M:%S")))
+    db.commit()
+    log_action(g.current_user["id"], "dano_registado", f"veiculo id={vid} dano id={cur.lastrowid}")
+    return jsonify(_damage_out(db.execute("SELECT d.*, NULL AS customer_name FROM damages d WHERE d.id=?", (cur.lastrowid,)).fetchone())), 201
+
+
+@app.put("/api/damages/<int:did>")
+@require_roles("admin", "operador")
+def update_damage(did):
+    """Acompanha a reparação: estado, custo e data. Ao marcar reparado pode lançar o custo nas despesas do carro."""
+    data = request.get_json(force=True, silent=True) or {}
+    db = get_db()
+    d = db.execute("SELECT * FROM damages WHERE id=?", (did,)).fetchone()
+    if not d:
+        return jsonify({"error": "Dano não encontrado."}), 404
+    v, err = fleet_vehicle(db, d["vehicle_id"])
+    if err:
+        return err
+    status = data.get("status", d["status"])
+    if status not in care_svc.DAMAGE_STATUS:
+        raise ValidationError("Estado inválido.", "status")
+    cost = v_number(data.get("repair_cost"), "repair_cost", "o custo da reparação (MT)", 0, 10000000, required=False)
+    repaired_at = None
+    if status == "reparado":
+        try:
+            repaired_at = datetime.date.fromisoformat(str(data.get("repaired_at") or _local_now().date().isoformat())[:10])
+        except ValueError:
+            raise ValidationError("Data inválida.", "repaired_at")
+        if repaired_at > _local_now().date():
+            raise ValidationError("A data da reparação não pode ser no futuro.", "repaired_at")
+    now = _local_now().strftime("%Y-%m-%d %H:%M:%S")
+    db.execute("UPDATE damages SET status=?, repair_cost=COALESCE(?, repair_cost), repaired_at=?, notes=COALESCE(?, notes), updated_at=? "
+               "WHERE id=?", (status, cost, repaired_at.isoformat() if repaired_at else None,
+                              clean_text(data.get("notes"), 300) or None, now, did))
+    expense = None
+    if status == "reparado" and cost and data.get("add_expense") and has_perm("finance.reports") and v["owner_id"]:
+        cur = db.execute("INSERT INTO vehicle_expenses (vehicle_id, owner_id, category, amount, expense_date, notes, created_by) "
+                         "VALUES (?,?,?,?,?,?,?)", (v["id"], v["owner_id"], "manutencao", cost, repaired_at.isoformat(),
+                                                    f"Reparação: {d['description']}"[:200], g.current_user["id"]))
+        expense = cur.lastrowid
+    db.commit()
+    log_action(g.current_user["id"], "dano_atualizado", f"dano id={did} estado={status}")
+    out = _damage_out(db.execute("SELECT d.*, u.name AS customer_name FROM damages d LEFT JOIN users u ON u.id=d.customer_id "
+                                 "WHERE d.id=?", (did,)).fetchone())
+    out["expense_id"] = expense
+    return jsonify(out)
+
+
+@app.get("/api/vehicles/<int:vid>/file")
+@require_roles("admin", "operador")
+def vehicle_file(vid):
+    """Ficha do veículo: dados, estado, documentos, manutenção (planos e histórico), danos, bloqueios, últimas reservas e,
+    para quem vê as finanças, o dinheiro deste ano. Só da frota de quem pede."""
+    db = get_db()
+    v, err = fleet_vehicle(db, vid)
+    if err:
+        return err
+    check_maintenance_due(db)
+    today = _local_now().date()
+    year_start = today.replace(month=1, day=1).isoformat()
+    vd = row_to_dict(v)
+    vd["photos"] = [row_to_dict(p) for p in db.execute("SELECT id, url, thumb_url FROM vehicle_photos WHERE vehicle_id=? ORDER BY id LIMIT 8",
+                                                       (vid,)).fetchall()]
+    vd["inactive_reason_label"] = care_svc.INACTIVE_REASONS.get(v["inactive_reason"]) if v["inactive_reason"] else None
+    docs = []
+    for d in db.execute("SELECT * FROM documents WHERE vehicle_id=? ORDER BY id DESC", (vid,)).fetchall():
+        if any(x["document_type"] == d["document_type"] for x in docs):
+            continue          # só o mais recente de cada tipo
+        x = _doc_out(d)
+        x["document_type"] = d["document_type"]
+        x["label"] = VEHICLE_DOCUMENT_TYPES.get(d["document_type"], d["document_type"])
+        x["expired"] = bool(d["expires_at"] and d["expires_at"] < today.isoformat())
+        x["expiring"] = bool(d["expires_at"] and not x["expired"] and d["expires_at"] <= (today + datetime.timedelta(days=30)).isoformat())
+        docs.append(x)
+    maint = [dict(row_to_dict(m), type_label=care_svc.MAINT_TYPES.get(m["type"], m["type"])) for m in db.execute(
+        "SELECT * FROM maintenance_records WHERE vehicle_id=? ORDER BY COALESCE(done_at, next_due_at) DESC, id DESC LIMIT 30", (vid,)).fetchall()]
+    blocks = [row_to_dict(b) for b in db.execute("SELECT * FROM vehicle_blocks WHERE vehicle_id=? AND end_date >= ? ORDER BY start_date",
+                                                 (vid, today.isoformat())).fetchall()]
+    bookings = [row_to_dict(b) for b in db.execute(
+        "SELECT b.id, b.start_date, b.end_date, b.status, b.total_price, b.source, u.name AS customer_name FROM bookings b "
+        "JOIN users u ON u.id=b.user_id WHERE b.vehicle_id=? ORDER BY b.start_date DESC, b.id DESC LIMIT 10", (vid,)).fetchall()]
+    damages = vehicle_damages(db, vid)
+    stats = db.execute("SELECT COUNT(*) n, COALESCE(SUM(CASE WHEN status IN ('confirmada','em_curso','concluida') THEN 1 ELSE 0 END),0) done "
+                       "FROM bookings WHERE vehicle_id=?", (vid,)).fetchone()
+    out = {"vehicle": vd, "documents": docs, "plans": fleet_plans(db, vid), "maintenance": maint, "damages": damages,
+           "open_damages": sum(1 for d in damages if d["open"]), "blocks": blocks, "bookings": bookings,
+           "counts": {"bookings": stats["n"], "rentals": stats["done"]}, "money": None,
+           "labels": {"inactive": care_svc.INACTIVE_REASONS, "block": BLOCK_REASONS}}
+    if has_perm("finance.reports"):
+        rented = db.execute("SELECT start_date, end_date, total_price FROM bookings WHERE vehicle_id=? AND status IN ('confirmada','em_curso','concluida') "
+                            "AND end_date > ?", (vid, year_start)).fetchall()
+        days = sum(len(fleet_days_in_range(r["start_date"], r["end_date"], today.replace(month=1, day=1), today + datetime.timedelta(days=1)))
+                   for r in rented)
+        revenue = sum(float(r["total_price"] or 0) for r in rented if str(r["start_date"]) >= year_start)
+        expenses = db.execute("SELECT COALESCE(SUM(amount),0) s FROM vehicle_expenses WHERE vehicle_id=? AND expense_date >= ?",
+                              (vid, year_start)).fetchone()["s"]
+        maint_cost = db.execute("SELECT COALESCE(SUM(cost),0) s FROM maintenance_records WHERE vehicle_id=? AND done_at >= ?",
+                                (vid, year_start)).fetchone()["s"]
+        charged = db.execute("SELECT COALESCE(SUM(amount),0) s FROM damages WHERE vehicle_id=? AND created_at >= ?",
+                             (vid, year_start)).fetchone()["s"]
+        out["money"] = {"year": today.year, "revenue": round(revenue, 2), "expenses": round(float(expenses), 2),
+                        "maintenance": round(float(maint_cost), 2), "damages_charged": round(float(charged), 2),
+                        "result": round(revenue - float(expenses) - float(maint_cost), 2), "days_rented": days,
+                        "days_so_far": (today - today.replace(month=1, day=1)).days + 1}
+    return jsonify(out)
 
 
 # ---------------------------------------------------------------------------
@@ -5896,6 +6277,7 @@ def owner_profitability():
 def owner_dashboard():
     db = get_db()
     expire_stale_bookings(db)
+    check_maintenance_due(db)
     scope, params = fleet_scope()
     today = datetime.date.today()
     t, week = today.isoformat(), (today + datetime.timedelta(days=7)).isoformat()
@@ -5922,9 +6304,10 @@ def owner_dashboard():
             "published": sum(1 for v in vehicles if v["approval_status"] == "approved"),
             "pending_approval": sum(1 for v in vehicles if v["approval_status"] != "approved"),
             "available_today": sum(1 for v in vehicles if v["approval_status"] == "approved"
-                                   and v["status"] not in ("manutencao", "alugado") and v["id"] not in busy_today),
+                                   and v["status"] not in ("manutencao", "alugado", "inativo") and v["id"] not in busy_today),
             "on_trip": sum(1 for v in vehicles if v["status"] == "alugado"),
             "maintenance": sum(1 for v in vehicles if v["status"] == "manutencao"),
+            "inactive": sum(1 for v in vehicles if v["status"] == "inativo"),
         },
         "requests": rows(base + ("AND b.status='pendente' AND b.owner_decision='aguarda' " if billing_active() else
                                  "AND b.status='pendente' AND COALESCE(b.owner_decision,'aguarda') IN ('aguarda','aceite') ")
@@ -6302,6 +6685,8 @@ def owner_create_booking():
         return err
     if vehicle["status"] == "manutencao":
         raise ValidationError("Este veículo está em manutenção.", "vehicle_id")
+    if vehicle["status"] == "inativo":
+        raise ValidationError("Este veículo está inativo. Reative-o em Veículos para o poder alugar.", "vehicle_id")
     start, end, days, date_error = parse_booking_dates(data.get("start_date"), data.get("end_date"))
     if date_error:
         raise ValidationError(date_error, "start_date")
@@ -9314,7 +9699,7 @@ def _plan_invoice_candidates(db, period):
         _, plan = owner_plan(db, o["id"])
         if not plan or plan.get("billing_model") != "mensalidade":
             continue
-        fleet = db.execute("SELECT COUNT(*) c FROM vehicles WHERE owner_id=?", (o["id"],)).fetchone()["c"]
+        fleet = db.execute("SELECT COUNT(*) c FROM vehicles WHERE owner_id=? AND status<>'inativo'", (o["id"],)).fetchone()["c"]
         price, tier = plan_monthly_for(plan, fleet)
         done = db.execute("SELECT number, status FROM invoices WHERE customer_id=? AND period=? AND kind='mensalidade' "
                           "AND status<>'anulada'", (o["id"], period)).fetchone()

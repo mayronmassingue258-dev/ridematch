@@ -1,5 +1,21 @@
 # Changelog
 
+## Fase D — Frota (Dezembro 2026)
+
+- **Ficha do veículo** (Veículos → Ficha): fotos, km, estado, planos e histórico de manutenção, danos com fotos,
+  documentos e validade, datas bloqueadas, últimas reservas e — para quem vê as finanças — faturado no ano,
+  despesas, resultado estimado e dias alugado. Atalhos para registar dano, manutenção, bloquear, editar e inativar.
+- **Estado "Inativo"** (vendido, avariado, sem documentos…): o carro some do site, não se aluga no balcão e não conta
+  para a mensalidade; o histórico fica guardado e pode ser reativado. Não se inativa um carro com reservas por cumprir.
+- **Danos:** registar à mão (zona, gravidade, fotos, reserva e valor cobrado ao cliente) e acompanhar a reparação
+  (por reparar → em reparação → reparado, com custo, que pode ir direto para as despesas do carro). Ao **entregar o
+  carro**, a vistoria mostra os danos que ele já tem, para não serem atribuídos ao cliente seguinte.
+- **Planos de manutenção:** "a cada X km ou Y meses, o que chegar primeiro" (sugestões prontas: óleo, revisão,
+  pneus, travões, seguro, inspeção), para um ou vários carros de uma vez. A RideMatch calcula a próxima e **avisa
+  a equipa** 30 dias ou 1 000 km antes e quando passa do prazo. "Já fiz" regista a manutenção e recomeça a contagem.
+- **Calendário:** tocar num dia livre bloqueia o carro (oficina, uso pessoal…); tocar num dia bloqueado desbloqueia.
+- **Segurança:** tudo validado no servidor; nenhuma empresa vê ou altera a frota, danos ou planos de outra (testado).
+
 ## Fase C — Faturas (Dezembro 2026)
 
 Sem gateway de pagamentos: as faturas dizem **para onde** pagar e o dinheiro vai diretamente para quem fatura.

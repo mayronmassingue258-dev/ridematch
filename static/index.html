@@ -3998,7 +3998,7 @@ RENDERERS.maintenance = async (el)=>{
     </div>`).join('') : '<div class="empty">Nada a fazer nos próximos 30 dias.</div>'}
   </div>
   ${plans.length ? `<div class="card"><h3 style="margin-top:0;">Planos</h3><table><thead><tr><th>Veículo</th><th>O quê</th><th>Regra</th><th>Próxima</th><th>Estado</th><th></th></tr></thead><tbody>
-    ${plans.map(p=>`<tr><td><b>${esc((p.marca?p.marca+' ':'')+p.vehicle_name)}</b><br><span class="mono" style="font-size:11.5px; color:var(--text-soft);">${esc(p.plate)} · ${kmFmt(p.vehicle_km)}</span></td>
+    ${plans.map(p=>`<tr><td><b>${esc((p.marca?p.marca+' ':'')+p.vehicle_name)}</b><br><span class="mono" style="font-size:11.5px; color:var(--text-soft);">${esc(p.plate)}${p.vehicle_km!=null?' · '+kmFmt(p.vehicle_km):''}</span></td>
       <td>${esc(p.type_label)}</td><td style="font-size:12.5px;">${esc(p.rule_label)}</td><td style="font-size:12.5px;">${esc(planDueText(p))}</td>
       <td><span class="badge ${PLAN_TONE[p.status]}">${esc(p.status_label)}</span></td>
       <td><button class="btn-mini" onclick="openVehicleFile(${p.vehicle_id})">Ficha</button> <button class="btn-mini danger" onclick="stopPlan(${p.id})">Parar</button></td></tr>`).join('')}</tbody></table></div>` : ''}`;
@@ -4178,14 +4178,14 @@ window.openDamageUpdate = (d, after)=>{
 
 window.openPlanForm = (vehicles, after, preselect)=>{
   const tpl = {troca_oleo:[10000,6], revisao:[20000,12], pneus:[40000,''], travoes:[30000,''], seguro:['',12], inspecao:['',12], bateria:['',24], outro:['','']};
-  const pre = new Set(preselect || vehicles.map(v=>v.id));
+  const pre = new Set(preselect || (vehicles.length===1 ? [vehicles[0].id] : []));
   const b = modalShell(`<h3>Plano de manutenção</h3>
     <div class="sub">Diga de quanto em quanto tempo se faz. A RideMatch calcula a próxima e avisa 30 dias (ou 1 000 km) antes.</div>
     <label class="field-label">O quê</label><select class="input" id="pl_type">${Object.entries(MAINT_TYPE_LABEL).map(([k,l])=>`<option value="${k}">${l}</option>`).join('')}</select>
     <div class="row-2"><div><label class="field-label">A cada (km)</label><input class="input" type="number" min="0" id="pl_km" placeholder="10000"></div>
       <div><label class="field-label">Ou a cada (meses)</label><input class="input" type="number" min="0" id="pl_mo" placeholder="6"></div></div>
     <div class="row-2"><div><label class="field-label">Última vez <span>(opcional)</span></label><input class="input" type="date" id="pl_last" max="${calIso(new Date())}"></div>
-      <div><label class="field-label">Com quantos km <span>(opcional)</span></label><input class="input" type="number" min="0" id="pl_lastkm"></div></div>
+      <div id="pl_lastkm_w"><label class="field-label">Com quantos km <span>(opcional)</span></label><input class="input" type="number" min="0" id="pl_lastkm"></div></div>
     <div class="sub" style="margin-top:4px;">Sem "última vez", usa a última manutenção desse tipo já registada.</div>
     <label class="field-label">Veículos ${vehicles.length>1?'<a href="#" id="pl_all" style="font-weight:400;">todos</a>':''}</label>
     <div class="pl-vehicles">${vehicles.map(v=>`<label class="check-line"><input type="checkbox" value="${v.id}" ${pre.has(v.id)?'checked':''}> ${esc((v.marca?v.marca+' ':'')+v.name)} <span class="mono sub" style="margin:0;">${esc(v.plate)}</span></label>`).join('')}</div>
@@ -4193,9 +4193,13 @@ window.openPlanForm = (vehicles, after, preselect)=>{
     <div style="display:flex; gap:10px; margin-top:18px;"><button class="btn-ghost" style="flex:1" data-close>Cancelar</button><button class="btn-primary" style="flex:1" id="pl_ok">Guardar plano</button></div>`);
   const fill = ()=>{ const [k,mo] = tpl[b.querySelector('#pl_type').value] || ['','']; b.querySelector('#pl_km').value = k; b.querySelector('#pl_mo').value = mo; };
   b.querySelector('#pl_type').onchange = fill; fill();
-  const all = b.querySelector('#pl_all'); if(all) all.onclick = (e)=>{ e.preventDefault(); b.querySelectorAll('.pl-vehicles input').forEach(x=> x.checked = true); };
+  // os km da última vez só fazem sentido para um carro (cada um tem a sua quilometragem)
+  const syncKm = ()=>{ const one = b.querySelectorAll('.pl-vehicles input:checked').length <= 1; b.querySelector('#pl_lastkm_w').classList.toggle('hidden', !one); if(!one) b.querySelector('#pl_lastkm').value = ''; };
+  b.querySelectorAll('.pl-vehicles input').forEach(x=> x.onchange = syncKm); syncKm();
+  const all = b.querySelector('#pl_all'); if(all) all.onclick = (e)=>{ e.preventDefault(); b.querySelectorAll('.pl-vehicles input').forEach(x=> x.checked = true); syncKm(); };
   b.querySelector('#pl_ok').onclick = async ()=>{
     const ids = [...b.querySelectorAll('.pl-vehicles input:checked')].map(x=> +x.value);
+    if(!ids.length){ showFormError(b.querySelector('#pl_error'), 'Escolha pelo menos um veículo.'); return; }
     try{ const r = await api('/api/maintenance/plans', {method:'POST', body:JSON.stringify({type:b.querySelector('#pl_type').value, every_km:b.querySelector('#pl_km').value,
         every_months:b.querySelector('#pl_mo').value, last_done_at:b.querySelector('#pl_last').value||null, last_done_km:b.querySelector('#pl_lastkm').value, vehicle_ids:ids})});
       b.remove(); toast(r.updated && !r.created ? 'Plano atualizado.' : `Plano criado para ${r.created+r.updated} veículo${r.created+r.updated>1?'s':''}.`); after && after(); }

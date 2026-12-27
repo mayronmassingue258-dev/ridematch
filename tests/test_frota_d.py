@@ -101,7 +101,15 @@ def test_planos_de_manutencao(ctx):
     _sql(c, "UPDATE vehicles SET odometer_km=? WHERE id=?", (20000, b["id"]))
     r = c.post("/api/maintenance/plans", headers=owner, json={"type": "troca_oleo", "every_km": 10000, "every_months": 6,
                                                              "last_done_at": _d(-30), "last_done_km": 50000, "vehicle_ids": [a["id"], b["id"]]})
-    assert r.status_code == 201 and r.get_json()["created"] == 2
+    assert r.status_code == 400 and r.get_json()["field"] == "last_done_km"      # os mesmos km para vários carros: não
+    r = c.post("/api/maintenance/plans", headers=owner, json={"type": "troca_oleo", "every_km": 10000, "every_months": 6,
+                                                             "last_done_at": _d(-30), "last_done_km": 50000, "vehicle_ids": [a["id"]]})
+    assert r.status_code == 201 and r.get_json()["created"] == 1
+    r = c.post("/api/maintenance/plans", headers=owner, json={"type": "troca_oleo", "every_km": 10000, "every_months": 6,
+                                                             "last_done_at": _d(-30), "vehicle_ids": [b["id"]]})
+    assert r.status_code == 201
+    pb = next(x for x in r.get_json()["plans"] if x["vehicle_id"] == b["id"] and x["type"] == "troca_oleo")
+    assert pb["last_done_km"] is None and pb["next_km"] is None and pb["next_date"]     # sem adivinhar os km
     plans = {p["vehicle_id"]: p for p in c.get("/api/maintenance/plans", headers=owner).get_json()["plans"] if p["type"] == "troca_oleo"}
     assert plans[a["id"]]["status"] == "proxima" and plans[a["id"]]["km_left"] == 800
     # o mesmo tipo outra vez atualiza (não duplica)

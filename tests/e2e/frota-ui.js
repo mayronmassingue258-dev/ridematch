@@ -31,6 +31,12 @@ const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR
   check(!!(await o.$('#planCta')), 'Manutenção: convite para criar o primeiro plano');
   await o.click('#addPlanBtn'); await o.waitForSelector('#pl_type');
   check(await o.inputValue('#pl_km') === '10000' && await o.inputValue('#pl_mo') === '6', 'plano: óleo sugere 10 000 km ou 6 meses');
+  await o.click('#pl_ok');
+  check((await txt(o, '#pl_error')).includes('Escolha pelo menos um veículo'), 'plano: sem carro escolhido é recusado');
+  await o.click('#pl_all');
+  check(await o.isHidden('#pl_lastkm'), 'plano para vários carros: sem o campo de km (cada carro tem os seus)');
+  await o.click('#pl_all'); await o.$$eval('.pl-vehicles input', xs => xs.forEach(x => { x.checked = false; x.dispatchEvent(new Event('change')); }));
+  await o.check(`.pl-vehicles input[value="${vid}"]`);
   await o.fill('#pl_last', iso(-30)); await o.fill('#pl_lastkm', '50000');
   await o.click('#pl_ok'); await o.waitForSelector('text=Planos');
   const row = `#content tr:has-text("AAB-505-MP")`;

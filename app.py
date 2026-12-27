@@ -5808,6 +5808,10 @@ def save_maintenance_plan():
         ids = []
     if not ids or len(ids) > 500:
         raise ValidationError("Escolha pelo menos um veículo.", "vehicle_ids")
+    if plan["last_done_km"] is not None and len(ids) > 1:
+        # cada carro tem a sua quilometragem: o mesmo número para vários carros estaria errado
+        raise ValidationError("Os km da última vez são de um só carro. Para vários carros deixe em branco e indique-os "
+                              "depois em \"Já fiz\" ou na ficha de cada um.", "last_done_km")
     db = get_db()
     vehicles = []
     for vid in ids:
@@ -5825,8 +5829,6 @@ def save_maintenance_plan():
                               "ORDER BY done_at DESC, id DESC LIMIT 1", (v["id"], plan["type"])).fetchone()
             if prev:
                 last_at, last_km = prev["done_at"], last_km if last_km is not None else prev["odometer_km"]
-        if last_km is None and last_at and plan["every_km"]:
-            last_km = v["odometer_km"]
         cur = db.execute("SELECT id FROM maintenance_plans WHERE vehicle_id=? AND type=? AND active=1", (v["id"], plan["type"])).fetchone()
         if cur:
             db.execute("UPDATE maintenance_plans SET every_km=?, every_months=?, last_done_at=COALESCE(?, last_done_at), "

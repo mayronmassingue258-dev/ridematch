@@ -60,6 +60,7 @@ from services import checkin as ck
 from services import credits as cr
 from services import invoices as inv_svc
 from services import fleet_care as care_svc
+from services import customers as care_cust
 from services.nl_parser import FIELD_LABELS as NL_FIELD_LABELS, interpret as nl_interpret
 from services.gps import (clean_position as gps_clean_position, geofence_transitions as gps_geofence_transitions,
                           parse_osmand as gps_parse_osmand,
@@ -1333,6 +1334,46 @@ CREATE TABLE IF NOT EXISTS maintenance_plans (
     created_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
 
+CREATE TABLE IF NOT EXISTS business_clients (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    owner_id INTEGER NOT NULL REFERENCES users(id),
+    name TEXT NOT NULL,
+    nuit TEXT,
+    address TEXT,
+    contact_name TEXT,
+    phone TEXT,
+    email TEXT,
+    payment_terms_days INTEGER NOT NULL DEFAULT 0,
+    discount_pct REAL NOT NULL DEFAULT 0,
+    notes TEXT,
+    active INTEGER NOT NULL DEFAULT 1,
+    created_by INTEGER REFERENCES users(id),
+    created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+CREATE TABLE IF NOT EXISTS customer_profiles (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    owner_id INTEGER NOT NULL REFERENCES users(id),
+    customer_id INTEGER NOT NULL REFERENCES users(id),
+    vip INTEGER NOT NULL DEFAULT 0,
+    blacklisted INTEGER NOT NULL DEFAULT 0,
+    blacklist_reason TEXT,
+    blacklisted_at TEXT,
+    blacklisted_by INTEGER REFERENCES users(id),
+    business_client_id INTEGER REFERENCES business_clients(id),
+    updated_at TEXT,
+    UNIQUE (owner_id, customer_id)
+);
+
+CREATE TABLE IF NOT EXISTS customer_notes (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    owner_id INTEGER NOT NULL REFERENCES users(id),
+    customer_id INTEGER NOT NULL REFERENCES users(id),
+    body TEXT NOT NULL,
+    created_by INTEGER REFERENCES users(id),
+    created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
 CREATE TABLE IF NOT EXISTS owner_billing (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     owner_id INTEGER NOT NULL UNIQUE REFERENCES users(id),
@@ -1569,6 +1610,7 @@ def migrate_db_postgres():
     Corre sempre que a app arranca; cada instrução é segura de repetir (idempotente)."""
     db = _raw_connect()
     column_migrations = [
+        ("bookings", "business_client_id", "INTEGER"),     # Fase E: reserva de uma empresa cliente (B2B)
         ("vehicles", "inactive_reason", "TEXT"),          # Fase D: porque está inativo (vendido, avariado…)
         ("vehicles", "inactive_note", "TEXT"),
         ("vehicles", "inactive_since", "TEXT"),
@@ -1790,6 +1832,9 @@ def migrate_db_postgres():
         "ALTER TABLE damages ADD COLUMN IF NOT EXISTS notes TEXT",
         "ALTER TABLE damages ADD COLUMN IF NOT EXISTS updated_at TEXT",
         "CREATE UNIQUE INDEX IF NOT EXISTS idx_maint_plans_once ON maintenance_plans(vehicle_id, type) WHERE active=1",
+        "CREATE INDEX IF NOT EXISTS idx_customer_notes_owner ON customer_notes(owner_id, customer_id)",
+        "CREATE INDEX IF NOT EXISTS idx_business_clients_owner ON business_clients(owner_id)",
+        "CREATE INDEX IF NOT EXISTS idx_bookings_business ON bookings(business_client_id)",
         "CREATE INDEX IF NOT EXISTS idx_maint_records_vehicle ON maintenance_records(vehicle_id, type)",
         # faturas: números seguidos e únicos por emissor/série/ano; uma fatura válida por reserva, por mês de
         # mensalidade e por carregamento
@@ -2189,6 +2234,10 @@ ENDPOINT_PERMISSIONS = {
     "list_maintenance_plans": "maintenance", "save_maintenance_plan": "maintenance", "stop_maintenance_plan": "maintenance",
     "list_vehicle_damages": "vehicles.view", "create_vehicle_damage": "vehicles.manage", "update_damage": "vehicles.manage",
     "vehicle_file": "vehicles.view",
+    "owner_clients": "bookings.view", "owner_client_file": "bookings.view", "owner_client_update": "bookings.manage",
+    "owner_client_note": "bookings.view", "owner_client_note_delete": "bookings.view",
+    "list_business_clients": "bookings.view", "business_client_file": "bookings.view",
+    "create_business_client": "bookings.manage", "update_business_client": "bookings.manage",
     "list_vehicle_blocks": "vehicles.view", "create_vehicle_block": "vehicles.manage",
     "delete_vehicle_block": "vehicles.manage",
     "list_expenses": "finance.reports", "create_expense": "finance.reports", "delete_expense": "finance.reports",
@@ -3786,7 +3835,10 @@ def list_bookings():
                       (SELECT i.id FROM invoices i WHERE i.booking_id=b.id AND i.kind='aluguer' AND i.status<>'anulada' LIMIT 1) AS invoice_id,
                       (SELECT i.number FROM invoices i WHERE i.booking_id=b.id AND i.kind='aluguer' AND i.status<>'anulada' LIMIT 1) AS invoice_number,
                       (SELECT i.status FROM invoices i WHERE i.booking_id=b.id AND i.kind='aluguer' AND i.status<>'anulada' LIMIT 1) AS invoice_status,
-                      EXISTS(SELECT 1 FROM payments p WHERE p.booking_id=b.id AND p.status='pendente' AND p.provider='manual') AS payment_in_review
+                      EXISTS(SELECT 1 FROM payments p WHERE p.booking_id=b.id AND p.status='pendente' AND p.provider='manual') AS payment_in_review,
+                      EXISTS(SELECT 1 FROM customer_profiles cp WHERE cp.owner_id=v.owner_id AND cp.customer_id=b.user_id AND cp.blacklisted=1) AS customer_blacklisted,
+                      EXISTS(SELECT 1 FROM customer_profiles cp WHERE cp.owner_id=v.owner_id AND cp.customer_id=b.user_id AND cp.vip=1) AS customer_vip,
+                      (SELECT bc.name FROM business_clients bc WHERE bc.id=b.business_client_id) AS business_name
                FROM bookings b
                JOIN vehicles v ON v.id=b.vehicle_id
                JOIN users u ON u.id=b.user_id WHERE v.owner_id=? {driver_filter} ORDER BY b.id DESC""",
@@ -3978,7 +4030,8 @@ def create_booking():
     vehicle = db.execute("SELECT v.* FROM vehicles v WHERE v.id=?" + PUBLIC_VEHICLE_SQL, (int(vehicle_id),)).fetchone()
     if not vehicle:
         return jsonify({"error": "Este veículo não está disponível para reserva."}), 404
-    if prepaid_blocked(db, vehicle["owner_id"]):
+    if prepaid_blocked(db, vehicle["owner_id"]) or is_blacklisted(db, vehicle["owner_id"], g.current_user["id"]):
+        # lista negra da frota: a mesma mensagem neutra (o cliente não fica a saber das notas privadas da frota)
         return jsonify({"error": "Este veículo não está a aceitar pedidos de momento. Escolha outro veículo."}), 409
     lock_vehicle_dates(db, vehicle["id"])
     if vehicle_has_overlap(db, vehicle["id"], start_date, end_date):
@@ -6040,6 +6093,308 @@ def vehicle_file(vid):
 
 
 # ---------------------------------------------------------------------------
+# Fase E — clientes da frota: notas, frequentes, lista negra e empresas clientes (regras em services/customers.py).
+# Tudo é PRIVADO de cada frota: nunca aparece ao cliente nem a outras empresas.
+# ---------------------------------------------------------------------------
+def _cust_error(exc):
+    raise ValidationError(str(exc), exc.field)
+
+
+FLEET_LINK_SQL = ("(u.created_by_owner=? OR EXISTS (SELECT 1 FROM bookings bx JOIN vehicles vx ON vx.id=bx.vehicle_id "
+                  "WHERE bx.user_id=u.id AND vx.owner_id=?))")
+# contacto visível só depois de haver uma reserva confirmada (ou feita pela equipa) — como nas reservas
+CONTACT_OK_SQL = ("(u.created_by_owner=? OR EXISTS (SELECT 1 FROM bookings bc JOIN vehicles vc ON vc.id=bc.vehicle_id "
+                  "WHERE bc.user_id=u.id AND vc.owner_id=? AND (bc.status IN ('confirmada','em_curso','concluida','no_show') "
+                  "OR COALESCE(bc.source,'online')<>'online')))")
+
+
+def customer_profile(db, owner_id, customer_id):
+    p = db.execute("SELECT * FROM customer_profiles WHERE owner_id=? AND customer_id=?", (owner_id, customer_id)).fetchone()
+    return row_to_dict(p) if p else {"vip": 0, "blacklisted": 0, "blacklist_reason": None, "business_client_id": None}
+
+
+def is_blacklisted(db, owner_id, customer_id):
+    return bool(owner_id and db.execute("SELECT 1 FROM customer_profiles WHERE owner_id=? AND customer_id=? AND blacklisted=1",
+                                        (owner_id, customer_id)).fetchone())
+
+
+def _fleet_customer(db, cid):
+    """O cliente, se for desta frota (já reservou ou foi registado pela equipa)."""
+    oid = fleet_owner_id()
+    u = db.execute(f"SELECT u.*, {CONTACT_OK_SQL} AS contact_ok FROM users u WHERE u.id=? AND u.role='cliente' AND {FLEET_LINK_SQL}",
+                   (oid, oid, cid, oid, oid)).fetchone()
+    if not u:
+        return None, (jsonify({"error": "Cliente não encontrado na sua frota."}), 404)
+    return u, None
+
+
+def _business_client(db, bcid, oid=None):
+    oid = oid or fleet_owner_id()
+    try:
+        return db.execute("SELECT * FROM business_clients WHERE id=? AND owner_id=?", (int(bcid), oid)).fetchone()
+    except (TypeError, ValueError):
+        return None
+
+
+def _public_email(e):
+    return None if not e or str(e).endswith(".invalid") else e
+
+
+@app.get("/api/owner/clients")
+@require_roles("operador")
+def owner_clients():
+    """Lista de clientes da frota com o historial nesta frota e as marcas da equipa."""
+    db = get_db()
+    oid = fleet_owner_id()
+    q = "%" + clean_text(request.args.get("q"), 60).lower() + "%"
+    rows = db.execute(
+        f"""SELECT u.id, u.name, u.phone, u.email, {CONTACT_OK_SQL} AS contact_ok,
+                  COUNT(b.id) AS bookings,
+                  COALESCE(SUM(CASE WHEN b.status='concluida' THEN 1 ELSE 0 END),0) AS done,
+                  COALESCE(SUM(CASE WHEN b.status='no_show' THEN 1 ELSE 0 END),0) AS no_shows,
+                  COALESCE(SUM(CASE WHEN b.status='cancelada' THEN 1 ELSE 0 END),0) AS cancelled,
+                  COALESCE(SUM(CASE WHEN b.status IN ('confirmada','em_curso','concluida') THEN b.total_price ELSE 0 END),0) AS spent,
+                  MAX(b.start_date) AS last_date
+           FROM users u LEFT JOIN bookings b ON b.user_id=u.id AND b.vehicle_id IN (SELECT id FROM vehicles WHERE owner_id=?)
+           WHERE u.role='cliente' AND {FLEET_LINK_SQL}
+             AND (LOWER(u.name) LIKE ? OR COALESCE(u.phone,'') LIKE ? OR LOWER(u.email) LIKE ?)
+           GROUP BY u.id, u.name, u.phone, u.email ORDER BY MAX(b.start_date) DESC NULLS LAST, u.name LIMIT 500""",
+        (oid, oid, oid, oid, oid, q, q, q)).fetchall()
+    profs = {p["customer_id"]: row_to_dict(p) for p in db.execute("SELECT * FROM customer_profiles WHERE owner_id=?", (oid,)).fetchall()}
+    bcs = {b["id"]: b["name"] for b in db.execute("SELECT id, name FROM business_clients WHERE owner_id=?", (oid,)).fetchall()}
+    notes = {r["customer_id"]: r["n"] for r in db.execute("SELECT customer_id, COUNT(*) n FROM customer_notes WHERE owner_id=? "
+                                                          "GROUP BY customer_id", (oid,)).fetchall()}
+    out = []
+    for r in rows:
+        p = profs.get(r["id"], {})
+        ok = bool(r["contact_ok"])
+        out.append({"id": r["id"], "name": r["name"], "phone": r["phone"] if ok else None, "email": _public_email(r["email"]) if ok else None,
+                    "bookings": r["bookings"], "done": r["done"], "no_shows": r["no_shows"], "cancelled": r["cancelled"],
+                    "spent": round(float(r["spent"] or 0), 2), "last_date": r["last_date"], "vip": bool(p.get("vip")),
+                    "blacklisted": bool(p.get("blacklisted")), "business_client_id": p.get("business_client_id"),
+                    "business_name": bcs.get(p.get("business_client_id")), "notes": notes.get(r["id"], 0)})
+    f = request.args.get("filter")
+    if f == "vip":
+        out = [x for x in out if x["vip"]]
+    elif f == "lista_negra":
+        out = [x for x in out if x["blacklisted"]]
+    elif f == "empresa":
+        out = [x for x in out if x["business_client_id"]]
+    return jsonify({"clients": out, "counts": {"all": len(rows), "vip": sum(1 for p in profs.values() if p["vip"]),
+                                               "lista_negra": sum(1 for p in profs.values() if p["blacklisted"]),
+                                               "empresa": sum(1 for p in profs.values() if p["business_client_id"])},
+                    "business_clients": [{"id": k, "name": v} for k, v in sorted(bcs.items(), key=lambda x: x[1])]})
+
+
+@app.get("/api/owner/clients/<int:cid>")
+@require_roles("operador")
+def owner_client_file(cid):
+    db = get_db()
+    u, err = _fleet_customer(db, cid)
+    if err:
+        return err
+    oid = fleet_owner_id()
+    ok = bool(u["contact_ok"])
+    prof = customer_profile(db, oid, cid)
+    bookings = [row_to_dict(b) for b in db.execute(
+        "SELECT b.id, b.start_date, b.end_date, b.status, b.total_price, b.source, b.business_client_id, v.name AS vehicle_name, v.plate "
+        "FROM bookings b JOIN vehicles v ON v.id=b.vehicle_id WHERE b.user_id=? AND v.owner_id=? ORDER BY b.start_date DESC, b.id DESC LIMIT 50",
+        (cid, oid)).fetchall()]
+    notes = [row_to_dict(n) for n in db.execute(
+        "SELECT n.id, n.body, n.created_at, n.created_by, a.name AS author FROM customer_notes n LEFT JOIN users a ON a.id=n.created_by "
+        "WHERE n.owner_id=? AND n.customer_id=? ORDER BY n.id DESC", (oid, cid)).fetchall()]
+    damages = [row_to_dict(d) for d in db.execute(
+        "SELECT d.description, d.amount, d.created_at, d.booking_id, v.plate FROM damages d JOIN vehicles v ON v.id=d.vehicle_id "
+        "WHERE d.customer_id=? AND v.owner_id=? ORDER BY d.id DESC", (cid, oid)).fetchall()]
+    bc = _business_client(db, prof.get("business_client_id"), oid) if prof.get("business_client_id") else None
+    by = db.execute("SELECT name FROM users WHERE id=?", (prof.get("blacklisted_by"),)).fetchone() if prof.get("blacklisted_by") else None
+    spent = sum(float(b["total_price"] or 0) for b in bookings if b["status"] in ("confirmada", "em_curso", "concluida"))
+    rep = customer_reputation(db, cid)
+    return jsonify({
+        "customer": {"id": u["id"], "name": u["name"], "phone": u["phone"] if ok else None, "email": _public_email(u["email"]) if ok else None,
+                     "license_number": u["license_number"] if ok else None, "city": u["city"], "since": u["created_at"],
+                     "registered_by_team": u["created_by_owner"] == oid},
+        "contact_hidden": not ok,
+        "profile": {"vip": bool(prof.get("vip")), "blacklisted": bool(prof.get("blacklisted")), "blacklist_reason": prof.get("blacklist_reason"),
+                    "blacklisted_at": prof.get("blacklisted_at"), "blacklisted_by": by["name"] if by else None,
+                    "business_client_id": prof.get("business_client_id"), "business_client": row_to_dict(bc) if bc else None},
+        "stats": {"bookings": len(bookings), "done": sum(1 for b in bookings if b["status"] == "concluida"),
+                  "no_shows": sum(1 for b in bookings if b["status"] == "no_show"),
+                  "cancelled": sum(1 for b in bookings if b["status"] == "cancelada"), "spent": round(spent, 2),
+                  "damages": len(damages), "damages_charged": round(sum(float(d["amount"] or 0) for d in damages), 2)},
+        "reputation": rep, "bookings": bookings, "notes": notes, "damages": damages,
+        "business_clients": [row_to_dict(x) for x in db.execute("SELECT id, name FROM business_clients WHERE owner_id=? AND active=1 ORDER BY name",
+                                                               (oid,)).fetchall()],
+        "can_delete_any_note": team_context(g.current_user)["role"] in ("dono", "admin_empresa")})
+
+
+@app.put("/api/owner/clients/<int:cid>")
+@require_roles("operador")
+def owner_client_update(cid):
+    """Marcas da equipa sobre o cliente: frequente, lista negra (com motivo) e empresa a que pertence."""
+    data = request.get_json(force=True, silent=True) or {}
+    db = get_db()
+    u, err = _fleet_customer(db, cid)
+    if err:
+        return err
+    oid = fleet_owner_id()
+    prof = customer_profile(db, oid, cid)
+    vip = int(bool(data["vip"])) if "vip" in data else int(prof.get("vip") or 0)
+    black, reason, b_at, b_by = int(prof.get("blacklisted") or 0), prof.get("blacklist_reason"), prof.get("blacklisted_at"), prof.get("blacklisted_by")
+    if "blacklisted" in data:
+        if data["blacklisted"] and not black:
+            try:
+                reason = care_cust.clean_blacklist_reason(data.get("blacklist_reason"))
+            except care_cust.CustomerError as exc:
+                _cust_error(exc)
+            black, b_at, b_by = 1, _local_now().strftime("%Y-%m-%d %H:%M:%S"), g.current_user["id"]
+        elif not data["blacklisted"]:
+            black, reason, b_at, b_by = 0, None, None, None
+    bcid = prof.get("business_client_id")
+    if "business_client_id" in data:
+        if data["business_client_id"] in (None, "", 0, "0"):
+            bcid = None
+        else:
+            bc = _business_client(db, data["business_client_id"], oid)
+            if not bc:
+                raise ValidationError("Empresa cliente não encontrada.", "business_client_id")
+            bcid = bc["id"]
+    now = _local_now().strftime("%Y-%m-%d %H:%M:%S")
+    db.execute("INSERT INTO customer_profiles (owner_id, customer_id, vip, blacklisted, blacklist_reason, blacklisted_at, blacklisted_by, "
+               "business_client_id, updated_at) VALUES (?,?,?,?,?,?,?,?,?) ON CONFLICT (owner_id, customer_id) DO UPDATE SET "
+               "vip=EXCLUDED.vip, blacklisted=EXCLUDED.blacklisted, blacklist_reason=EXCLUDED.blacklist_reason, "
+               "blacklisted_at=EXCLUDED.blacklisted_at, blacklisted_by=EXCLUDED.blacklisted_by, "
+               "business_client_id=EXCLUDED.business_client_id, updated_at=EXCLUDED.updated_at",
+               (oid, cid, vip, black, reason, b_at, b_by, bcid, now))
+    active = db.execute("SELECT COUNT(*) c FROM bookings b JOIN vehicles v ON v.id=b.vehicle_id WHERE b.user_id=? AND v.owner_id=? "
+                        "AND b.status IN ('pendente','confirmada','em_curso')", (cid, oid)).fetchone()["c"]
+    db.commit()
+    if "blacklisted" in data and bool(data["blacklisted"]) != bool(prof.get("blacklisted")):
+        log_action(g.current_user["id"], "cliente_lista_negra" if black else "cliente_fora_lista_negra",
+                   f"cliente id={cid} frota={oid}" + (f" motivo={reason}" if black else ""))
+    return jsonify({"ok": True, "vip": bool(vip), "blacklisted": bool(black), "business_client_id": bcid,
+                    "active_bookings": active if black else 0})
+
+
+@app.post("/api/owner/clients/<int:cid>/notes")
+@require_roles("operador")
+def owner_client_note(cid):
+    db = get_db()
+    _, err = _fleet_customer(db, cid)
+    if err:
+        return err
+    try:
+        body = care_cust.clean_note((request.get_json(force=True, silent=True) or {}).get("body"))
+    except care_cust.CustomerError as exc:
+        _cust_error(exc)
+    cur = db.execute("INSERT INTO customer_notes (owner_id, customer_id, body, created_by) VALUES (?,?,?,?)",
+                     (fleet_owner_id(), cid, body, g.current_user["id"]))
+    db.commit()
+    return jsonify({"id": cur.lastrowid, "body": body, "author": g.current_user["name"]}), 201
+
+
+@app.delete("/api/owner/clients/<int:cid>/notes/<int:nid>")
+@require_roles("operador")
+def owner_client_note_delete(cid, nid):
+    """Apaga uma nota: quem a escreveu, ou o responsável da conta."""
+    db = get_db()
+    n = db.execute("SELECT * FROM customer_notes WHERE id=? AND customer_id=? AND owner_id=?", (nid, cid, fleet_owner_id())).fetchone()
+    if not n:
+        return jsonify({"error": "Nota não encontrada."}), 404
+    if n["created_by"] != g.current_user["id"] and team_context(g.current_user)["role"] not in ("dono", "admin_empresa"):
+        return jsonify({"error": "Só quem escreveu a nota (ou o responsável da conta) a pode apagar."}), 403
+    db.execute("DELETE FROM customer_notes WHERE id=?", (nid,))
+    db.commit()
+    log_action(g.current_user["id"], "nota_cliente_apagada", f"cliente id={cid} nota id={nid}")
+    return jsonify({"ok": True})
+
+
+def _bc_out(db, bc):
+    d = row_to_dict(bc)
+    d["terms_label"] = care_cust.terms_label(bc["payment_terms_days"])
+    d["members"] = db.execute("SELECT COUNT(*) c FROM customer_profiles WHERE owner_id=? AND business_client_id=?",
+                              (bc["owner_id"], bc["id"])).fetchone()["c"]
+    open_inv = db.execute("SELECT COUNT(*) n, COALESCE(SUM(total),0) s FROM invoices i JOIN bookings b ON b.id=i.booking_id "
+                          "WHERE i.issuer_id=? AND b.business_client_id=? AND i.status IN ('emitida','pagamento_declarado')",
+                          (bc["owner_id"], bc["id"])).fetchone()
+    d["open_invoices"], d["open_amount"] = open_inv["n"], round(float(open_inv["s"] or 0), 2)
+    return d
+
+
+@app.get("/api/owner/business-clients")
+@require_roles("operador")
+def list_business_clients():
+    db = get_db()
+    rows = db.execute("SELECT * FROM business_clients WHERE owner_id=? ORDER BY active DESC, name", (fleet_owner_id(),)).fetchall()
+    return jsonify({"business_clients": [_bc_out(db, r) for r in rows], "terms": list(care_cust.PAY_TERMS)})
+
+
+@app.post("/api/owner/business-clients")
+@require_roles("operador")
+def create_business_client():
+    try:
+        d = care_cust.clean_business_client(request.get_json(force=True, silent=True) or {})
+    except care_cust.CustomerError as exc:
+        _cust_error(exc)
+    db = get_db()
+    oid = fleet_owner_id()
+    if db.execute("SELECT 1 FROM business_clients WHERE owner_id=? AND LOWER(name)=LOWER(?)", (oid, d["name"])).fetchone():
+        raise ValidationError("Já tem uma empresa cliente com esse nome.", "name")
+    cur = db.execute("INSERT INTO business_clients (owner_id, name, nuit, address, contact_name, phone, email, payment_terms_days, "
+                     "discount_pct, notes, created_by) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+                     (oid, d["name"], d["nuit"], d["address"], d["contact_name"], d["phone"], d["email"], d["payment_terms_days"],
+                      d["discount_pct"], d["notes"], g.current_user["id"]))
+    db.commit()
+    log_action(g.current_user["id"], "empresa_cliente_criada", f"id={cur.lastrowid} {d['name']}")
+    return jsonify(_bc_out(db, db.execute("SELECT * FROM business_clients WHERE id=?", (cur.lastrowid,)).fetchone())), 201
+
+
+@app.put("/api/owner/business-clients/<int:bcid>")
+@require_roles("operador")
+def update_business_client(bcid):
+    db = get_db()
+    bc = _business_client(db, bcid)
+    if not bc:
+        return jsonify({"error": "Empresa cliente não encontrada."}), 404
+    data = request.get_json(force=True, silent=True) or {}
+    if set(data) == {"active"}:
+        db.execute("UPDATE business_clients SET active=? WHERE id=?", (1 if data["active"] else 0, bcid))
+    else:
+        try:
+            d = care_cust.clean_business_client({**row_to_dict(bc), **data})
+        except care_cust.CustomerError as exc:
+            _cust_error(exc)
+        db.execute("UPDATE business_clients SET name=?, nuit=?, address=?, contact_name=?, phone=?, email=?, payment_terms_days=?, "
+                   "discount_pct=?, notes=? WHERE id=?", (d["name"], d["nuit"], d["address"], d["contact_name"], d["phone"], d["email"],
+                                                         d["payment_terms_days"], d["discount_pct"], d["notes"], bcid))
+    db.commit()
+    log_action(g.current_user["id"], "empresa_cliente_alterada", f"id={bcid}")
+    return jsonify(_bc_out(db, db.execute("SELECT * FROM business_clients WHERE id=?", (bcid,)).fetchone()))
+
+
+@app.get("/api/owner/business-clients/<int:bcid>")
+@require_roles("operador")
+def business_client_file(bcid):
+    """Extrato da empresa cliente: condutores, reservas e faturas (o que deve)."""
+    db = get_db()
+    bc = _business_client(db, bcid)
+    if not bc:
+        return jsonify({"error": "Empresa cliente não encontrada."}), 404
+    oid = fleet_owner_id()
+    members = [row_to_dict(m) for m in db.execute(
+        "SELECT u.id, u.name FROM customer_profiles p JOIN users u ON u.id=p.customer_id WHERE p.owner_id=? AND p.business_client_id=? "
+        "ORDER BY u.name", (oid, bcid)).fetchall()]
+    bookings = [row_to_dict(b) for b in db.execute(
+        "SELECT b.id, b.start_date, b.end_date, b.status, b.total_price, u.name AS customer_name, v.name AS vehicle_name, v.plate, "
+        "(SELECT i.number FROM invoices i WHERE i.booking_id=b.id AND i.kind='aluguer' AND i.status<>'anulada' LIMIT 1) AS invoice_number, "
+        "(SELECT i.status FROM invoices i WHERE i.booking_id=b.id AND i.kind='aluguer' AND i.status<>'anulada' LIMIT 1) AS invoice_status "
+        "FROM bookings b JOIN vehicles v ON v.id=b.vehicle_id JOIN users u ON u.id=b.user_id "
+        "WHERE v.owner_id=? AND b.business_client_id=? ORDER BY b.start_date DESC LIMIT 200", (oid, bcid)).fetchall()]
+    return jsonify({"business_client": _bc_out(db, bc), "members": members, "bookings": bookings,
+                    "spent": round(sum(float(b["total_price"] or 0) for b in bookings if b["status"] in ("confirmada", "em_curso", "concluida")), 2)})
+
+
+# ---------------------------------------------------------------------------
 # Calendário de ocupação
 # ---------------------------------------------------------------------------
 
@@ -6633,10 +6988,13 @@ def owner_customers():
     q = "%" + clean_text(request.args.get("q"), 60).lower() + "%"
     rows = db.execute(
         "SELECT u.id, u.name, u.phone, u.license_number, CASE WHEN u.email LIKE '%@clientes.ridematch.invalid' THEN NULL "
-        "ELSE u.email END AS email FROM users u WHERE u.role='cliente' AND (u.created_by_owner=? OR u.id IN "
+        "ELSE u.email END AS email, "
+        "(SELECT cp.blacklisted FROM customer_profiles cp WHERE cp.owner_id=? AND cp.customer_id=u.id) AS blacklisted, "
+        "(SELECT cp.business_client_id FROM customer_profiles cp WHERE cp.owner_id=? AND cp.customer_id=u.id) AS business_client_id "
+        "FROM users u WHERE u.role='cliente' AND (u.created_by_owner=? OR u.id IN "
         "(SELECT b.user_id FROM bookings b JOIN vehicles v ON v.id=b.vehicle_id WHERE v.owner_id=?)) "
         "AND (LOWER(u.name) LIKE ? OR COALESCE(u.phone,'') LIKE ? OR LOWER(u.email) LIKE ?) ORDER BY u.name LIMIT 30",
-        (oid, oid, q, q, q)).fetchall()
+        (oid, oid, oid, oid, q, q, q)).fetchall()
     return jsonify([row_to_dict(r) for r in rows])
 
 
@@ -6701,9 +7059,21 @@ def owner_create_booking():
         raise ValidationError(str(exc), "pickup_time")
     owner_id = vehicle["owner_id"]
     customer = _manual_customer(db, data, owner_id)
+    prof = customer_profile(db, owner_id, customer["id"])
+    if prof.get("blacklisted"):
+        raise ValidationError(f"{customer['name']} está na lista negra da sua frota ({prof.get('blacklist_reason')}). "
+                              "Se quiser alugar-lhe na mesma, retire-o da lista em Clientes.", "customer_id")
+    bc = None
+    if data.get("business_client_id") not in (None, "", 0, "0"):
+        bc = _business_client(db, data["business_client_id"], owner_id)
+        if not bc or not bc["active"]:
+            raise ValidationError("Empresa cliente não encontrada.", "business_client_id")
+    elif prof.get("business_client_id") and "business_client_id" not in data:
+        bc = _business_client(db, prof["business_client_id"], owner_id)
     with_driver = 1 if (str(data.get("with_driver")) in ("1", "True", "true") and vehicle["with_driver"]) else 0
     price = v_number(data.get("price_per_day"), "price_per_day", "o preço por dia (MT)", 100, 1_000_000) \
-        if data.get("price_per_day") not in (None, "") else float(vehicle["price_per_day"])
+        if data.get("price_per_day") not in (None, "") else (
+            care_cust.discounted(vehicle["price_per_day"], bc["discount_pct"]) if bc else float(vehicle["price_per_day"]))
     deposit = v_number(data.get("deposit_amount"), "deposit_amount", "a caução (MT)", 0, 10_000_000) \
         if data.get("deposit_amount") not in (None, "") else round(DEPOSIT_DAYS * price, 2)
     driver_fee = round(days * float(vehicle["driver_fee_per_day"] or 0), 2) if with_driver else 0
@@ -6715,13 +7085,18 @@ def owner_create_booking():
     cur = db.execute(
         "INSERT INTO bookings (user_id,vehicle_id,start_date,end_date,total_price,status,pickup_location,dropoff_location,"
         "deposit_amount,with_driver,driver_license_number,driver_fee_amount,owner_decision,owner_decided_at,contract_version,"
-        "source,pickup_time,return_time,created_by,internal_notes) VALUES (?,?,?,?,?,'confirmada',?,?,?,?,?,?,'aceite',?,?,?,?,?,?,?)",
+        "source,pickup_time,return_time,created_by,internal_notes,business_client_id) VALUES (?,?,?,?,?,'confirmada',?,?,?,?,?,?,'aceite',?,?,?,?,?,?,?,?)",
         (customer["id"], vid, start.isoformat(), end.isoformat(), round(days * price, 2),
          clean_text(data.get("pickup_location"), 200) or vehicle["location"], clean_text(data.get("dropoff_location"), 200) or vehicle["location"],
          deposit, with_driver, customer["license_number"], driver_fee,
          datetime.datetime.utcnow().strftime("%Y-%m-%d %H:%M:%S"), current_contract_template(db)["version"],
-         source, pickup_time, return_time, g.current_user["id"], clean_text(data.get("notes"), 500) or None))
+         source, pickup_time, return_time, g.current_user["id"], clean_text(data.get("notes"), 500) or None, bc["id"] if bc else None))
     bid = cur.lastrowid
+    if bc and not prof.get("business_client_id"):
+        # o condutor fica ligado à empresa para as próximas reservas
+        db.execute("INSERT INTO customer_profiles (owner_id, customer_id, business_client_id, updated_at) VALUES (?,?,?,?) "
+                   "ON CONFLICT (owner_id, customer_id) DO UPDATE SET business_client_id=EXCLUDED.business_client_id",
+                   (owner_id, customer["id"], bc["id"], _local_now().strftime("%Y-%m-%d %H:%M:%S")))
     booking_event(db, bid, "criada_manual", f"origem={source}")
     db.commit()
     log_action(g.current_user["id"], "reserva_manual", f"reserva id={bid} veiculo id={vid} origem={source}")
@@ -9423,6 +9798,14 @@ def _booking_invoice_customer(b, data=None):
     data = data or {}
     u = get_db().execute("SELECT name, nuit, address, city, phone, email FROM users WHERE id=?", (b["user_id"],)).fetchone()
     email = u["email"] if u and not str(u["email"]).endswith("ridematch.invalid") else None
+    bc = get_db().execute("SELECT * FROM business_clients WHERE id=?", (b["business_client_id"],)).fetchone() \
+        if b["business_client_id"] else None
+    if bc:
+        return {"id": b["user_id"], "name": data.get("name") or bc["name"],
+                "nuit": data.get("nuit") if "nuit" in data else bc["nuit"],
+                "address": data.get("address") if "address" in data else (bc["address"] or ""),
+                "contact": " · ".join(x for x in (bc["contact_name"], bc["phone"], bc["email"]) if x),
+                "business_client_id": bc["id"], "payment_terms_days": bc["payment_terms_days"]}
     return {"id": b["user_id"],
             "name": data.get("name") or b["invoice_name"] or (u["name"] if u else b["customer_name"]),
             "nuit": data.get("nuit") if "nuit" in data else (b["invoice_nuit"] or (u["nuit"] if u else None)),
@@ -9487,8 +9870,9 @@ def booking_invoice_create(bid):
                                   f"Reserva RM-{bid:06d}. A caução não está incluída nesta fatura." if float(b["deposit_amount"] or 0) > 0
                                   else f"Reserva RM-{bid:06d}.") if x)
     try:
+        due = customer.get("payment_terms_days") if customer.get("business_client_id") else prof["due_days"]
         iid, number, total = _create_invoice(db, oid, "FT", "aluguer", customer, lines, prof["vat_mode"], prof["vat_rate"],
-                                             prof["payment"], notes=notes, booking_id=bid, due_days=prof["due_days"])
+                                             prof["payment"], notes=notes, booking_id=bid, due_days=due)
         booking_event(db, bid, "fatura", f"Fatura {number} emitida (MT {total:.2f})")
         db.commit()
     except DB_INTEGRITY_ERROR:

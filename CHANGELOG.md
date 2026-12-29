@@ -1,5 +1,21 @@
 # Changelog
 
+## Fase E — Clientes (Dezembro 2026)
+
+- **Novo ecrã "Clientes"** (no menu principal do Dono): quem já alugou na frota, com alugueres concluídos, faltas,
+  cancelamentos, valor reservado e última reserva; pesquisa e filtros (frequentes, de empresas, lista negra).
+  O contacto só aparece depois de haver uma reserva confirmada, como nas reservas.
+- **Ficha do cliente:** historial na frota, danos, avaliação na RideMatch e **notas da equipa** (com autor e data;
+  só quem escreveu ou o responsável apaga). Abre-se também a partir do nome na lista de reservas.
+- **Frequente (VIP)** e **lista negra** com motivo obrigatório: o cliente na lista negra deixa de conseguir pedir
+  carros dessa frota (vê só "não está a aceitar pedidos", sem o motivo) e a equipa é avisada se tentar fazer-lhe uma
+  reserva ao balcão. As reservas existentes não são canceladas sozinhas. Fica registado quem decidiu e quando.
+- **Empresas clientes (B2B):** NUIT, morada, contacto, **desconto combinado** e **prazo de pagamento**. Os condutores
+  ficam ligados à empresa; na nova reserva a empresa e o preço com desconto aparecem sozinhos; a **fatura sai em
+  nome da empresa** com o prazo combinado; extrato com condutores, reservas e valor por receber.
+- **Privacidade:** notas, marcas e empresas clientes são só da frota que as criou — nem o cliente nem outras empresas
+  as veem (testado). Carros inativos deixaram de aparecer na nova reserva e na troca de carro.
+
 ## Fase D — Frota (Dezembro 2026)
 
 - **Ficha do veículo** (Veículos → Ficha): fotos, km, estado, planos e histórico de manutenção, danos com fotos,

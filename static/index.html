@@ -769,6 +769,13 @@ tr:has(.row-menu[open]){ position:relative; z-index:31; }
   border-radius:8px; font-size:12.5px; font-weight:600; background:var(--surface); color:var(--text); user-select:none; }
 .row-menu > summary::-webkit-details-marker{ display:none; }
 .row-menu[open] > summary{ background:var(--surface-2); }
+.cf-avatar{ width:56px; height:56px; border-radius:50%; background:var(--azure-600); color:#fff; display:flex; align-items:center; justify-content:center; font-size:22px; font-weight:700; flex-shrink:0; }
+.notice-soft.cf-black{ border-left-color:var(--danger); margin-top:10px; }
+.cf-note-new{ display:flex; gap:8px; align-items:flex-start; margin:4px 0 8px; } .cf-note-new textarea{ flex:1; resize:vertical; }
+tr.row-danger td{ background:rgba(220,38,38,.05); } tr.row-muted td{ opacity:.6; }
+.cust-link{ color:inherit; text-decoration:underline dotted; }
+.chip-n{ opacity:.7; font-size:11px; margin-left:3px; }
+@media (max-width:640px){ .vf.cf .vf-head{ flex-wrap:nowrap; } .cf-note-new{ flex-direction:column; } .cf-note-new button{ align-self:flex-end; } }
 .vf-head{ display:flex; gap:14px; align-items:flex-start; }
 .vf-photo{ width:110px; height:80px; object-fit:cover; border-radius:10px; flex-shrink:0; background:var(--surface-2); }
 .vf-photo.empty{ display:block; }
@@ -779,7 +786,7 @@ tr:has(.row-menu[open]){ position:relative; z-index:31; }
 .vf-sec-h h4{ margin:0 0 6px; font-size:14.5px; }
 .vf-row{ display:flex; justify-content:space-between; align-items:flex-start; gap:10px; padding:7px 0; border-bottom:1px dashed var(--border); font-size:13.5px; }
 .vf-row:last-child{ border-bottom:0; }
-.vf-more summary{ cursor:pointer; font-size:13px; color:var(--primary); margin:6px 0; }
+.vf-more summary{ cursor:pointer; font-size:13px; color:var(--azure-600); margin:6px 0; }
 .vf-thumbs{ display:flex; gap:6px; margin-top:6px; }
 .vf-thumbs img{ width:54px; height:42px; object-fit:cover; border-radius:6px; }
 .kpi b.neg{ color:var(--danger); }
@@ -1732,6 +1739,7 @@ const NAV = {
     ["vehicles","Veículos", `<path d="M3 13l1.2-4.4A2 2 0 0 1 6.1 7h9.3a2 2 0 0 1 1.8 1.1L19 13v5a1 1 0 0 1-1 1h-1a1 1 0 0 1-1-1v-1H8v1a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1v-5z"/>`],
     ["bookings","Reservas", `<rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4"/>`],
     ["calendar","Calendário", `<rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4M8 15h.01M12 15h.01M16 15h.01"/>`],
+    ["clients","Clientes", `<circle cx="12" cy="8" r="3.5"/><path d="M5 20c0-3.6 3.1-6 7-6s7 2.4 7 6"/><path d="M17.5 4.5l1.5 1.5 3-3"/>`],
     ["maintenance","Manutenção", `<path d="M14.7 6.3a4 4 0 1 1-5.4 5.4L4 17v3h3l5.3-5.3a4 4 0 0 1 5.4-5.4z"/>`],
     ["fines","Multas", `<path d="M12 9v4M12 17h.01M10.3 3.9L2.7 17a1.6 1.6 0 0 0 1.4 2.4h15.8a1.6 1.6 0 0 0 1.4-2.4L13.7 3.9a1.6 1.6 0 0 0-2.8 0z"/>`],
     ["payments","Pagamentos", `<rect x="2" y="5" width="20" height="14" rx="2"/><path d="M2 10h20"/>`],
@@ -1755,7 +1763,7 @@ const NAV = {
 // RideMatch Business: cada função da equipa só vê o que pode usar (o servidor volta a verificar tudo)
 const NAV_PERM = {dashboard:'dashboard', profitability:'finance.reports', assistant:'finance.reports', wallet:'finance.wallet', vehicles:'vehicles.view',
   bookings:'bookings.view', calendar:'calendar', maintenance:'maintenance', fines:'fines', payments:'bookings.manage',
-  messages:'messages', reviews:'reviews', location:'location.view', team:'members', invoices:'invoices'};
+  messages:'messages', reviews:'reviews', location:'location.view', team:'members', invoices:'invoices', clients:'bookings.manage'};
 function teamInfo(){ return (state.user && state.user.team) || null; }
 function can(perm){ const t = teamInfo(); return !t || (t.permissions||[]).includes(perm); }
 function isTeamMember(){ const t = teamInfo(); return !!(t && t.member); }
@@ -1825,7 +1833,7 @@ function enterApp(startView){
     const items = navItemsFor(role);
     const btn = ([id,label,icon])=>`<button class="navitem" data-view="${id}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">${icon}</svg>${label}</button>`;
     // Dono: só o essencial à vista; o resto em "Mais" (um particular com 1 carro não se perde em 16 entradas)
-    const ESSENTIAL = ['dashboard','vehicles','bookings','calendar'];
+    const ESSENTIAL = ['dashboard','vehicles','bookings','calendar','clients'];
     const main = items.filter(([id])=> ESSENTIAL.includes(id)), last = items.filter(([id])=> id==='profile');
     const more = items.filter(([id])=> !ESSENTIAL.includes(id) && id!=='profile');
     const grouped = role==='operador' && more.length >= 3;
@@ -1872,7 +1880,7 @@ async function setView(view){
   state.view = view;
   setActiveNav(view);
   if(window.__viewRefreshTimer){ clearInterval(window.__viewRefreshTimer); window.__viewRefreshTimer = null; }
-  const titles = {smartmatch:"Encontrar veículo", dashboard:"Painel", profitability:"Rentabilidade", overview:"Visão geral", vehicles:"Frota de veículos", bookings:"Reservas", calendar:"Calendário da frota", maintenance:"Manutenção da frota", customers:"Clientes", operators:"Donos", payouts:"Levantamentos", wallet:"A minha carteira", fines:"Multas & infrações", payments:"Pagamentos", coupons:"Cupões & descontos", messages:"Mensagens", emails:"Registo de emails", reviews:"Avaliações", location:"Localização da frota", security:"Segurança & auditoria", docrules:"Regras de documentos", team:"Equipa da empresa", billing:"Faturação e planos", plan:"O meu plano", credit:"Saldo RideMatch", assistant:"RideMatch AI", verifications:"Verificação de documentos", appeals:"Contestações", contract:"Modelo de contrato", browse:"Veículos disponíveis", mybookings:"Minhas reservas", myfines:"Minhas multas", profile:"Perfil"};
+  const titles = {smartmatch:"Encontrar veículo", dashboard:"Painel", profitability:"Rentabilidade", overview:"Visão geral", vehicles:"Frota de veículos", bookings:"Reservas", calendar:"Calendário da frota", maintenance:"Manutenção da frota", customers:"Clientes", clients:"Clientes", operators:"Donos", payouts:"Levantamentos", wallet:"A minha carteira", fines:"Multas & infrações", payments:"Pagamentos", coupons:"Cupões & descontos", messages:"Mensagens", emails:"Registo de emails", reviews:"Avaliações", location:"Localização da frota", security:"Segurança & auditoria", docrules:"Regras de documentos", team:"Equipa da empresa", billing:"Faturação e planos", plan:"O meu plano", credit:"Saldo RideMatch", assistant:"RideMatch AI", verifications:"Verificação de documentos", appeals:"Contestações", contract:"Modelo de contrato", browse:"Veículos disponíveis", mybookings:"Minhas reservas", myfines:"Minhas multas", profile:"Perfil"};
   if(isDriver()) titles.bookings = "As minhas viagens";
   if(isTeamMember()) titles.profile = "O meu perfil";
   const pt = document.getElementById('pageTitle'); if(pt) pt.textContent = titles[view]||"";
@@ -4239,6 +4247,146 @@ window.calQuickAction = (vid, iso, data)=>{
   };
 };
 
+/* ---------- Fase E: clientes da frota (notas, frequentes, lista negra, empresas clientes) ---------- */
+const PAY_TERMS = [0,7,15,30,45,60,90];
+const termsLabel = d=> !d ? 'Pronto pagamento' : `${d} dias`;
+const clientTags = c=> [c.blacklisted?'<span class="badge danger">Lista negra</span>':'', c.vip?'<span class="badge ok">Frequente</span>':'',
+  c.business_name?`<span class="badge neutral">${esc(c.business_name)}</span>`:''].join(' ');
+RENDERERS.clients = async (el)=>{
+  const tab = window.__clientsTab || 'todos', term = window.__clientsQ || '';
+  if(tab==='empresas') return renderBusinessClients(el);
+  const r = await api(`/api/owner/clients?filter=${tab==='todos'?'':tab}&q=${encodeURIComponent(term)}`);
+  const chips = [['todos','Todos', r.counts.all], ['vip','Frequentes', r.counts.vip], ['empresa','De empresas', r.counts.empresa], ['lista_negra','Lista negra', r.counts.lista_negra], ['empresas','Empresas clientes', r.business_clients.length]];
+  el.innerHTML = `<div class="sectionhead"><div><h2>Clientes</h2><p>Quem já alugou na sua frota. As notas e as marcas são só da sua equipa — o cliente e as outras empresas nunca as veem.</p></div></div>
+    <div class="bk-filters"><div class="chip-row" id="clTabs">${chips.map(([k,l,n])=>`<button type="button" class="chip-btn${k===tab?' active':''}" data-t="${k}">${l} <span class="chip-n">${n}</span></button>`).join('')}</div></div>
+    <div class="card"><input class="input" id="clSearch" placeholder="Procurar por nome, telefone ou email…" value="${esc(term)}" style="margin-bottom:10px;">
+    ${r.clients.length ? `<table><thead><tr><th>Cliente</th><th>Contacto</th><th>Concluídos</th><th>Valor reservado</th><th>Última reserva</th><th></th></tr></thead><tbody>
+      ${r.clients.map(c=>`<tr class="${c.blacklisted?'row-danger':''}"><td><b>${esc(c.name)}</b>${c.notes?` <span class="sub" style="display:inline; margin:0;" title="Notas">📝${c.notes}</span>`:''}<br>${clientTags(c)}</td>
+        <td style="font-size:12.5px;">${c.phone? esc(c.phone) : '<span class="sub" style="margin:0;">Visível depois de confirmar</span>'}${c.email?'<br>'+esc(c.email):''}</td>
+        <td>${c.done}${c.no_shows?` <span class="badge danger" title="Não compareceu">${c.no_shows} falta${c.no_shows>1?'s':''}</span>`:''}${c.cancelled?` <span class="sub" style="display:inline; margin:0;">· ${c.cancelled} canc.</span>`:''}</td>
+        <td class="mono">MT ${money(c.spent)}</td><td>${c.last_date?fmtDate(c.last_date):'—'}</td>
+        <td><button class="btn-mini solid-primary" onclick="openClientFile(${c.id})">Ficha</button></td></tr>`).join('')}</tbody></table>`
+      : `<div class="empty">${term ? 'Nenhum cliente encontrado.' : tab==='todos' ? 'Ainda sem clientes. Aparecem aqui depois da primeira reserva.' : 'Nenhum cliente nesta lista.'}</div>`}</div>`;
+  el.querySelectorAll('#clTabs .chip-btn').forEach(x=> x.onclick = ()=>{ window.__clientsTab = x.dataset.t; setView('clients'); });
+  let t = null; const s = el.querySelector('#clSearch');
+  s.oninput = ()=>{ clearTimeout(t); t = setTimeout(()=>{ window.__clientsQ = s.value.trim(); setView('clients').then(()=>{ const n = document.getElementById('clSearch'); if(n){ n.focus(); n.setSelectionRange(n.value.length, n.value.length); } }); }, 350); };
+};
+
+window.openClientFile = async (cid)=>{
+  let f; try{ f = await api(`/api/owner/clients/${cid}`); }catch(err){ toast(err.message, true); return; }
+  const c = f.customer, p = f.profile, s = f.stats, manage = can('bookings.manage');
+  const reload = ()=>{ document.querySelectorAll('.modal-backdrop').forEach(x=>x.remove()); openClientFile(cid); if(state.view==='clients') setView('clients'); };
+  const rep = f.reputation || {};
+  const b = modalShell(`<div class="vf-head"><div class="cf-avatar">${esc((c.name||'?').trim().charAt(0).toUpperCase())}</div><div style="flex:1; min-width:0;">
+      <h3 style="margin:0;">${esc(c.name)}</h3>
+      <div class="sub" style="margin:4px 0;">${c.phone? esc(c.phone) : 'Contacto visível depois de confirmar uma reserva'}${c.email? ' · '+esc(c.email) : ''}${c.license_number? ' · carta '+esc(c.license_number) : ''}</div>
+      <div style="display:flex; gap:6px; flex-wrap:wrap;">${clientTags({blacklisted:p.blacklisted, vip:p.vip, business_name:p.business_client&&p.business_client.name})}${c.registered_by_team?'<span class="badge neutral">Registado pela equipa</span>':''}</div>
+    </div><button class="btn-mini" data-close aria-label="Fechar">✕</button></div>
+    ${p.blacklisted ? `<div class="notice-soft cf-black"><b>Na lista negra</b> desde ${fmtDate(p.blacklisted_at)}${p.blacklisted_by?' por '+esc(p.blacklisted_by):''}: ${esc(p.blacklist_reason||'')}<br><span class="sub" style="margin:0;">Não consegue pedir carros da sua frota (vê só "não está a aceitar pedidos", sem o motivo).</span></div>` : ''}
+    ${manage ? `<div class="vf-actions">
+      <button class="btn-mini ${p.vip?'solid-ok':''}" id="cf_vip">${p.vip?'★ Frequente':'☆ Marcar frequente'}</button>
+      ${p.blacklisted ? '<button class="btn-mini" id="cf_unblack">Tirar da lista negra</button>' : '<button class="btn-mini danger" id="cf_black">Lista negra</button>'}
+      <select class="input" id="cf_bc" style="width:auto; padding:5px 8px; font-size:12.5px;"><option value="">Sem empresa</option>${f.business_clients.map(x=>`<option value="${x.id}" ${x.id===p.business_client_id?'selected':''}>${esc(x.name)}</option>`).join('')}</select>
+    </div>` : ''}
+    <div class="kpis vf-kpis"><div class="kpi"><b>${s.done}</b><span>Alugueres concluídos</span></div>
+      <div class="kpi"><b>MT ${money(s.spent)}</b><span>Valor reservado na sua frota</span></div>
+      <div class="kpi"><b class="${s.no_shows?'neg':''}">${s.no_shows}</b><span>Faltas (não compareceu)</span></div>
+      <div class="kpi"><b class="${s.damages?'neg':''}">${s.damages}</b><span>Danos${s.damages_charged?` · MT ${money(s.damages_charged)}`:''}</span></div></div>
+    ${rep.reviews_count ? `<div class="sub" style="margin:10px 0 0;">Na RideMatch: ${rep.avg_rating?('★ '+Number(rep.avg_rating).toFixed(1)+' · '):''}${rep.reviews_count} avaliação(ões) de Donos.</div>` : ''}
+    <div class="vf-sec"><div class="vf-sec-h"><h4>Notas da equipa</h4></div>
+      <div class="cf-note-new"><textarea class="input" id="cf_note" maxlength="1000" rows="2" placeholder="ex: prefere levantar no aeroporto; paga sempre a tempo"></textarea><button class="btn-mini solid-primary" id="cf_note_add">Guardar nota</button></div>
+      <div id="cf_note_err" class="auth-error hidden"></div>
+      ${f.notes.length ? f.notes.map(n=>`<div class="vf-row"><div style="white-space:pre-wrap;">${esc(n.body)}<br><span class="sub" style="margin:0;">${esc(n.author||'')} · ${esc(fmtDateTime(n.created_at))}</span></div>
+        ${(f.can_delete_any_note || n.created_by===state.user.id) ? `<button class="btn-mini" data-note="${n.id}" aria-label="Apagar nota">✕</button>` : ''}</div>`).join('') : '<div class="empty" style="padding:8px;">Sem notas.</div>'}</div>
+    <div class="vf-sec"><div class="vf-sec-h"><h4>Reservas na sua frota</h4></div>
+      ${f.bookings.length ? f.bookings.map(x=>`<div class="vf-row"><div><b>${esc(x.vehicle_name)}</b> <span class="mono sub" style="margin:0;">${esc(x.plate)}</span><br><span class="sub" style="margin:0;">RM-${String(x.id).padStart(6,'0')} · ${fmtDate(x.start_date)} a ${fmtDate(x.end_date)}</span></div><div style="text-align:right;">${badge(x.status)}<br><span class="mono" style="font-size:12px;">MT ${money(x.total_price)}</span></div></div>`).join('') : '<div class="empty" style="padding:8px;">Sem reservas.</div>'}</div>
+    ${f.damages.length ? `<div class="vf-sec"><div class="vf-sec-h"><h4>Danos</h4></div>${f.damages.map(d=>`<div class="vf-row"><div>${esc(d.description)}<br><span class="sub" style="margin:0;">${esc(d.plate)} · ${fmtDate(d.created_at)}</span></div>${d.amount?`<span class="mono">MT ${money(d.amount)}</span>`:''}</div>`).join('')}</div>` : ''}`, true);
+  b.querySelector('.modal').classList.add('vf', 'cf');
+  const put = async (body, msg)=>{ try{ const r = await api(`/api/owner/clients/${cid}`, {method:'PUT', body:JSON.stringify(body)}); toast(msg(r)); reload(); }catch(err){ toast(err.message, true); } };
+  const on = (id, fn)=>{ const x = b.querySelector('#'+id); if(x) x.onclick = fn; };
+  on('cf_vip', ()=> put({vip:!p.vip}, ()=> p.vip ? 'Deixou de estar marcado como frequente.' : 'Marcado como cliente frequente.'));
+  on('cf_unblack', ()=>{ if(confirm(`Tirar ${c.name} da lista negra? Volta a poder pedir carros da sua frota.`)) put({blacklisted:false}, ()=> 'Retirado da lista negra.'); });
+  on('cf_black', ()=>{
+    const m = modalShell(`<h3>Lista negra — ${esc(c.name)}</h3>
+      <div class="sub">Deixa de poder pedir carros da sua frota (vê só "não está a aceitar pedidos", sem o motivo) e a equipa é avisada se tentar fazer-lhe uma reserva ao balcão. Só a sua equipa vê o motivo. As reservas que já existem não são canceladas.</div>
+      <label class="field-label">Motivo</label><input class="input" id="bk_reason" maxlength="300" placeholder="ex: devolveu o carro com danos e não pagou">
+      <div id="bk_err" class="auth-error hidden"></div>
+      <div style="display:flex; gap:10px; margin-top:18px;"><button class="btn-ghost" style="flex:1" data-close>Cancelar</button><button class="btn-primary danger" style="flex:1" id="bk_ok">Pôr na lista negra</button></div>`);
+    m.querySelector('#bk_ok').onclick = async ()=>{
+      try{ const r = await api(`/api/owner/clients/${cid}`, {method:'PUT', body:JSON.stringify({blacklisted:true, blacklist_reason:m.querySelector('#bk_reason').value})});
+        m.remove(); toast(r.active_bookings ? `Na lista negra. Atenção: tem ${r.active_bookings} reserva(s) ativa(s) — reveja-as em Reservas.` : 'Cliente na lista negra.'); reload(); }
+      catch(err){ showFormError(m.querySelector('#bk_err'), err, {blacklist_reason:'bk_reason'}, m); }
+    };
+  });
+  const bc = b.querySelector('#cf_bc'); if(bc) bc.onchange = ()=> put({business_client_id: bc.value || null}, ()=> bc.value ? 'Ligado à empresa.' : 'Já não está ligado a uma empresa.');
+  on('cf_note_add', async ()=>{
+    try{ await api(`/api/owner/clients/${cid}/notes`, {method:'POST', body:JSON.stringify({body:b.querySelector('#cf_note').value})}); toast('Nota guardada.'); reload(); }
+    catch(err){ showFormError(b.querySelector('#cf_note_err'), err, {body:'cf_note'}, b); }
+  });
+  b.querySelectorAll('[data-note]').forEach(x=> x.onclick = async ()=>{ if(!confirm('Apagar esta nota?')) return;
+    try{ await api(`/api/owner/clients/${cid}/notes/${x.dataset.note}`, {method:'DELETE'}); toast('Nota apagada.'); reload(); }catch(err){ toast(err.message, true); } });
+};
+
+async function renderBusinessClients(el){
+  const r = await api('/api/owner/business-clients');
+  const list = r.business_clients;
+  el.innerHTML = `<div class="sectionhead"><div><h2>Clientes</h2><p>Empresas que alugam consigo com condições combinadas: desconto, prazo de pagamento e faturas em nome da empresa.</p></div>
+      ${can('bookings.manage')?'<button class="btn-primary" id="bcAdd">+ Empresa cliente</button>':''}</div>
+    <div class="bk-filters"><div class="chip-row" id="clTabs"><button type="button" class="chip-btn" data-t="todos">← Todos os clientes</button><button type="button" class="chip-btn active" data-t="empresas">Empresas clientes <span class="chip-n">${list.length}</span></button></div></div>
+    <div class="card">${list.length ? `<table><thead><tr><th>Empresa</th><th>Condições</th><th>Condutores</th><th>Por receber</th><th></th></tr></thead><tbody>
+      ${list.map(x=>`<tr class="${x.active?'':'row-muted'}"><td><b>${esc(x.name)}</b>${x.nuit?`<br><span class="mono sub" style="margin:0;">NUIT ${esc(x.nuit)}</span>`:''}${x.active?'':' <span class="badge neutral">Arquivada</span>'}</td>
+        <td style="font-size:12.5px;">${x.discount_pct?`<b>${x.discount_pct}%</b> desconto · `:''}${esc(x.terms_label)}</td><td>${x.members}</td>
+        <td class="mono">${x.open_amount?`MT ${money(x.open_amount)} <span class="sub" style="display:inline; margin:0;">(${x.open_invoices} fat.)</span>`:'—'}</td>
+        <td><button class="btn-mini solid-primary" onclick="openBusinessClientFile(${x.id})">Abrir</button></td></tr>`).join('')}</tbody></table>`
+      : `<div class="empty">Ainda sem empresas clientes. Crie uma (ex: uma ONG ou uma mineradora que aluga todos os meses) e ligue-lhe os condutores: as faturas saem em nome da empresa, com o prazo combinado.</div>`}</div>`;
+  el.querySelectorAll('#clTabs .chip-btn').forEach(x=> x.onclick = ()=>{ window.__clientsTab = x.dataset.t; setView('clients'); });
+  const add = el.querySelector('#bcAdd'); if(add) add.onclick = ()=> openBusinessClientForm(null, ()=> setView('clients'));
+}
+
+window.openBusinessClientForm = (bc, after)=>{
+  bc = bc || {payment_terms_days:30, discount_pct:0};
+  const v = k=> esc(bc[k]==null ? '' : String(bc[k]));
+  const b = modalShell(`<h3>${bc.id?'Editar':'Nova'} empresa cliente</h3>
+    <div class="form-row2"><div><label class="field-label">Nome da empresa</label><input class="input" id="bc_name" maxlength="120" value="${v('name')}" placeholder="ex: Mozal Serviços, SA"></div>
+      <div><label class="field-label">NUIT <span>(para as faturas)</span></label><input class="input" id="bc_nuit" maxlength="12" value="${v('nuit')}" placeholder="400123456"></div>
+      <div><label class="field-label">Pessoa de contacto</label><input class="input" id="bc_contact" maxlength="80" value="${v('contact_name')}"></div>
+      <div><label class="field-label">Telefone</label><input class="input" id="bc_phone" maxlength="30" value="${v('phone')}"></div>
+      <div><label class="field-label">Email <span>(opcional)</span></label><input class="input" id="bc_email" maxlength="120" value="${v('email')}"></div>
+      <div><label class="field-label">Morada</label><input class="input" id="bc_addr" maxlength="160" value="${v('address')}"></div>
+      <div><label class="field-label">Prazo de pagamento</label><select class="input" id="bc_terms">${PAY_TERMS.map(d=>`<option value="${d}" ${d===bc.payment_terms_days?'selected':''}>${termsLabel(d)}</option>`).join('')}</select></div>
+      <div><label class="field-label">Desconto combinado (%)</label><input class="input" type="number" min="0" max="50" step="0.5" id="bc_disc" value="${v('discount_pct')}"></div></div>
+    <label class="field-label">Notas <span>(só a equipa vê)</span></label><input class="input" id="bc_notes" maxlength="300" value="${v('notes')}" placeholder="ex: faturar até dia 25; ordem de compra obrigatória">
+    <div id="bc_err" class="auth-error hidden"></div>
+    <div style="display:flex; gap:10px; margin-top:18px;"><button class="btn-ghost" style="flex:1" data-close>Cancelar</button><button class="btn-primary" style="flex:1" id="bc_ok">Guardar</button></div>`, true);
+  b.querySelector('#bc_ok').onclick = async ()=>{
+    const q = id=> b.querySelector('#'+id).value;
+    if(firstError([[q('bc_name').trim().length<2 ? 'Indique o nome da empresa.' : null, 'bc_name']], b.querySelector('#bc_err'), b)) return;
+    const body = {name:q('bc_name'), nuit:q('bc_nuit'), contact_name:q('bc_contact'), phone:q('bc_phone'), email:q('bc_email'), address:q('bc_addr'),
+                  payment_terms_days:+q('bc_terms'), discount_pct:q('bc_disc')||0, notes:q('bc_notes')};
+    try{ await api(bc.id ? `/api/owner/business-clients/${bc.id}` : '/api/owner/business-clients', {method: bc.id?'PUT':'POST', body:JSON.stringify(body)});
+      b.remove(); toast(bc.id ? 'Empresa atualizada.' : 'Empresa cliente criada.'); after && after(); }
+    catch(err){ showFormError(b.querySelector('#bc_err'), err, {name:'bc_name', nuit:'bc_nuit', phone:'bc_phone', email:'bc_email', payment_terms_days:'bc_terms', discount_pct:'bc_disc'}, b); }
+  };
+};
+
+window.openBusinessClientFile = async (id)=>{
+  let f; try{ f = await api(`/api/owner/business-clients/${id}`); }catch(err){ toast(err.message, true); return; }
+  const x = f.business_client, manage = can('bookings.manage');
+  const reload = ()=>{ document.querySelectorAll('.modal-backdrop').forEach(m=>m.remove()); openBusinessClientFile(id); setView('clients'); };
+  const b = modalShell(`<div class="vf-head"><div class="cf-avatar">🏢</div><div style="flex:1; min-width:0;"><h3 style="margin:0;">${esc(x.name)}</h3>
+      <div class="sub" style="margin:4px 0;">${[x.nuit?'NUIT '+esc(x.nuit):'', esc(x.contact_name||''), esc(x.phone||''), esc(x.email||'')].filter(Boolean).join(' · ')}</div>
+      <div style="display:flex; gap:6px; flex-wrap:wrap;">${x.discount_pct?`<span class="badge ok">${x.discount_pct}% desconto</span>`:''}<span class="badge neutral">Pagamento: ${esc(x.terms_label)}</span>${x.active?'':'<span class="badge neutral">Arquivada</span>'}</div></div>
+      <button class="btn-mini" data-close aria-label="Fechar">✕</button></div>
+    ${manage?`<div class="vf-actions"><button class="btn-mini" id="bf_edit">Editar</button><button class="btn-mini" id="bf_arch">${x.active?'Arquivar':'Reativar'}</button></div>`:''}
+    <div class="kpis vf-kpis"><div class="kpi"><b>MT ${money(f.spent)}</b><span>Total alugado</span></div><div class="kpi"><b class="${x.open_amount?'neg':''}">MT ${money(x.open_amount)}</b><span>Por receber (${x.open_invoices} fatura${x.open_invoices===1?'':'s'})</span></div><div class="kpi"><b>${f.members.length}</b><span>Condutores</span></div></div>
+    <div class="vf-sec"><div class="vf-sec-h"><h4>Condutores</h4></div>${f.members.length ? f.members.map(m=>`<div class="vf-row"><div>${esc(m.name)}</div><button class="btn-mini" onclick="openClientFile(${m.id})">Ficha</button></div>`).join('') : '<div class="empty" style="padding:8px;">Ligue condutores a esta empresa na ficha de cada cliente, ou escolha a empresa ao fazer uma reserva.</div>'}</div>
+    <div class="vf-sec"><div class="vf-sec-h"><h4>Reservas</h4></div>${f.bookings.length ? f.bookings.map(k=>`<div class="vf-row"><div><b>${esc(k.customer_name)}</b> · ${esc(k.vehicle_name)}<br><span class="sub" style="margin:0;">RM-${String(k.id).padStart(6,'0')} · ${fmtDate(k.start_date)} a ${fmtDate(k.end_date)}${k.invoice_number?' · '+esc(k.invoice_number):''}</span></div>
+      <div style="text-align:right;">${badge(k.status)}${k.invoice_status?' '+invBadge({status:k.invoice_status}):''}<br><span class="mono" style="font-size:12px;">MT ${money(k.total_price)}</span></div></div>`).join('') : '<div class="empty" style="padding:8px;">Ainda sem reservas.</div>'}</div>`, true);
+  b.querySelector('.modal').classList.add('vf');
+  const e = b.querySelector('#bf_edit'); if(e) e.onclick = ()=> openBusinessClientForm(x, reload);
+  const a = b.querySelector('#bf_arch'); if(a) a.onclick = async ()=>{ try{ await api(`/api/owner/business-clients/${id}`, {method:'PUT', body:JSON.stringify({active:!x.active})}); toast(x.active?'Empresa arquivada.':'Empresa reativada.'); reload(); }catch(err){ toast(err.message, true); } };
+};
+
 /* ================= CUPÕES ================= */
 RENDERERS.coupons = async (el)=>{
   const coupons = await api('/api/coupons');
@@ -4344,7 +4492,8 @@ function phoneMZ(v){ v = (v||'').trim(); return !v || v.startsWith('+') ? v : '+
 function timeRange(b){ return (b.pickup_time||b.return_time) ? `<br><span class="sub" style="margin:0; font-size:12px;">${esc(b.pickup_time||'—')} → ${esc(b.return_time||'—')}</span>` : ''; }
 window.openNewBooking = async ()=>{
   let vehicles; try{ vehicles = await api('/api/vehicles'); }catch(err){ toast(err.message, true); return; }
-  vehicles = vehicles.filter(v=>v.status!=='manutencao');
+  vehicles = vehicles.filter(v=>!['manutencao','inativo'].includes(v.status));
+  const bcs = (await api('/api/owner/business-clients').catch(()=>({business_clients:[]}))).business_clients.filter(x=>x.active);
   const today = new Date().toISOString().slice(0,10);
   const b = modalShell(`<h3>Nova reserva (balcão, telefone, WhatsApp…)</h3>
     <div class="sub">Fica logo <b>confirmada</b>. O cliente não precisa de conta na RideMatch.</div>
@@ -4366,6 +4515,8 @@ window.openNewBooking = async ()=>{
         <div><label class="field-label">Carta de condução <span class="sub" style="display:inline;">(opcional)</span></label><input class="input" id="nb_license"></div>
       </div>
     </div>
+    ${bcs.length ? `<label class="field-label">Empresa cliente <span class="sub" style="display:inline;">(opcional — fatura em nome da empresa, com o desconto e o prazo combinados)</span></label>
+      <select class="input" id="nb_bc"><option value="">Particular (sem empresa)</option>${bcs.map(x=>`<option value="${x.id}" data-disc="${x.discount_pct}">${esc(x.name)}${x.discount_pct?` · ${x.discount_pct}% desconto`:''}</option>`).join('')}</select>` : ''}
     <div class="form-row2">
       <div><label class="field-label">Preço por dia (MT)</label><input class="input" type="number" id="nb_price" min="100"></div>
       <div><label class="field-label">Caução (MT)</label><input class="input" type="number" id="nb_deposit" min="0" placeholder="por defeito: 2 dias"></div>
@@ -4376,7 +4527,9 @@ window.openNewBooking = async ()=>{
     <div style="display:flex; gap:10px; margin-top:14px;"><button class="btn-ghost" style="flex:1" data-close>Cancelar</button><button class="btn-primary" style="flex:1" id="nb_save">Criar reserva</button></div>`, true);
   const q = id=> b.querySelector('#'+id);
   let picked = null;
-  const syncVehicle = ()=>{ const o = q('nb_vehicle').selectedOptions[0]; if(!o) return; q('nb_price').value = o.dataset.price; q('nb_driver_line').classList.toggle('hidden', o.dataset.driver!=='1'); calc(); };
+  const bcDisc = ()=>{ const s = q('nb_bc'); const o = s && s.selectedOptions[0]; return o && o.value ? parseFloat(o.dataset.disc)||0 : 0; };
+  const syncVehicle = ()=>{ const o = q('nb_vehicle').selectedOptions[0]; if(!o) return; q('nb_price').value = Math.round(parseFloat(o.dataset.price)*(1-bcDisc()/100)*100)/100; q('nb_driver_line').classList.toggle('hidden', o.dataset.driver!=='1'); calc(); };
+  if(q('nb_bc')) q('nb_bc').onchange = syncVehicle;
   const calc = ()=>{ const s = q('nb_start').value, e = q('nb_end').value, p = parseFloat(q('nb_price').value)||0;
     const days = s && e ? Math.round((new Date(e)-new Date(s))/86400000) : 0;
     q('nb_total').innerHTML = days>0 ? `${plural(days,'dia','dias')} · <b>MT ${money(days*p)}</b>` : ''; };
@@ -4386,10 +4539,12 @@ window.openNewBooking = async ()=>{
   q('nb_search').addEventListener('input', ()=>{ clearTimeout(timer); const term = q('nb_search').value.trim();
     if(term.length < 2){ q('nb_results').innerHTML = ''; return; }
     timer = setTimeout(async ()=>{ const list = await api('/api/owner/customers?q='+encodeURIComponent(term)).catch(()=>[]);
-      q('nb_results').innerHTML = list.length ? list.map(c=>`<button type="button" class="nb-pick" data-id="${c.id}" data-name="${esc(c.name)}">${esc(c.name)} <span class="sub" style="display:inline; margin:0;">${esc(c.phone||'')}</span></button>`).join('')
+      q('nb_results').innerHTML = list.length ? list.map(c=>`<button type="button" class="nb-pick" data-id="${c.id}" data-name="${esc(c.name)}" data-black="${c.blacklisted?1:0}" data-bc="${c.business_client_id||''}">${esc(c.name)} <span class="sub" style="display:inline; margin:0;">${esc(c.phone||'')}</span>${c.blacklisted?' <span class="badge danger">Lista negra</span>':''}</button>`).join('')
         : '<div class="sub" style="margin:4px 0;">Sem resultados — preencha os dados do cliente novo abaixo.</div>';
       q('nb_results').querySelectorAll('.nb-pick').forEach(x=> x.onclick = ()=>{ picked = +x.dataset.id;
-        q('nb_results').innerHTML = `<div class="nb-chosen">Cliente: <b>${esc(x.dataset.name)}</b> <button type="button" class="btn-mini" id="nb_unpick">Mudar</button></div>`;
+        q('nb_results').innerHTML = `<div class="nb-chosen">Cliente: <b>${esc(x.dataset.name)}</b> <button type="button" class="btn-mini" id="nb_unpick">Mudar</button></div>`
+          + (x.dataset.black==='1' ? `<div class="notice-soft cf-black">Este cliente está na <b>lista negra</b> da sua frota. Veja o motivo na <a href="#" onclick="openClientFile(${x.dataset.id}); return false;">ficha do cliente</a>.</div>` : '');
+        if(q('nb_bc') && x.dataset.bc){ q('nb_bc').value = x.dataset.bc; syncVehicle(); }
         q('nb_new').classList.add('hidden'); q('nb_unpick').onclick = ()=>{ picked = null; q('nb_results').innerHTML=''; q('nb_new').classList.remove('hidden'); }; }); }, 250); });
   q('nb_save').onclick = async ()=>{
     const errBox = q('nb_error'); errBox.classList.add('hidden');
@@ -4398,19 +4553,19 @@ window.openNewBooking = async ()=>{
     if(firstError(checks, errBox, b)) return;
     const body = {vehicle_id:+q('nb_vehicle').value, source:q('nb_source').value, start_date:q('nb_start').value, end_date:q('nb_end').value,
       pickup_time:q('nb_ptime').value, return_time:q('nb_rtime').value, price_per_day:q('nb_price').value, deposit_amount:q('nb_deposit').value,
-      with_driver: q('nb_driver').checked ? 1 : 0, notes:q('nb_notes').value};
+      with_driver: q('nb_driver').checked ? 1 : 0, notes:q('nb_notes').value, business_client_id: q('nb_bc') ? q('nb_bc').value : ''};
     if(picked) body.customer_id = picked;
     else body.customer = {name:q('nb_name').value.trim(), phone:phoneMZ(q('nb_phone').value), email:q('nb_email').value.trim(), license_number:q('nb_license').value.trim()};
     q('nb_save').disabled = true;
     try{ await api('/api/owner/bookings', {method:'POST', body:JSON.stringify(body)}); b.remove(); toast('Reserva criada e confirmada.'); setView(state.view === 'dashboard' ? 'dashboard' : 'bookings'); }
     catch(err){ showFormError(errBox, err, {vehicle_id:'nb_vehicle', start_date:'nb_start', end_date:'nb_end', source:'nb_source', pickup_time:'nb_ptime', return_time:'nb_rtime',
-      customer_name:'nb_name', customer_phone:'nb_phone', customer_email:'nb_email', customer_license:'nb_license', price_per_day:'nb_price', deposit_amount:'nb_deposit'}, b); }
+      customer_name:'nb_name', customer_phone:'nb_phone', customer_email:'nb_email', customer_license:'nb_license', price_per_day:'nb_price', deposit_amount:'nb_deposit', customer_id:'nb_search', business_client_id:'nb_bc'}, b); }
     finally{ q('nb_save').disabled = false; }
   };
 };
 window.openChangeVehicle = async (bid, currentId, label)=>{
   let vehicles; try{ vehicles = await api('/api/vehicles'); }catch(err){ toast(err.message, true); return; }
-  vehicles = vehicles.filter(v=>v.id!==currentId && v.status!=='manutencao');
+  vehicles = vehicles.filter(v=>v.id!==currentId && !['manutencao','inativo'].includes(v.status));
   const b = modalShell(`<h3>Trocar o carro — reserva #${bid}</h3><div class="sub">Atual: ${esc(label)}. Só aparecem carros da sua frota; se o escolhido não estiver livre nessas datas, avisamos.</div>
     <div class="error hidden" id="cv_error"></div>
     <label class="field-label">Novo veículo</label><select class="input" id="cv_vehicle">${vehicles.map(v=>`<option value="${v.id}">${esc((v.marca? v.marca+' ':'')+v.name)} · ${esc(v.plate)} · MT ${money(v.price_per_day)}/dia</option>`).join('')}</select>
@@ -4501,7 +4656,7 @@ RENDERERS.bookings = async (el)=>{
       return `<button class="chip-btn${flt===k?' active':''}" onclick="window.__bkFilter='${k}'; setView('bookings')">${l} <span class="chip-n">${n}</span></button>`; }).join('')}</div>
     <select class="input bk-source" onchange="window.__bkSource=this.value; setView('bookings')"><option value="">Todas as origens</option>${Object.entries(SOURCE_LABEL).map(([k,l])=>`<option value="${k}" ${src===k?'selected':''}>${l}</option>`).join('')}</select></div>`}
   <div class="card">${rows.length? `<table><thead><tr><th>Cliente</th><th>Veículo</th><th>Período</th><th>Modalidade</th><th>Total</th><th>Estado</th><th></th></tr></thead><tbody>
-  ${rows.map(b=>`<tr><td>${esc(b.customer_name)}${b.source && b.source!=='online' ? ` <span class="badge neutral" title="Origem da reserva">${esc(SOURCE_LABEL[b.source]||b.source)}</span>` : ''}${!b.customer_phone && b.status==='pendente' && !isAdmin ? `<br><span class="sub" style="margin:0; font-size:11.5px;">Contacto visível depois de confirmar</span>` : ''}${b.customer_phone?`<br><span class="nowrap" style="color:var(--text-soft);font-size:12px;">${esc(b.customer_phone)}</span>`:''}</td><td>${esc(b.vehicle_name)}<br><span class="nowrap" style="color:var(--text-soft);font-size:12px;">${esc(b.plate)}</span></td>
+  ${rows.map(b=>`<tr><td>${!isAdmin && can('bookings.manage') ? `<a href="#" class="cust-link" onclick="openClientFile(${b.user_id}); return false;">${esc(b.customer_name)}</a>` : esc(b.customer_name)}${b.customer_blacklisted?' <span class="badge danger">Lista negra</span>':''}${b.customer_vip?' <span class="badge ok">Frequente</span>':''}${b.business_name?` <span class="badge neutral">${esc(b.business_name)}</span>`:''}${b.source && b.source!=='online' ? ` <span class="badge neutral" title="Origem da reserva">${esc(SOURCE_LABEL[b.source]||b.source)}</span>` : ''}${!b.customer_phone && b.status==='pendente' && !isAdmin ? `<br><span class="sub" style="margin:0; font-size:11.5px;">Contacto visível depois de confirmar</span>` : ''}${b.customer_phone?`<br><span class="nowrap" style="color:var(--text-soft);font-size:12px;">${esc(b.customer_phone)}</span>`:''}</td><td>${esc(b.vehicle_name)}<br><span class="nowrap" style="color:var(--text-soft);font-size:12px;">${esc(b.plate)}</span></td>
   <td>${fmtPeriod(b.start_date, b.end_date)}${timeRange(b)}${b.delivery_requested?`<br><span class="badge warn" style="margin-top:4px;">${IC.truck}Entregar em: ${esc(b.delivery_address)}</span>`:''}${b.coupon_code?`<br><span class="badge ok" style="margin-top:4px;">Cupão ${esc(b.coupon_code)}</span>`:''}</td>
   <td>${b.with_driver? `Com motorista${b.driver_fee_amount>0?` <span style="color:var(--text-soft);font-size:12px;">(+MT ${money(b.driver_fee_amount)})</span>`:''}${driverCell(b)}` : `Sem motorista${b.driver_license_number?`<br><span class="mono" style="color:var(--text-soft);font-size:12px;">Carta: ${esc(b.driver_license_number)}</span>`:''}`}</td>
   <td class="nowrap"><b>MT ${money(b.total_price-b.discount_amount+b.delivery_fee+(b.driver_fee_amount||0))}</b><br><span style="font-size:11.5px;color:var(--text-soft);">+ caução MT ${money(b.deposit_amount)}</span></td>
@@ -4529,6 +4684,7 @@ RENDERERS.bookings = async (el)=>{
     ${!driver && b.status!=='pendente' ? `<button class="btn-mini" onclick="openReceipt(${b.id})">Comprovativo</button>` : ''}
     ${b.status!=='cancelada' ? `<button class="btn-mini" onclick="openContract(${b.id})">Contrato</button>` : ''}
     ${!isAdmin && !driver ? `<button class="btn-mini" onclick="openCustomerRep(${b.user_id})">Historial do cliente</button>` : ''}
+    ${!isAdmin && !driver && can('bookings.manage') ? `<button class="btn-mini" onclick="openClientFile(${b.user_id})">Ficha do cliente</button>` : ''}
     ${!isAdmin && manage && b.status==='concluida' && !b.customer_reviewed ? `<button class="btn-mini" onclick="openCustomerReview(${b.id}, '${jsAttrEscape(b.customer_name)}')">Avaliar cliente</button>` : ''}
     <button class="btn-mini" onclick="openChat(${b.id}, '${jsAttrEscape(b.vehicle_name)}')">${IC.chat}Chat</button>
     ${!driver ? `<button class="btn-mini" onclick="openBookingEvents(${b.id})">Histórico</button>` : ''}

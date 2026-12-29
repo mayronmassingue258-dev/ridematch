@@ -4057,7 +4057,8 @@ def create_booking():
     # comunica-se ao Dono e ao Cliente exatamente o mesmo valor, para não haver surpresas.
     driver_fee_amount = round(days * vehicle["driver_fee_per_day"], 2) if with_driver and vehicle["driver_fee_per_day"] else 0
 
-    coupon_code = (data.get("coupon_code") or "").strip().upper() or None
+    # sem cobrança pela plataforma o cliente paga ao Dono: um cupão da RideMatch sairia do bolso do Dono
+    coupon_code = ((data.get("coupon_code") or "").strip().upper() or None) if billing_active() else None
     discount, coupon_error = apply_coupon(db, coupon_code, total)
     if coupon_error:
         return jsonify({"error": coupon_error}), 400

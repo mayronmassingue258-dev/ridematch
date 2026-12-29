@@ -52,7 +52,7 @@ const CSV = 'marca;modelo;matricula;categoria;cor;tracao;transmissao;combustivel
   check((await txt(p, '#content tr:has-text("AFE-111-MP")')).includes('Não publicado'), 'importação: veículo criado e por publicar (faltam fotos)');
 
   // 3) histórico de inspeções
-  await p.click('#content tr:has-text("AAB-505-MP") >> text=Inspeções'); await p.waitForSelector('.insp-list');
+  await p.click('#content tr:has-text("AAB-505-MP") .row-menu > summary'); await p.click('#content tr:has-text("AAB-505-MP") >> text=Inspeções'); await p.waitForSelector('.insp-list');
   const hist = await txt(p, '.modal');
   check(hist.includes('Devolução') && hist.includes('Risco no para-choques') && hist.includes('Contestada pelo cliente') && hist.includes('52 480 km'),
     'histórico de inspeções do veículo (km, danos e contestação)');

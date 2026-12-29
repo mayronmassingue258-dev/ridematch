@@ -17,7 +17,7 @@ const txt = async (p, sel) => (await p.textContent(sel)).replace(/\s+/g,' ').tri
   const o = await mk(); await login(o, 'operador@ridematch.co.mz', 'operador123', 'operador');
   await o.evaluate(()=>setView('vehicles')); await o.waitForSelector('#content tbody tr');
   const vname = (await o.textContent('#content tbody tr:nth-child(1) td:first-child b')).trim();
-  await o.click('#content tbody tr:nth-child(1) >> text=Documentos'); await o.waitForSelector('#vdoc_send');
+  await o.click('#content tbody tr:nth-child(1) .row-menu > summary'); await o.click('#content tbody tr:nth-child(1) >> text=Documentos'); await o.waitForSelector('#vdoc_send');
   await o.selectOption('#vdoc_type', 'seguro'); await o.setInputFiles('#vdoc_file', {name:'seguro.png', mimeType:'image/png', buffer:PNG}); await o.click('#vdoc_send');
   console.log('1) seguro sem validade bloqueado:', (await txt(o, '#vdoc_error')), '| destacado:', await o.$eval('#vdoc_exp', e=>e.classList.contains('invalid')));
   await o.fill('#vdoc_exp', d(300)); await o.click('#vdoc_send'); await o.waitForTimeout(900);

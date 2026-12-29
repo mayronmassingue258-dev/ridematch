@@ -16,13 +16,13 @@ const d = n => { const x = new Date(); x.setDate(x.getDate()+n); return x.toISOS
   console.log('1) Painel do Dono abre primeiro:', await o.textContent('#pageTitle'), '|', (await o.textContent('.kpis')).replace(/\s+/g,' ').trim());
   // 2. bloquear datas
   await o.evaluate(()=>setView('vehicles')); await o.waitForSelector('#addVehicleBtn');
-  await o.click('table tbody tr:nth-child(2) >> text=Datas'); await o.waitForSelector('#bl_save');
+  await o.click('table tbody tr:nth-child(2) .row-menu > summary'); await o.click('table tbody tr:nth-child(2) >> text=Datas'); await o.waitForSelector('#bl_save');
   await o.fill('#bl_start', d(50)); await o.dispatchEvent('#bl_start','change'); await o.fill('#bl_end', d(52));
   await o.selectOption('#bl_reason','manutencao'); await o.click('#bl_save'); await o.waitForTimeout(800);
   console.log('2) bloqueio criado:', (await o.textContent('#bl_list')).replace(/\s+/g,' ').trim());
   await o.click('#bl_close');
   // 3. editar o 1.º veículo para "Aprovo cada pedido"
-  await o.click('table tbody tr:nth-child(1) >> text=Editar'); await o.waitForSelector('#v_res_mode');
+  await o.click('table tbody tr:nth-child(1) .row-menu > summary'); await o.click('table tbody tr:nth-child(1) >> text=Editar'); await o.waitForSelector('#v_res_mode');
   await o.click('#v_res_mode button[data-v="request"]'); await o.click('#v_save'); await o.waitForTimeout(1000);
   const vname = (await o.textContent('table tbody tr:nth-child(1) td:first-child b')).trim();
   console.log('3) modo "Aprovo cada pedido" gravado para', vname);

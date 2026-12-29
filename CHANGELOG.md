@@ -1,5 +1,18 @@
 # Changelog
 
+## Revisão geral — só fica o que funciona (Dezembro 2026)
+
+- Robô de verificação: todos os ecrãs de cada perfil (cliente, Dono, gestor de frota, operador de reservas, motorista,
+  Admin), no computador e no telemóvel, com clique em cada botão. Sem erros de JavaScript, sem falhas do servidor e sem
+  textos estragados ("undefined", "NaN").
+- Corrigido: o Painel mostrava ao operador de reservas um link para "Manutenção", a que não tem acesso. Um ecrã sem
+  permissão já não abre, mesmo por um link.
+- Retirado enquanto a cobrança pela plataforma não estiver ativa (os dados ficam guardados): **Cupões** (o desconto
+  sairia do bolso do Dono e o limite de utilizações não contava — o servidor também os ignora), **Pagamentos** e
+  **Levantamentos** do Admin (ficavam sempre vazios) e **Saldo RideMatch** do Dono (só dizia "ainda não ativo").
+- Página Veículos arrumada: Ficha, estado e um menu "Mais ⋯" (editar, fotos, datas, documentos, inspeções, GPS) em
+  vez de oito botões empilhados.
+
 ## Fase E — Clientes (Dezembro 2026)
 
 - **Novo ecrã "Clientes"** (no menu principal do Dono): quem já alugou na frota, com alugueres concluídos, faltas,

@@ -150,3 +150,22 @@ def test_empresa_cliente_b2b(ctx):
     r = c.post("/api/owner/bookings", headers=owner, json={"vehicle_id": vid, "start_date": _d(50), "end_date": _d(51),
                                                            "source": "telefone", "customer_id": cid, "business_client_id": bc["id"]})
     assert r.status_code == 400 and r.get_json()["field"] == "business_client_id"
+
+
+def test_cupao_ignorado_sem_cobranca(ctx):
+    """Sem cobrança pela plataforma o cliente paga ao Dono: um cupão da RideMatch não pode sair do bolso do Dono."""
+    c, vid = ctx["c"], ctx["vid"]
+    _sql(c, "DELETE FROM coupons WHERE code='AUDIT50'")
+    _sql(c, "INSERT INTO coupons (code, discount_type, discount_value, max_uses) VALUES ('AUDIT50', 'percentagem', 50, 1)")
+    prev = _sql(c, "SELECT value FROM app_meta WHERE key='billing_status'")
+    from conftest import set_billing
+    set_billing(c.app_module, "nao_ativada")
+    r = c.post("/api/bookings", headers=ctx["cli"], json={"vehicle_id": vid, "start_date": _d(80), "end_date": _d(82),
+                                                         "driver_license_number": "CD123456", "coupon_code": "AUDIT50", "accept_contract": True})
+    assert r.status_code == 201, r.get_json()
+    bid = r.get_json().get("id") or r.get_json()["booking"]["id"]
+    row = _sql(c, "SELECT discount_amount, coupon_code FROM bookings WHERE id=?", (bid,))[0]
+    assert row["discount_amount"] == 0 and row["coupon_code"] is None
+    _sql(c, "UPDATE bookings SET status='cancelada' WHERE id=?", (bid,))
+    _sql(c, "DELETE FROM coupons WHERE code='AUDIT50'")
+    set_billing(c.app_module, prev[0]["value"] if prev else "nao_ativada")

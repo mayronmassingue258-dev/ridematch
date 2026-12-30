@@ -61,6 +61,7 @@ from services import credits as cr
 from services import invoices as inv_svc
 from services import fleet_care as care_svc
 from services import customers as care_cust
+from services import tariffs
 from services.nl_parser import FIELD_LABELS as NL_FIELD_LABELS, interpret as nl_interpret
 from services.gps import (clean_position as gps_clean_position, geofence_transitions as gps_geofence_transitions,
                           parse_osmand as gps_parse_osmand,
@@ -1374,6 +1375,59 @@ CREATE TABLE IF NOT EXISTS customer_notes (
     created_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
 
+CREATE TABLE IF NOT EXISTS rate_seasons (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    owner_id INTEGER NOT NULL REFERENCES users(id),
+    vehicle_id INTEGER REFERENCES vehicles(id),
+    name TEXT NOT NULL,
+    start_date TEXT NOT NULL,
+    end_date TEXT NOT NULL,
+    pct REAL NOT NULL,
+    active INTEGER NOT NULL DEFAULT 1,
+    created_by INTEGER REFERENCES users(id),
+    created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+CREATE TABLE IF NOT EXISTS rental_extras (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    owner_id INTEGER NOT NULL REFERENCES users(id),
+    kind TEXT NOT NULL DEFAULT 'extra' CHECK(kind IN ('extra','seguro')),
+    name TEXT NOT NULL,
+    description TEXT,
+    price REAL NOT NULL DEFAULT 0,
+    charge TEXT NOT NULL DEFAULT 'dia' CHECK(charge IN ('dia','reserva')),
+    excess_amount REAL,
+    max_qty INTEGER NOT NULL DEFAULT 1,
+    active INTEGER NOT NULL DEFAULT 1,
+    created_by INTEGER REFERENCES users(id),
+    created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+CREATE TABLE IF NOT EXISTS booking_extras (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    booking_id INTEGER NOT NULL REFERENCES bookings(id),
+    extra_id INTEGER REFERENCES rental_extras(id),
+    kind TEXT NOT NULL DEFAULT 'extra',
+    name TEXT NOT NULL,
+    price REAL NOT NULL DEFAULT 0,
+    charge TEXT NOT NULL DEFAULT 'dia',
+    qty INTEGER NOT NULL DEFAULT 1,
+    amount REAL NOT NULL DEFAULT 0,
+    excess_amount REAL
+);
+
+CREATE TABLE IF NOT EXISTS rental_policies (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    owner_id INTEGER NOT NULL UNIQUE REFERENCES users(id),
+    min_age INTEGER,
+    min_license_years INTEGER,
+    cancel_free_hours INTEGER NOT NULL DEFAULT 0,
+    cancel_fee_pct REAL NOT NULL DEFAULT 0,
+    cancel_note TEXT,
+    updated_by INTEGER REFERENCES users(id),
+    updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
 CREATE TABLE IF NOT EXISTS owner_billing (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     owner_id INTEGER NOT NULL UNIQUE REFERENCES users(id),
@@ -1611,6 +1665,11 @@ def migrate_db_postgres():
     db = _raw_connect()
     column_migrations = [
         ("bookings", "business_client_id", "INTEGER"),     # Fase E: reserva de uma empresa cliente (B2B)
+        ("bookings", "extras_amount", "REAL NOT NULL DEFAULT 0"),   # Fase F: extras e seguro escolhidos
+        ("bookings", "season_note", "TEXT"),               # Fase F: épocas aplicadas ao preço (ex: "Época alta +20% (3 dias)")
+        ("bookings", "cancellation_fee", "REAL NOT NULL DEFAULT 0"),  # Fase F: taxa pela política de cancelamento
+        ("users", "birth_date", "TEXT"),                   # Fase F: idade mínima exigida por algumas frotas
+        ("users", "license_issued_at", "TEXT"),            # Fase F: anos de carta
         ("vehicles", "inactive_reason", "TEXT"),          # Fase D: porque está inativo (vendido, avariado…)
         ("vehicles", "inactive_note", "TEXT"),
         ("vehicles", "inactive_since", "TEXT"),
@@ -1835,6 +1894,9 @@ def migrate_db_postgres():
         "CREATE INDEX IF NOT EXISTS idx_customer_notes_owner ON customer_notes(owner_id, customer_id)",
         "CREATE INDEX IF NOT EXISTS idx_business_clients_owner ON business_clients(owner_id)",
         "CREATE INDEX IF NOT EXISTS idx_bookings_business ON bookings(business_client_id)",
+        "CREATE INDEX IF NOT EXISTS idx_rate_seasons_owner ON rate_seasons(owner_id, start_date)",
+        "CREATE INDEX IF NOT EXISTS idx_rental_extras_owner ON rental_extras(owner_id)",
+        "CREATE INDEX IF NOT EXISTS idx_booking_extras_booking ON booking_extras(booking_id)",
         "CREATE INDEX IF NOT EXISTS idx_maint_records_vehicle ON maintenance_records(vehicle_id, type)",
         # faturas: números seguidos e únicos por emissor/série/ano; uma fatura válida por reserva, por mês de
         # mensalidade e por carregamento
@@ -2238,6 +2300,8 @@ ENDPOINT_PERMISSIONS = {
     "owner_client_note": "bookings.view", "owner_client_note_delete": "bookings.view",
     "list_business_clients": "bookings.view", "business_client_file": "bookings.view",
     "create_business_client": "bookings.manage", "update_business_client": "bookings.manage",
+    "owner_tariffs": "vehicles.view", "create_season": "vehicles.manage", "update_season": "vehicles.manage",
+    "create_extra": "vehicles.manage", "update_extra": "vehicles.manage", "save_rental_policy": "vehicles.manage",
     "list_vehicle_blocks": "vehicles.view", "create_vehicle_block": "vehicles.manage",
     "delete_vehicle_block": "vehicles.manage",
     "list_expenses": "finance.reports", "create_expense": "finance.reports", "delete_expense": "finance.reports",
@@ -2372,6 +2436,11 @@ class ValidationError(Exception):
 @app.errorhandler(ValidationError)
 def _validation_error(e):
     return jsonify({"error": e.message, "field": e.field}), 400
+
+
+@app.errorhandler(tariffs.TariffError)
+def _tariff_error(e):
+    return jsonify({"error": str(e), "field": e.field}), 400
 
 
 def clean_text(value, max_len=200):
@@ -3977,7 +4046,59 @@ def booking_amount_due(booking):
     """Total a pagar por uma reserva: aluguer − desconto + motorista + entrega + caução.
     Fonte única deste cálculo (reserva, pagamento, comprovativo)."""
     return round(booking["total_price"] - (booking["discount_amount"] or 0) + (booking["driver_fee_amount"] or 0)
-                 + (booking["delivery_fee"] or 0) + (booking["deposit_amount"] or 0), 2)
+                 + (booking["delivery_fee"] or 0) + (booking["deposit_amount"] or 0) + (_extras_of(booking) or 0), 2)
+
+
+def fleet_tariffs(db, owner_id):
+    """Épocas ativas, extras/seguros ativos e política de aluguer de uma frota (Fase F)."""
+    seasons = [row_to_dict(r) for r in db.execute(
+        "SELECT * FROM rate_seasons WHERE owner_id=? AND active=1 ORDER BY start_date, id", (owner_id,)).fetchall()]
+    extras = [row_to_dict(r) for r in db.execute(
+        "SELECT * FROM rental_extras WHERE owner_id=? AND active=1 ORDER BY kind, price, name", (owner_id,)).fetchall()]
+    pol = db.execute("SELECT * FROM rental_policies WHERE owner_id=?", (owner_id,)).fetchone()
+    return seasons, extras, (row_to_dict(pol) if pol else None)
+
+
+def priced_rental(db, vehicle, start, end, price_per_day=None, seasons=None):
+    """Valor do aluguer com as épocas da frota. Devolve (total, nota, detalhe)."""
+    if seasons is None:
+        seasons = fleet_tariffs(db, vehicle["owner_id"])[0]
+    price = float(price_per_day) if price_per_day is not None else float(vehicle["price_per_day"])
+    return tariffs.season_total(price, start, end, seasons, vehicle["id"])
+
+
+def save_booking_extras(db, bid, lines):
+    for x in lines:
+        db.execute("INSERT INTO booking_extras (booking_id, extra_id, kind, name, price, charge, qty, amount, excess_amount) "
+                   "VALUES (?,?,?,?,?,?,?,?,?)", (bid, x["extra_id"], x["kind"], x["name"], x["price"], x["charge"],
+                                                  x["qty"], x["amount"], x["excess_amount"]))
+    total = round(sum(x["amount"] for x in lines), 2)
+    db.execute("UPDATE bookings SET extras_amount=? WHERE id=?", (total, bid))
+    return total
+
+
+def recompute_booking_extras(db, bid, days):
+    """Datas mudaram: os extras "por dia" acompanham os dias (atualiza as linhas, não apaga)."""
+    rows = [row_to_dict(r) for r in db.execute("SELECT * FROM booking_extras WHERE booking_id=?", (bid,)).fetchall()]
+    for x in tariffs.recompute_lines(rows, days):
+        db.execute("UPDATE booking_extras SET amount=? WHERE id=?", (x["amount"], x["id"]))
+    total = round(sum(x["amount"] for x in tariffs.recompute_lines(rows, days)), 2)
+    db.execute("UPDATE bookings SET extras_amount=? WHERE id=?", (total, bid))
+    return total
+
+
+def _parse_day(value):
+    try:
+        return datetime.date.fromisoformat(str(value)[:10]) if value else None
+    except ValueError:
+        return None
+
+
+def _extras_of(booking):
+    try:
+        return float(booking["extras_amount"] or 0)
+    except (KeyError, IndexError, TypeError):
+        return 0.0
 
 
 def release_vehicle_if_idle(db, vehicle_id):
@@ -4051,7 +4172,27 @@ def create_booking():
                                   "driver_license_number")
         driver_license = v_document("carta_conducao", raw_license, "driver_license_number")
 
-    total = round(days * vehicle["price_per_day"], 2)
+    # Fase F: épocas, extras/seguro e regras do condutor da frota
+    f_seasons, f_extras, f_policy = fleet_tariffs(db, vehicle["owner_id"])
+    extra_lines = tariffs.choose_extras(f_extras, data.get("extras"), data.get("insurance_id"), days)
+    birth = _parse_day(data.get("birth_date")) or _parse_day(g.current_user["birth_date"])
+    lic_at = _parse_day(data.get("license_issued_at")) or _parse_day(g.current_user["license_issued_at"])
+    if data.get("birth_date") and not _parse_day(data.get("birth_date")):
+        raise ValidationError("Indique a data de nascimento (dia/mês/ano).", "birth_date")
+    if birth and not (datetime.date(1920, 1, 1) <= birth <= datetime.date.today()):
+        raise ValidationError("A data de nascimento não parece certa.", "birth_date")
+    if lic_at and not (datetime.date(1940, 1, 1) <= lic_at <= datetime.date.today()):
+        raise ValidationError("A data de emissão da carta não parece certa.", "license_issued_at")
+    if with_driver == 0:
+        problem = tariffs.check_driver(f_policy, birth, lic_at, start)
+        if problem:
+            raise ValidationError(*problem)
+    if birth and birth != _parse_day(g.current_user["birth_date"]):
+        db.execute("UPDATE users SET birth_date=? WHERE id=?", (birth.isoformat(), g.current_user["id"]))
+    if lic_at and lic_at != _parse_day(g.current_user["license_issued_at"]):
+        db.execute("UPDATE users SET license_issued_at=? WHERE id=?", (lic_at.isoformat(), g.current_user["id"]))
+
+    total, season_note, _sd = priced_rental(db, vehicle, start, end, seasons=f_seasons)
     deposit = round(DEPOSIT_DAYS * vehicle["price_per_day"], 2)
     # o preço com motorista é um extra por dia, definido pelo próprio Dono no veículo —
     # comunica-se ao Dono e ao Cliente exatamente o mesmo valor, para não haver surpresas.
@@ -4087,15 +4228,16 @@ def create_booking():
         """INSERT INTO bookings (user_id,vehicle_id,start_date,end_date,total_price,pickup_location,
                                   dropoff_location,delivery_requested,delivery_address,delivery_fee,
                                   coupon_code,discount_amount,deposit_amount,with_driver,driver_license_number,
-                                  driver_fee_amount,owner_decision,contract_version,contract_accepted_at,source)
-           VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,'online')""",
+                                  driver_fee_amount,owner_decision,contract_version,contract_accepted_at,source,season_note)
+           VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,'online',?)""",
         (g.current_user["id"], vehicle["id"], start_date, end_date, total, pickup_location,
          dropoff_location, int(delivery_requested), delivery_address, delivery_fee,
          coupon_code if discount else None, discount, deposit, with_driver, driver_license, driver_fee_amount,
          "aguarda" if needs_approval else None, contract_version,
-         datetime.datetime.utcnow().strftime("%Y-%m-%d %H:%M:%S")),
+         datetime.datetime.utcnow().strftime("%Y-%m-%d %H:%M:%S"), season_note),
     )
     booking_id = cur.lastrowid
+    extras_total = save_booking_extras(db, booking_id, extra_lines)
     db.commit()
     log_action(g.current_user["id"], "reserva_criada", f"veiculo id={vehicle['id']} reserva id={booking_id}")
     driver_label = (f"com motorista (+MT {driver_fee_amount:,.0f})" if with_driver
@@ -4115,11 +4257,12 @@ def create_booking():
         notify_team(vehicle["owner_id"], "Nova reserva",
                f"{g.current_user['name']} reservou {vehicle['name']} de {start_date} a {end_date} — {driver_label}. "
                f"Fica confirmada quando for paga.", "info")
-    grand_total = round(total - discount + delivery_fee + deposit + driver_fee_amount, 2)
+    grand_total = round(total - discount + delivery_fee + deposit + driver_fee_amount + extras_total, 2)
     return jsonify({"id": booking_id, "total_price": total, "deposit_amount": deposit,
                      "discount_amount": discount, "delivery_fee": delivery_fee,
                      "with_driver": with_driver, "driver_fee_amount": driver_fee_amount,
-                     "grand_total": grand_total, "status": "pendente",
+                     "grand_total": grand_total, "status": "pendente", "extras_amount": extras_total,
+                     "season_note": season_note,
                      "requires_owner_approval": needs_approval, "billing_active": billing_active()}), 201
 
 
@@ -4146,7 +4289,9 @@ def update_booking_dates(bid):
     if vehicle_has_overlap(db, booking["vehicle_id"], start_date, end_date, exclude_booking_id=bid):
         return jsonify({"error": "O veículo já está reservado nessas datas."}), 409
     vehicle = db.execute("SELECT * FROM vehicles WHERE id=?", (booking["vehicle_id"],)).fetchone()
-    total = round(days * vehicle["price_per_day"], 2)
+    total, season_note, _sd = priced_rental(db, vehicle, start, end)
+    db.execute("UPDATE bookings SET season_note=? WHERE id=?", (season_note, bid))
+    recompute_booking_extras(db, bid, days)
     driver_fee_amount = round(days * vehicle["driver_fee_per_day"], 2) \
         if booking["with_driver"] and vehicle["driver_fee_per_day"] else 0
     discount, coupon_error = apply_coupon(db, booking["coupon_code"], total)
@@ -4201,7 +4346,14 @@ def cancel_booking(bid):
     if user["role"] == "cliente" and booking["status"] == "em_curso":
         return jsonify({"error": "A viagem já começou — fale com o Dono pelo chat para terminar a reserva."}), 409
     reason = (data.get("reason") or "").strip()[:300]
+    fee = 0.0
+    if user["role"] == "cliente":
+        fee, _pol = _cancel_fee_for(db, booking)
     paid = _cancel_booking_effects(db, booking, user, reason)
+    if fee:
+        db.execute("UPDATE bookings SET cancellation_fee=? WHERE id=?", (fee, bid))
+        booking_event(db, bid, "taxa_cancelamento", f"MT {fee:.2f} pela política de cancelamento da frota")
+        db.commit()
     if user["role"] != "cliente" and data.get("refund_amount") not in (None, ""):
         refund = v_number(data.get("refund_amount"), "refund_amount", "o valor a devolver (MT)", 0, 10_000_000)
         db.execute("UPDATE bookings SET refund_amount=? WHERE id=?", (refund, bid))
@@ -4214,10 +4366,11 @@ def cancel_booking(bid):
                f"A sua reserva de {booking['vehicle_name']} foi cancelada.{refund_note}", "alerta")
     else:
         notify_team(booking["vehicle_owner_id"], "Reserva cancelada pelo cliente",
-               f"A reserva #{bid} ({booking['vehicle_name']}) foi cancelada pelo cliente.", "alerta")
+               f"A reserva #{bid} ({booking['vehicle_name']}) foi cancelada pelo cliente."
+               + (f" Pela sua política de cancelamento, o cliente deve MT {fee:,.2f}.".replace(",", " ") if fee else ""), "alerta")
         if paid > 0:
             notify(user["id"], "Reserva cancelada", f"A sua reserva foi cancelada.{refund_note}", "info")
-    return jsonify({"ok": True, "refund_due": paid})
+    return jsonify({"ok": True, "refund_due": paid, "cancellation_fee": fee})
 
 
 @app.put("/api/bookings/<int:bid>/decision")
@@ -4314,6 +4467,8 @@ def booking_receipt(bid):
     ).fetchall()
     b = row_to_dict(booking)
     b["amount_due"] = booking_amount_due(booking)
+    b["extras"] = [row_to_dict(x) for x in db.execute(
+        "SELECT name, kind, qty, charge, amount, excess_amount FROM booking_extras WHERE booking_id=? ORDER BY kind, id", (bid,)).fetchall()]
     if g.current_user["role"] == "operador":
         b.pop("customer_email", None)
     return jsonify({"booking": b, "payments": [row_to_dict(p) for p in payments]})
@@ -4690,7 +4845,8 @@ def record_booking_revenue(db, booking, payment):
     rate = owner_commission_rate(db, owner_id)
     # a comissão incide sobre o aluguer (já com desconto) + motorista; a caução não é receita
     # (é devolvida ou retida à parte) e a taxa de entrega fica 100% na plataforma.
-    rental_base = round(booking["total_price"] - (booking["discount_amount"] or 0) + (booking["driver_fee_amount"] or 0), 2)
+    rental_base = round(booking["total_price"] - (booking["discount_amount"] or 0) + (booking["driver_fee_amount"] or 0)
+                        + _extras_of(booking), 2)
     platform_fee = round(rental_base * rate / 100, 2)
     owner_net = round(rental_base - platform_fee, 2)
     now_str = datetime.datetime.utcnow().strftime("%Y-%m-%d %H:%M:%S")
@@ -6322,6 +6478,211 @@ def _bc_out(db, bc):
     return d
 
 
+
+# ======================= Fase F — tarifas da frota =======================
+def _season_out(r, names):
+    d = row_to_dict(r)
+    d["vehicle_name"] = names.get(d["vehicle_id"]) if d.get("vehicle_id") else None
+    return d
+
+
+@app.get("/api/owner/tariffs")
+@require_roles("operador")
+def owner_tariffs():
+    db = get_db()
+    oid = fleet_owner_id()
+    names = {r["id"]: f"{r['name']} ({r['plate']})" for r in db.execute(
+        "SELECT id, name, plate FROM vehicles WHERE owner_id=? ORDER BY name", (oid,)).fetchall()}
+    seasons = [_season_out(r, names) for r in db.execute(
+        "SELECT * FROM rate_seasons WHERE owner_id=? ORDER BY active DESC, start_date DESC, id DESC", (oid,)).fetchall()]
+    extras = [row_to_dict(r) for r in db.execute(
+        "SELECT x.*, (SELECT COUNT(*) FROM booking_extras be WHERE be.extra_id=x.id) AS uses FROM rental_extras x "
+        "WHERE x.owner_id=? ORDER BY x.active DESC, x.kind, x.name", (oid,)).fetchall()]
+    pol = db.execute("SELECT * FROM rental_policies WHERE owner_id=?", (oid,)).fetchone()
+    today = _local_now().date().isoformat()
+    return jsonify({"seasons": seasons, "extras": extras, "policy": row_to_dict(pol) if pol else None,
+                    "vehicles": [{"id": k, "name": v} for k, v in names.items()], "today": today,
+                    "charges": tariffs.CHARGES, "policy_text": tariffs.policy_text(row_to_dict(pol) if pol else None)})
+
+
+def _own_vehicle_or_error(db, vid, oid):
+    if vid and not db.execute("SELECT 1 FROM vehicles WHERE id=? AND owner_id=?", (vid, oid)).fetchone():
+        raise ValidationError("Escolha um veículo da sua frota.", "vehicle_id")
+
+
+@app.post("/api/owner/seasons")
+@require_roles("operador")
+def create_season():
+    db = get_db()
+    oid = fleet_owner_id()
+    d = tariffs.clean_season(request.get_json(force=True, silent=True) or {})
+    _own_vehicle_or_error(db, d["vehicle_id"], oid)
+    cur = db.execute("INSERT INTO rate_seasons (owner_id, vehicle_id, name, start_date, end_date, pct, created_by) "
+                     "VALUES (?,?,?,?,?,?,?)", (oid, d["vehicle_id"], d["name"], d["start_date"], d["end_date"], d["pct"],
+                                                g.current_user["id"]))
+    db.commit()
+    log_action(g.current_user["id"], "epoca_criada", f"{d['name']} {d['start_date']}..{d['end_date']} {d['pct']:+g}%")
+    return jsonify({"id": cur.lastrowid}), 201
+
+
+@app.put("/api/owner/seasons/<int:sid>")
+@require_roles("operador")
+def update_season(sid):
+    db = get_db()
+    oid = fleet_owner_id()
+    row = db.execute("SELECT * FROM rate_seasons WHERE id=? AND owner_id=?", (sid, oid)).fetchone()
+    if not row:
+        return jsonify({"error": "Época não encontrada."}), 404
+    data = request.get_json(force=True, silent=True) or {}
+    if set(data) == {"active"}:
+        db.execute("UPDATE rate_seasons SET active=? WHERE id=?", (1 if data["active"] else 0, sid))
+        db.commit()
+        log_action(g.current_user["id"], "epoca_" + ("ativada" if data["active"] else "desativada"), f"id={sid}")
+        return jsonify({"ok": True})
+    d = tariffs.clean_season(data)
+    _own_vehicle_or_error(db, d["vehicle_id"], oid)
+    db.execute("UPDATE rate_seasons SET vehicle_id=?, name=?, start_date=?, end_date=?, pct=? WHERE id=?",
+               (d["vehicle_id"], d["name"], d["start_date"], d["end_date"], d["pct"], sid))
+    db.commit()
+    log_action(g.current_user["id"], "epoca_editada", f"id={sid}")
+    return jsonify({"ok": True})
+
+
+@app.post("/api/owner/extras")
+@require_roles("operador")
+def create_extra():
+    db = get_db()
+    d = tariffs.clean_extra(request.get_json(force=True, silent=True) or {})
+    cur = db.execute("INSERT INTO rental_extras (owner_id, kind, name, description, price, charge, excess_amount, max_qty, created_by) "
+                     "VALUES (?,?,?,?,?,?,?,?,?)", (fleet_owner_id(), d["kind"], d["name"], d["description"], d["price"],
+                                                    d["charge"], d["excess_amount"], d["max_qty"], g.current_user["id"]))
+    db.commit()
+    log_action(g.current_user["id"], "extra_criado", f"{d['kind']} {d['name']} MT {d['price']}")
+    return jsonify({"id": cur.lastrowid}), 201
+
+
+@app.put("/api/owner/extras/<int:eid>")
+@require_roles("operador")
+def update_extra(eid):
+    db = get_db()
+    if not db.execute("SELECT 1 FROM rental_extras WHERE id=? AND owner_id=?", (eid, fleet_owner_id())).fetchone():
+        return jsonify({"error": "Extra não encontrado."}), 404
+    data = request.get_json(force=True, silent=True) or {}
+    if set(data) == {"active"}:
+        db.execute("UPDATE rental_extras SET active=? WHERE id=?", (1 if data["active"] else 0, eid))
+    else:
+        d = tariffs.clean_extra(data)
+        # as reservas já feitas guardam o nome e o preço do momento: mudar aqui só vale para as próximas
+        db.execute("UPDATE rental_extras SET kind=?, name=?, description=?, price=?, charge=?, excess_amount=?, max_qty=? WHERE id=?",
+                   (d["kind"], d["name"], d["description"], d["price"], d["charge"], d["excess_amount"], d["max_qty"], eid))
+    db.commit()
+    log_action(g.current_user["id"], "extra_editado", f"id={eid}")
+    return jsonify({"ok": True})
+
+
+@app.put("/api/owner/rental-policy")
+@require_roles("operador")
+def save_rental_policy():
+    db = get_db()
+    oid = fleet_owner_id()
+    d = tariffs.clean_policy(request.get_json(force=True, silent=True) or {})
+    now = _local_now().strftime("%Y-%m-%d %H:%M:%S")
+    db.execute("INSERT INTO rental_policies (owner_id, min_age, min_license_years, cancel_free_hours, cancel_fee_pct, cancel_note, "
+               "updated_by, updated_at) VALUES (?,?,?,?,?,?,?,?) ON CONFLICT (owner_id) DO UPDATE SET min_age=EXCLUDED.min_age, "
+               "min_license_years=EXCLUDED.min_license_years, cancel_free_hours=EXCLUDED.cancel_free_hours, "
+               "cancel_fee_pct=EXCLUDED.cancel_fee_pct, cancel_note=EXCLUDED.cancel_note, updated_by=EXCLUDED.updated_by, "
+               "updated_at=EXCLUDED.updated_at",
+               (oid, d["min_age"], d["min_license_years"], d["cancel_free_hours"], d["cancel_fee_pct"], d["cancel_note"],
+                g.current_user["id"], now))
+    db.commit()
+    log_action(g.current_user["id"], "politica_aluguer", json.dumps(d, ensure_ascii=False)[:300])
+    return jsonify({"ok": True, "policy": d, "policy_text": tariffs.policy_text(d)})
+
+
+def _public_vehicle(db, vid):
+    return db.execute("SELECT v.* FROM vehicles v WHERE v.id=?" + PUBLIC_VEHICLE_SQL, (vid,)).fetchone()
+
+
+@app.get("/api/vehicles/<int:vid>/terms")
+def vehicle_terms(vid):
+    """Público: extras, seguros, épocas dos próximos meses e regras da frota deste carro (para a ficha e o pedido)."""
+    db = get_db()
+    v = _public_vehicle(db, vid)
+    if not v:
+        return jsonify({"error": "Veículo não encontrado."}), 404
+    seasons, extras, pol = fleet_tariffs(db, v["owner_id"])
+    today = _local_now().date()
+    horizon = (today + datetime.timedelta(days=365)).isoformat()
+    upcoming = [{"name": s["name"], "start_date": s["start_date"], "end_date": s["end_date"], "pct": s["pct"]}
+                for s in seasons if (not s["vehicle_id"] or s["vehicle_id"] == vid)
+                and s["end_date"] >= today.isoformat() and s["start_date"] <= horizon]
+    pub = lambda x: {k: x[k] for k in ("id", "kind", "name", "description", "price", "charge", "excess_amount", "max_qty")}
+    return jsonify({"extras": [pub(x) for x in extras if x["kind"] == "extra"],
+                    "insurance": [pub(x) for x in extras if x["kind"] == "seguro"],
+                    "seasons": upcoming, "policy": {k: (pol or {}).get(k) for k in
+                                                    ("min_age", "min_license_years", "cancel_free_hours", "cancel_fee_pct")},
+                    "policy_text": tariffs.policy_text(pol)})
+
+
+@app.post("/api/vehicles/<int:vid>/quote")
+def vehicle_quote(vid):
+    """Público: preço de um período com épocas, motorista e extras — o mesmo cálculo que a reserva vai usar."""
+    db = get_db()
+    data = request.get_json(force=True, silent=True) or {}
+    v = _public_vehicle(db, vid)
+    if not v:
+        # a equipa também pede orçamentos de carros seus que ainda não estão publicados (balcão)
+        u = current_user()
+        if u is not None and u["role"] == "operador" and u["status"] == "ativo":
+            g.current_user = u
+            v = db.execute("SELECT * FROM vehicles WHERE id=? AND owner_id=?", (vid, fleet_owner_id())).fetchone()
+        if not v:
+            return jsonify({"error": "Veículo não encontrado."}), 404
+    start, end, days, date_error = parse_booking_dates(data.get("start_date"), data.get("end_date"), allow_past=True)
+    if date_error:
+        return jsonify({"error": date_error, "field": "start_date"}), 400
+    seasons, extras, _pol = fleet_tariffs(db, v["owner_id"])
+    base = data.get("price_per_day")
+    base = v_number(base, "price_per_day", "o preço por dia (MT)", 1, 1_000_000) if base not in (None, "") else None
+    rental, note, detail = tariffs.season_total(base if base is not None else v["price_per_day"], start, end, seasons, v["id"])
+    lines = tariffs.choose_extras(extras, data.get("extras"), data.get("insurance_id"), days)
+    driver = round(days * float(v["driver_fee_per_day"] or 0), 2) \
+        if (str(data.get("with_driver")) in ("1", "True", "true") and v["with_driver"]) else 0
+    extras_total = round(sum(x["amount"] for x in lines), 2)
+    return jsonify({"days": days, "rental": rental, "season_note": note, "seasons": detail, "driver_fee": driver,
+                    "extras": lines, "extras_total": extras_total, "base_per_day": float(base if base is not None else v["price_per_day"]),
+                    "total": round(rental + driver + extras_total, 2)})
+
+
+def _cancel_fee_for(db, booking):
+    """Taxa que a política da frota prevê se o CLIENTE cancelar agora (só reservas já confirmadas)."""
+    pol = db.execute("SELECT * FROM rental_policies WHERE owner_id=?", (booking["vehicle_owner_id"],)).fetchone()
+    pol = row_to_dict(pol) if pol else None
+    if booking["status"] != "confirmada":
+        return 0.0, pol
+    hh = str(booking["pickup_time"] or "09:00")[:5]
+    try:
+        start_at = datetime.datetime.fromisoformat(f"{str(booking['start_date'])[:10]}T{hh}")
+    except ValueError:
+        start_at = datetime.datetime.fromisoformat(f"{str(booking['start_date'])[:10]}T09:00")
+    base = float(booking["total_price"] or 0) - float(booking["discount_amount"] or 0) \
+        + float(booking["driver_fee_amount"] or 0) + _extras_of(booking)
+    fee, _left = tariffs.cancellation_fee(pol, start_at, _local_now().replace(tzinfo=None), base)
+    return fee, pol
+
+
+@app.get("/api/bookings/<int:bid>/cancel-preview")
+@require_roles("cliente")
+def cancel_preview(bid):
+    db = get_db()
+    b = db.execute("SELECT b.*, v.owner_id AS vehicle_owner_id FROM bookings b JOIN vehicles v ON v.id=b.vehicle_id "
+                   "WHERE b.id=? AND b.user_id=?", (bid, g.current_user["id"])).fetchone()
+    if not b:
+        return jsonify({"error": "Reserva não encontrada."}), 404
+    fee, pol = _cancel_fee_for(db, b)
+    return jsonify({"fee": fee, "policy_text": tariffs.policy_text(pol)})
+
+
 @app.get("/api/owner/business-clients")
 @require_roles("operador")
 def list_business_clients():
@@ -6582,7 +6943,7 @@ def _fleet_profitability(db, p_from, p_to, vehicle_id=None):
     t_excl = (p_to + datetime.timedelta(days=1)).isoformat()
     group = lambda rows: {vid: [r for r in rows if r["vehicle_id"] == vid] for vid in ids}
     bookings = group(db.execute(
-        f"SELECT id, vehicle_id, start_date, end_date, status, total_price, discount_amount, driver_fee_amount "
+        f"SELECT id, vehicle_id, start_date, end_date, status, total_price, discount_amount, driver_fee_amount, extras_amount "
         f"FROM bookings WHERE vehicle_id IN ({marks}) AND status IN ('confirmada','em_curso','concluida') "
         f"AND start_date < ? AND end_date > ?", ids + [t_excl, f]).fetchall())
     blocks = group(db.execute(f"SELECT vehicle_id, start_date, end_date, reason FROM vehicle_blocks WHERE vehicle_id IN ({marks}) "
@@ -6701,7 +7062,7 @@ def _fleet_kpis_30d(db):
 def _recorded_revenue(db, vehicle_ids, since):
     """Receita registada (reservas confirmadas desde a data), paga diretamente ao Dono — sem faturação ativa."""
     marks = ",".join("?" * len(vehicle_ids))
-    r = db.execute(f"SELECT COALESCE(SUM(total_price - discount_amount + delivery_fee + COALESCE(driver_fee_amount,0)),0) s "
+    r = db.execute(f"SELECT COALESCE(SUM(total_price - discount_amount + delivery_fee + COALESCE(driver_fee_amount,0) + COALESCE(extras_amount,0)),0) s "
                    f"FROM bookings WHERE vehicle_id IN ({marks}) AND status IN ('confirmada','em_curso','concluida') "
                    f"AND start_date >= ?", list(vehicle_ids) + [since]).fetchone()
     return round(float(r["s"] or 0), 2)
@@ -6799,7 +7160,7 @@ def _assistant_facts(db):
                          "tier": i["tier"] if i else None})
     ids = [v["vehicle_id"] for v in vehicles] or [0]
     marks = ",".join("?" * len(ids))
-    gross_sql = "COALESCE(SUM(total_price - discount_amount + delivery_fee + COALESCE(driver_fee_amount,0)),0)"
+    gross_sql = "COALESCE(SUM(total_price - discount_amount + delivery_fee + COALESCE(driver_fee_amount,0) + COALESCE(extras_amount,0)),0)"
 
     def week(start, end):
         r = db.execute(f"SELECT COUNT(*) c, {gross_sql} s FROM bookings WHERE vehicle_id IN ({marks}) "
@@ -7078,6 +7439,13 @@ def owner_create_booking():
     deposit = v_number(data.get("deposit_amount"), "deposit_amount", "a caução (MT)", 0, 10_000_000) \
         if data.get("deposit_amount") not in (None, "") else round(DEPOSIT_DAYS * price, 2)
     driver_fee = round(days * float(vehicle["driver_fee_per_day"] or 0), 2) if with_driver else 0
+    # Fase F: preço indicado à mão vale tal e qual; sem preço, aplicam-se as épocas da frota (e o desconto da empresa)
+    f_seasons, f_extras, _pol = fleet_tariffs(db, owner_id)
+    if data.get("price_per_day") not in (None, ""):
+        rental, season_note = round(days * price, 2), None
+    else:
+        rental, season_note, _sd = priced_rental(db, vehicle, start, end, price_per_day=price, seasons=f_seasons)
+    extra_lines = tariffs.choose_extras(f_extras, data.get("extras"), data.get("insurance_id"), days)
     lock_vehicle_dates(db, vid)
     if vehicle_has_overlap(db, vid, start.isoformat(), end.isoformat()):
         db.rollback()
@@ -7086,13 +7454,15 @@ def owner_create_booking():
     cur = db.execute(
         "INSERT INTO bookings (user_id,vehicle_id,start_date,end_date,total_price,status,pickup_location,dropoff_location,"
         "deposit_amount,with_driver,driver_license_number,driver_fee_amount,owner_decision,owner_decided_at,contract_version,"
-        "source,pickup_time,return_time,created_by,internal_notes,business_client_id) VALUES (?,?,?,?,?,'confirmada',?,?,?,?,?,?,'aceite',?,?,?,?,?,?,?,?)",
-        (customer["id"], vid, start.isoformat(), end.isoformat(), round(days * price, 2),
+        "source,pickup_time,return_time,created_by,internal_notes,business_client_id,season_note) VALUES (?,?,?,?,?,'confirmada',?,?,?,?,?,?,'aceite',?,?,?,?,?,?,?,?,?)",
+        (customer["id"], vid, start.isoformat(), end.isoformat(), rental,
          clean_text(data.get("pickup_location"), 200) or vehicle["location"], clean_text(data.get("dropoff_location"), 200) or vehicle["location"],
          deposit, with_driver, customer["license_number"], driver_fee,
          datetime.datetime.utcnow().strftime("%Y-%m-%d %H:%M:%S"), current_contract_template(db)["version"],
-         source, pickup_time, return_time, g.current_user["id"], clean_text(data.get("notes"), 500) or None, bc["id"] if bc else None))
+         source, pickup_time, return_time, g.current_user["id"], clean_text(data.get("notes"), 500) or None, bc["id"] if bc else None,
+         season_note))
     bid = cur.lastrowid
+    extras_total = save_booking_extras(db, bid, extra_lines)
     if bc and not prof.get("business_client_id"):
         # o condutor fica ligado à empresa para as próximas reservas
         db.execute("INSERT INTO customer_profiles (owner_id, customer_id, business_client_id, updated_at) VALUES (?,?,?,?) "
@@ -7104,7 +7474,8 @@ def owner_create_booking():
     if not str(customer["email"]).endswith(".invalid"):
         notify(customer["id"], "Reserva confirmada",
                f"Reserva de {vehicle['marca'] or ''} {vehicle['name']} de {start} a {end} confirmada pela equipa.".replace("  ", " "), "sucesso")
-    return jsonify({"id": bid, "customer_id": customer["id"], "total_price": round(days * price, 2), "status": "confirmada"}), 201
+    return jsonify({"id": bid, "customer_id": customer["id"], "total_price": rental, "extras_amount": extras_total,
+                    "season_note": season_note, "status": "confirmada"}), 201
 
 
 @app.put("/api/bookings/<int:bid>/vehicle")
@@ -7140,7 +7511,9 @@ def change_booking_vehicle(bid):
     total = booking["total_price"]
     if data.get("reprice"):
         days = (datetime.date.fromisoformat(str(booking["end_date"])[:10]) - datetime.date.fromisoformat(str(booking["start_date"])[:10])).days
-        total = round(days * float(new_v["price_per_day"]), 2)
+        total, season_note, _sd = priced_rental(db, new_v, datetime.date.fromisoformat(str(booking["start_date"])[:10]),
+                                                datetime.date.fromisoformat(str(booking["end_date"])[:10]))
+        db.execute("UPDATE bookings SET season_note=? WHERE id=?", (season_note, bid))
     db.execute("UPDATE bookings SET vehicle_id=?, total_price=? WHERE id=?", (new_vid, total, bid))
     booking_event(db, bid, "carro_trocado", f"{booking['plate']} -> {new_v['plate']}; total {booking['total_price']} -> {total}")
     db.commit()
@@ -7188,6 +7561,7 @@ def change_booking_period(bid):
                                            (new_e - new_s).days)
     db.execute("UPDATE bookings SET start_date=?, end_date=?, pickup_time=?, return_time=?, total_price=?, driver_fee_amount=? "
                "WHERE id=?", (new_s.isoformat(), new_e.isoformat(), p_time, r_time, total, driver_fee, bid))
+    recompute_booking_extras(db, bid, max(1, (new_e - new_s).days))
     booking_event(db, bid, "periodo_alterado", f"{old_s}→{old_e} passou a {new_s}→{new_e}; total {booking['total_price']} -> {total}")
     db.commit()
     log_action(g.current_user["id"], "reserva_periodo", f"reserva id={bid} {old_s}..{old_e} -> {new_s}..{new_e}")
@@ -7728,7 +8102,7 @@ def report_bookings_csv():
     scope, params = fleet_scope()
     q = (f"SELECT b.id, b.created_at, b.start_date, b.end_date, b.status, v.name, v.plate, u.name AS cliente, "
          f"b.with_driver, b.total_price, b.discount_amount, b.driver_fee_amount, b.delivery_fee, b.deposit_amount, "
-         f"b.deposit_status, b.owner_decision FROM bookings b JOIN vehicles v ON v.id=b.vehicle_id "
+         f"b.deposit_status, b.owner_decision, b.extras_amount, b.cancellation_fee FROM bookings b JOIN vehicles v ON v.id=b.vehicle_id "
          f"JOIN users u ON u.id=b.user_id WHERE b.start_date >= ? AND b.start_date <= ? {scope}")
     params = [p_from.isoformat(), p_to.isoformat()] + params
     if request.args.get("vehicle_id"):
@@ -7742,11 +8116,12 @@ def report_bookings_csv():
         f"reservas_{p_from}_{p_to}.csv",
         ["Reserva", "Criada em", "Levantamento", "Devolução", "Estado", "Veículo", "Matrícula", "Cliente",
          "Com motorista", "Aluguer (MT)", "Desconto (MT)", "Motorista (MT)", "Entrega (MT)", "Caução (MT)",
-         "Estado da caução", "Decisão do Dono"],
+         "Estado da caução", "Decisão do Dono", "Extras e seguro (MT)", "Taxa de cancelamento (MT)"],
         [[r["id"], r["created_at"], r["start_date"], r["end_date"], STATUS_LABEL_PT.get(r["status"], r["status"]),
           r["name"], r["plate"], r["cliente"], "Sim" if r["with_driver"] else "Não", float(r["total_price"] or 0),
           float(r["discount_amount"] or 0), float(r["driver_fee_amount"] or 0), float(r["delivery_fee"] or 0),
-          float(r["deposit_amount"] or 0), r["deposit_status"], r["owner_decision"] or ""] for r in rows])
+          float(r["deposit_amount"] or 0), r["deposit_status"], r["owner_decision"] or "",
+          float(r["extras_amount"] or 0), float(r["cancellation_fee"] or 0)] for r in rows])
 
 
 def _report_owner_name():
@@ -7783,7 +8158,7 @@ def report_bookings_pdf():
     scope, params = fleet_scope()
     rows = get_db().execute(
         f"SELECT b.id, b.start_date, b.end_date, b.status, b.with_driver, b.total_price, b.discount_amount, b.driver_fee_amount, "
-        f"b.delivery_fee, v.name AS vehicle_name, v.marca, v.plate, u.name AS customer_name FROM bookings b "
+        f"b.delivery_fee, b.extras_amount, v.name AS vehicle_name, v.marca, v.plate, u.name AS customer_name FROM bookings b "
         f"JOIN vehicles v ON v.id=b.vehicle_id JOIN users u ON u.id=b.user_id WHERE b.start_date >= ? AND b.start_date <= ? {scope} "
         f"ORDER BY b.start_date", [p_from.isoformat(), p_to.isoformat()] + params).fetchall()
     log_action(g.current_user["id"], "relatorio_pdf", f"reservas {p_from}..{p_to}")
@@ -7834,7 +8209,8 @@ CONTRACT_LEGAL_NOTE = ("Modelo de referência gerado com os dados reais da reser
 CONTRACT_FIELDS = ("contrato_numero", "data_contrato", "cliente_nome", "cliente_telefone", "cliente_email",
                    "condutor_carta", "dono_nome", "dono_tipo", "veiculo", "matricula", "categoria", "local_levantamento",
                    "local_devolucao", "data_inicio", "data_fim", "dias", "preco_dia", "valor_aluguer", "motorista",
-                   "valor_motorista", "desconto", "taxa_entrega", "caucao", "total", "limite_km", "politica_combustivel")
+                   "valor_motorista", "desconto", "taxa_entrega", "caucao", "total", "limite_km", "politica_combustivel",
+                   "valor_extras", "condicoes_frota")
 DEFAULT_CONTRACT_TITLE = "Contrato de aluguer de veículo"
 DEFAULT_CONTRACT_BODY = """CONTRATO DE ALUGUER DE VEÍCULO N.º {{contrato_numero}}
 Celebrado através da plataforma RideMatch em {{data_contrato}}.
@@ -8508,8 +8884,18 @@ def contract_fields(db, booking_id):
            JOIN users o ON o.id=v.owner_id WHERE b.id=?""", (booking_id,)).fetchone()
     start, end = datetime.date.fromisoformat(b["start_date"]), datetime.date.fromisoformat(b["end_date"])
     days = max(1, (end - start).days)
-    total = b["total_price"] - b["discount_amount"] + b["delivery_fee"] + (b["driver_fee_amount"] or 0) + b["deposit_amount"]
+    total = b["total_price"] - b["discount_amount"] + b["delivery_fee"] + (b["driver_fee_amount"] or 0) + b["deposit_amount"] \
+        + float(b["extras_amount"] or 0)
     signed = b["contract_accepted_at"] or b["created_at"]
+    bx = db.execute("SELECT * FROM booking_extras WHERE booking_id=? ORDER BY kind, id", (booking_id,)).fetchall()
+    pol = db.execute("SELECT * FROM rental_policies WHERE owner_id=?", (b["owner_id"],)).fetchone()
+    cond = []
+    if b["season_note"]:
+        cond.append(f"Preço por época: {b['season_note']}.")
+    for x in bx:
+        cond.append(f"{'Seguro' if x['kind'] == 'seguro' else 'Extra'}: {x['name']} — MT {_fmt_mt(x['amount'])}"
+                    + (f" (franquia MT {_fmt_mt(x['excess_amount'])})" if x["excess_amount"] is not None else "") + ".")
+    cond += tariffs.policy_text(row_to_dict(pol) if pol else None)
     return {
         "contrato_numero": f"RM-{b['id']:06d}", "data_contrato": str(signed)[:10],
         "cliente_nome": b["cname"], "cliente_telefone": "(visível depois de confirmar o pedido)" if _hide_contact(b) else (b["cphone"] or "—"),
@@ -8529,6 +8915,8 @@ def contract_fields(db, booking_id):
         "taxa_entrega": _fmt_mt(b["delivery_fee"]), "caucao": _fmt_mt(b["deposit_amount"]), "total": _fmt_mt(total),
         "limite_km": f"{b['km_limit']} km por dia" if b["km_limit"] else "sem limite",
         "politica_combustivel": b["fuel_policy"] or "devolver com o mesmo nível da entrega",
+        "valor_extras": _fmt_mt(b["extras_amount"]),
+        "condicoes_frota": ("CONDIÇÕES DA FROTA (extras, seguro e cancelamento)\n" + "\n".join("- " + c for c in cond)) if cond else "",
     }, b
 
 
@@ -8536,6 +8924,9 @@ def render_contract(body, fields):
     out = body
     for k, v in fields.items():
         out = out.replace("{{" + k + "}}", str(v))
+    # modelos antigos não têm o campo: as condições da frota (Fase F) entram sempre no fim
+    if fields.get("condicoes_frota") and "{{condicoes_frota}}" not in body:
+        out = out.rstrip() + "\n\n" + fields["condicoes_frota"]
     return out
 
 
@@ -9835,7 +10226,9 @@ def booking_invoice_draft(bid):
     oid = fleet_owner_id()
     prof = billing_profile(db, oid)
     return jsonify({"existing": row_to_dict(existing) if existing else None, "allowed": b["status"] in INVOICEABLE,
-                    "lines": inv_svc.booking_lines(b, f"{b['vehicle_name']} ({b['plate']})" if b["plate"] else b["vehicle_name"], extras),
+                    "lines": inv_svc.booking_lines(b, f"{b['vehicle_name']} ({b['plate']})" if b["plate"] else b["vehicle_name"], extras,
+                                                   [row_to_dict(x) for x in db.execute("SELECT * FROM booking_extras WHERE booking_id=? "
+                                                                                     "ORDER BY kind, id", (bid,)).fetchall()]),
                     "customer": _booking_invoice_customer(b), "requested": bool(b["invoice_requested_at"]),
                     "profile": prof, "issuer": owner_issuer(db, oid, prof), "vat_modes": inv_svc.VAT_MODES,
                     "has_payment": inv_svc.has_payment(prof["payment"]),

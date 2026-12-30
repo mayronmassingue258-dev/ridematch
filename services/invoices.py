@@ -132,14 +132,16 @@ def totals(lines, vat_mode, vat_rate):
     return {"subtotal": gross, "vat_rate": rate, "vat_amount": vat, "total": round(gross + vat, 2)}
 
 
-def booking_lines(b, vehicle_label, extras_lines=None):
+def booking_lines(b, vehicle_label, extras_lines=None, rental_extras=None):
     """Linhas sugeridas para a fatura de uma reserva. A caução NÃO entra (não é receita: devolve-se ou retém-se
     para cobrir extras, que já vêm como linhas próprias)."""
     start = datetime.date.fromisoformat(str(b["start_date"])[:10])
     end = datetime.date.fromisoformat(str(b["end_date"])[:10])
     days = max(1, (end - start).days)
     rental = round(float(b["total_price"] or 0), 2)
-    lines = [{"description": f"Aluguer {vehicle_label} · {start.strftime('%d/%m/%Y')} a {end.strftime('%d/%m/%Y')}",
+    season = (b.get("season_note") if hasattr(b, "get") else None)
+    lines = [{"description": f"Aluguer {vehicle_label} · {start.strftime('%d/%m/%Y')} a {end.strftime('%d/%m/%Y')}"
+                             + (f" · {_txt(season, 80)}" if season else ""),
               "qty": days, "unit_price": round(rental / days, 2)}]
     # arredondamento: o total da linha tem de dar exatamente o valor do aluguer
     if round(days * lines[0]["unit_price"], 2) != rental:
@@ -149,6 +151,12 @@ def booking_lines(b, vehicle_label, extras_lines=None):
                       "qty": 1, "unit_price": -round(float(b["discount_amount"]), 2)})
     if float(b["driver_fee_amount"] or 0) > 0:
         lines.append({"description": "Serviço de motorista", "qty": 1, "unit_price": round(float(b["driver_fee_amount"]), 2)})
+    for x in rental_extras or []:
+        amount = round(float(x.get("amount") or 0), 2)
+        if amount:
+            per = f"{x.get('qty') or 1} × {days} dia{'s' if days != 1 else ''}" if x.get("charge") == "dia" else f"{x.get('qty') or 1} un."
+            lines.append({"description": f"{'Seguro' if x.get('kind') == 'seguro' else 'Extra'}: {_txt(x.get('name'), 80)} ({per})",
+                          "qty": 1, "unit_price": amount})
     if float(b["delivery_fee"] or 0) > 0:
         lines.append({"description": "Entrega do veículo", "qty": 1, "unit_price": round(float(b["delivery_fee"]), 2)})
     for x in extras_lines or []:

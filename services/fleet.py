@@ -57,9 +57,9 @@ def vehicle_stats(period_from, period_to, bookings, blocks, expenses, maintenanc
     rented -= blocked
     available = period_days - len(blocked)
 
-    gross = sum(round((b["total_price"] or 0) - (b["discount_amount"] or 0) + (b["driver_fee_amount"] or 0), 2)
-                for b in counted)
-    booking_gross = lambda b: round((b["total_price"] or 0) - (b["discount_amount"] or 0) + (b["driver_fee_amount"] or 0), 2)
+    booking_gross = lambda b: round((b["total_price"] or 0) - (b["discount_amount"] or 0) + (b["driver_fee_amount"] or 0)
+                                    + (b.get("extras_amount") or 0), 2)
+    gross = sum(booking_gross(b) for b in counted)
     fee = sum((ledger.get(b["id"]) or {}).get("fee", 0) for b in counted)
     net = sum((ledger.get(b["id"]) or {}).get("net", 0) for b in counted)
     unpaid = [b for b in counted if b["id"] not in ledger]

@@ -140,7 +140,7 @@ def bookings_pdf(owner_name, period_from, period_to, bookings, status_labels):
     story = _header(st, "Relatório de reservas", owner_name, period_from, period_to)
     counted = [b for b in bookings if b["status"] in ("confirmada", "em_curso", "concluida")]
     gross = sum(float(b["total_price"] or 0) - float(b["discount_amount"] or 0) + float(b["delivery_fee"] or 0)
-                + float(b["driver_fee_amount"] or 0) for b in counted)
+                + float(b["driver_fee_amount"] or 0) + float(b.get("extras_amount") or 0) for b in counted)
     story.append(_kpis(st, [(str(len(bookings)), "Reservas no período"),
                             (str(sum(1 for b in bookings if b["status"] == "concluida")), "Concluídas"),
                             (str(sum(1 for b in bookings if b["status"] == "cancelada")), "Canceladas"),
@@ -148,7 +148,8 @@ def bookings_pdf(owner_name, period_from, period_to, bookings, status_labels):
     story.append(Spacer(1, 5 * mm))
     body = []
     for b in bookings:
-        total = float(b["total_price"] or 0) - float(b["discount_amount"] or 0) + float(b["delivery_fee"] or 0) + float(b["driver_fee_amount"] or 0)
+        total = float(b["total_price"] or 0) - float(b["discount_amount"] or 0) + float(b["delivery_fee"] or 0) + float(b["driver_fee_amount"] or 0) \
+            + float(b.get("extras_amount") or 0)
         body.append([f"#{b['id']}", f"{b['marca'] or ''} {b['vehicle_name']}".strip(), b["plate"], b["customer_name"],
                      f"{b['start_date']} → {b['end_date']}", "Sim" if b["with_driver"] else "Não",
                      status_labels.get(b["status"], b["status"]), _mt(total)])

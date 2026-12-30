@@ -22,7 +22,7 @@ KIND_LABELS = {"carregamento": "Carregamento", "comissao": "Comissão", "bonus":
 def commission_base(booking):
     """Valor sobre o qual incide a comissão: aluguer (com desconto) + motorista. A caução e a entrega não contam."""
     return round(float(booking.get("total_price") or 0) - float(booking.get("discount_amount") or 0)
-                 + float(booking.get("driver_fee_amount") or 0), 2)
+                 + float(booking.get("driver_fee_amount") or 0) + float(booking.get("extras_amount") or 0), 2)
 
 
 def commission_amount(booking, rate):

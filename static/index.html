@@ -778,6 +778,24 @@ td.veh-actions .input.veh-status{ width:auto; max-width:128px; padding:5px 8px; 
 .cf-note-new{ display:flex; gap:8px; align-items:flex-start; margin:4px 0 8px; } .cf-note-new textarea{ flex:1; resize:vertical; }
 tr.row-danger td{ background:rgba(220,38,38,.05); } tr.row-muted td{ opacity:.6; }
 .cust-link{ color:inherit; text-decoration:underline dotted; }
+.tf-card{ margin-bottom:14px; } .tf-head{ display:flex; justify-content:space-between; align-items:flex-start; gap:12px; margin-bottom:10px; }
+.tf-head .btn-primary{ white-space:nowrap; flex-shrink:0; }
+.tf-preview{ margin-top:12px; padding:10px 12px; border-radius:10px; background:var(--surface-2); font-size:13px; } .tf-preview ul{ margin:6px 0 0; padding-left:18px; }
+.tf-pct{ display:flex; align-items:center; gap:12px; } .tf-pct .input{ width:110px; }
+b.pos{ color:var(--ok); }
+@media (max-width:640px){ .tf-head{ flex-direction:column; } }
+.vd-terms{ display:grid; grid-template-columns:repeat(auto-fit, minmax(240px, 1fr)); gap:14px; margin-top:16px; }
+.vd-terms > div{ padding:12px 14px; border:1px solid var(--border); border-radius:12px; font-size:13px; }
+.vd-terms h3{ font-size:14px; margin:0 0 6px; } .vd-terms ul{ margin:0; padding-left:18px; } .vd-terms li{ margin:3px 0; }
+.bk-extras{ display:flex; flex-direction:column; gap:6px; margin-bottom:6px; }
+.bk-extra{ display:flex; align-items:center; gap:10px; padding:9px 12px; border:1px solid var(--border); border-radius:10px; font-size:13.5px; cursor:pointer; }
+.bk-extra:has(input:checked){ border-color:var(--azure-600); background:rgba(27,84,240,.05); }
+.bk-extra > span{ flex:1; } .bk-extra small{ color:var(--text-soft); }
+.bk-extra .bk-qty{ width:64px; padding:5px 8px; }
+.bk-rules{ margin-top:12px; padding:10px 12px; border-radius:10px; background:var(--surface-2); font-size:13px; }
+.bk-rules ul{ margin:6px 0 0; padding-left:18px; } .bk-rules li{ margin:2px 0; }
+.bk-quote{ width:100%; font-size:13.5px; border-collapse:collapse; } .bk-quote td{ padding:3px 0; } .bk-quote td:last-child{ text-align:right; white-space:nowrap; }
+.bk-quote small{ color:var(--text-soft); } .bk-quote-total td{ font-weight:700; border-top:1px solid var(--border); padding-top:6px; color:var(--text); }
 .chip-n{ opacity:.7; font-size:11px; margin-left:3px; }
 @media (max-width:640px){ .vf.cf .vf-head{ flex-wrap:nowrap; } .cf-note-new{ flex-direction:column; } .cf-note-new button{ align-self:flex-end; } }
 .vf-head{ display:flex; gap:14px; align-items:flex-start; }
@@ -1744,6 +1762,7 @@ const NAV = {
     ["bookings","Reservas", `<rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4"/>`],
     ["calendar","Calendário", `<rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4M8 15h.01M12 15h.01M16 15h.01"/>`],
     ["clients","Clientes", `<circle cx="12" cy="8" r="3.5"/><path d="M5 20c0-3.6 3.1-6 7-6s7 2.4 7 6"/><path d="M17.5 4.5l1.5 1.5 3-3"/>`],
+    ["tariffs","Tarifas", `<path d="M20.6 13.4l-7.2 7.2a2 2 0 0 1-2.8 0L3 13V3h10l7.6 7.6a2 2 0 0 1 0 2.8z"/><circle cx="7.5" cy="7.5" r="1.5"/>`],
     ["maintenance","Manutenção", `<path d="M14.7 6.3a4 4 0 1 1-5.4 5.4L4 17v3h3l5.3-5.3a4 4 0 0 1 5.4-5.4z"/>`],
     ["fines","Multas", `<path d="M12 9v4M12 17h.01M10.3 3.9L2.7 17a1.6 1.6 0 0 0 1.4 2.4h15.8a1.6 1.6 0 0 0 1.4-2.4L13.7 3.9a1.6 1.6 0 0 0-2.8 0z"/>`],
     ["payments","Pagamentos", `<rect x="2" y="5" width="20" height="14" rx="2"/><path d="M2 10h20"/>`],
@@ -1767,7 +1786,7 @@ const NAV = {
 // RideMatch Business: cada função da equipa só vê o que pode usar (o servidor volta a verificar tudo)
 const NAV_PERM = {dashboard:'dashboard', profitability:'finance.reports', assistant:'finance.reports', wallet:'finance.wallet', vehicles:'vehicles.view',
   bookings:'bookings.view', calendar:'calendar', maintenance:'maintenance', fines:'fines', payments:'bookings.manage',
-  messages:'messages', reviews:'reviews', location:'location.view', team:'members', invoices:'invoices', clients:'bookings.manage'};
+  messages:'messages', reviews:'reviews', location:'location.view', team:'members', invoices:'invoices', clients:'bookings.manage', tariffs:'vehicles.view'};
 function teamInfo(){ return (state.user && state.user.team) || null; }
 function can(perm){ const t = teamInfo(); return !t || (t.permissions||[]).includes(perm); }
 function isTeamMember(){ const t = teamInfo(); return !!(t && t.member); }
@@ -1890,7 +1909,7 @@ async function setView(view){
   state.view = view;
   setActiveNav(view);
   if(window.__viewRefreshTimer){ clearInterval(window.__viewRefreshTimer); window.__viewRefreshTimer = null; }
-  const titles = {smartmatch:"Encontrar veículo", dashboard:"Painel", profitability:"Rentabilidade", overview:"Visão geral", vehicles:"Frota de veículos", bookings:"Reservas", calendar:"Calendário da frota", maintenance:"Manutenção da frota", customers:"Clientes", clients:"Clientes", operators:"Donos", payouts:"Levantamentos", wallet:"A minha carteira", fines:"Multas & infrações", payments:"Pagamentos", coupons:"Cupões & descontos", messages:"Mensagens", emails:"Registo de emails", reviews:"Avaliações", location:"Localização da frota", security:"Segurança & auditoria", docrules:"Regras de documentos", team:"Equipa da empresa", billing:"Faturação e planos", plan:"O meu plano", credit:"Saldo RideMatch", assistant:"RideMatch AI", verifications:"Verificação de documentos", appeals:"Contestações", contract:"Modelo de contrato", browse:"Veículos disponíveis", mybookings:"Minhas reservas", myfines:"Minhas multas", profile:"Perfil"};
+  const titles = {smartmatch:"Encontrar veículo", dashboard:"Painel", profitability:"Rentabilidade", overview:"Visão geral", vehicles:"Frota de veículos", bookings:"Reservas", calendar:"Calendário da frota", maintenance:"Manutenção da frota", customers:"Clientes", clients:"Clientes", tariffs:"Tarifas", operators:"Donos", payouts:"Levantamentos", wallet:"A minha carteira", fines:"Multas & infrações", payments:"Pagamentos", coupons:"Cupões & descontos", messages:"Mensagens", emails:"Registo de emails", reviews:"Avaliações", location:"Localização da frota", security:"Segurança & auditoria", docrules:"Regras de documentos", team:"Equipa da empresa", billing:"Faturação e planos", plan:"O meu plano", credit:"Saldo RideMatch", assistant:"RideMatch AI", verifications:"Verificação de documentos", appeals:"Contestações", contract:"Modelo de contrato", browse:"Veículos disponíveis", mybookings:"Minhas reservas", myfines:"Minhas multas", profile:"Perfil"};
   if(isDriver()) titles.bookings = "As minhas viagens";
   if(isTeamMember()) titles.profile = "O meu perfil";
   const pt = document.getElementById('pageTitle'); if(pt) pt.textContent = titles[view]||"";
@@ -2022,6 +2041,7 @@ window.openVehicleDetail = async (vid)=>{
     ${specGridHtml(v)}
     ${ownerRepHtml(v.owner_reputation)}
     <div id="vd_avail" class="avail-wrap"></div>
+    <div id="vd_terms"></div>
     ${v.description ? `<p style="margin-top:16px; font-size:13.5px; color:var(--text-soft); line-height:1.6;">${escapeHtml(v.description)}</p>` : ''}
     <div style="display:flex; justify-content:space-between; align-items:center; margin-top:18px;">
       <div class="price" style="font-size:20px;">MT ${v.price_per_day.toLocaleString('pt-PT')}<span>/dia</span></div>
@@ -2042,6 +2062,16 @@ window.openVehicleDetail = async (vid)=>{
     const sc = window.__smart && window.__smart.criteria;
     openBooking(v.id, sc ? {start: sc.start_date, end: sc.end_date, withDriver: sc.driver==='com'?1:(sc.driver==='sem'?0:null)} : {});
   };
+  // Fase F: extras, seguros, épocas e regras da frota — o cliente sabe tudo antes de pedir
+  api(`/api/vehicles/${v.id}/terms`).then(t=>{
+    const box = backdrop.querySelector('#vd_terms'); if(!box) return;
+    const items = [...t.extras.map(x=>`<li><b>${esc(x.name)}</b> · MT ${money(x.price)} ${x.charge==='dia'?'/dia':'por reserva'}</li>`),
+                   ...t.insurance.map(x=>`<li><b>${esc(x.name)}</b> · MT ${money(x.price)} ${x.charge==='dia'?'/dia':'por reserva'}${x.excess_amount!=null?` (franquia MT ${money(x.excess_amount)})`:''}</li>`)];
+    const rules = [...t.policy_text, ...t.seasons.map(x=>`${x.name}: ${fmtDate(x.start_date)} a ${fmtDate(x.end_date)} — preço ${x.pct>0?'+':''}${x.pct}%`)];
+    if(!items.length && !rules.length) return;
+    box.innerHTML = `<div class="vd-terms">${items.length ? `<div><h3>Extras e seguros</h3><ul>${items.join('')}</ul></div>` : ''}
+      ${rules.length ? `<div><h3>Regras e épocas</h3><ul>${rules.map(x=>`<li>${esc(x)}</li>`).join('')}</ul></div>` : ''}</div>`;
+  }).catch(()=>{});
   // calendário de disponibilidade (só anúncios publicados; sem dados de outros clientes)
   if(v.approval_status==='approved'){
     api(`/api/vehicles/${v.id}/availability`).then(av=>{
@@ -2581,7 +2611,8 @@ window.openBooking = (vid, pre={})=>{
     </div>
     ${billingOn() ? `<label class="field-label">Código de cupão (opcional)</label>
     <input class="input" id="bk_coupon" placeholder="Ex: BEMVINDO15" style="text-transform:uppercase;">` : ''}
-    <div id="bk_estimate" class="sub" style="margin-top:14px;"></div>
+    <div id="bk_terms"></div>
+    <div id="bk_estimate" class="sub bk-estimate" style="margin-top:14px;"></div>
     <label class="contract-check"><input type="checkbox" id="bk_contract"> <span>Li e aceito o <a href="#" onclick="openContractTemplate(); return false;">contrato de aluguer</a>, preenchido com os dados desta reserva.</span></label>
     <div id="bk_error" class="auth-error hidden" style="margin-top:10px;"></div>
     <div style="display:flex; gap:10px; margin-top:20px;">
@@ -2597,21 +2628,59 @@ window.openBooking = (vid, pre={})=>{
         withDriver = parseInt(btn.dataset.driver);
         backdrop.querySelectorAll('#bk_driver_tabs .role-tab').forEach(b=> b.classList.toggle('active', b===btn));
         backdrop.querySelector('#bk_license_wrap').classList.toggle('hidden', withDriver===1);
+        syncDriverRules();
       };
     });
   }
-  // estimativa ao vivo (o valor final é sempre calculado pelo servidor)
-  const updateEstimate = ()=>{
+  // Fase F: extras, seguro e regras da frota deste carro
+  let terms = {extras:[], insurance:[], policy:{}, policy_text:[], seasons:[]};
+  const termsBox = backdrop.querySelector('#bk_terms');
+  const syncDriverRules = ()=>{ const w = termsBox.querySelector('#bk_driver_rules'); if(w) w.classList.toggle('hidden', withDriver===1); };
+  const chosenExtras = ()=> [...termsBox.querySelectorAll('.bk-extra input[type=checkbox]:checked')].map(c=>{
+    const q = termsBox.querySelector(`select[data-qty="${c.value}"]`); return {id:+c.value, qty: q ? +q.value : 1}; });
+  const chosenInsurance = ()=>{ const r = termsBox.querySelector('input[name=bk_ins]:checked'); return r && r.value ? +r.value : null; };
+  api(`/api/vehicles/${vid}/terms`).then(t=>{
+    terms = t; const pol = t.policy || {};
+    const needAge = pol.min_age || pol.min_license_years;
+    termsBox.innerHTML = `
+      ${t.extras.length ? `<label class="field-label">Extras <span>(opcional)</span></label><div class="bk-extras">${t.extras.map(x=>`
+        <label class="bk-extra"><input type="checkbox" value="${x.id}"> <span><b>${esc(x.name)}</b> · MT ${money(x.price)} ${x.charge==='dia'?'/dia':'por reserva'}${x.description?`<br><small>${esc(x.description)}</small>`:''}</span>
+        ${x.max_qty>1 ? `<select class="input bk-qty" data-qty="${x.id}" aria-label="Quantidade">${Array.from({length:x.max_qty},(_,i)=>`<option>${i+1}</option>`).join('')}</select>` : ''}</label>`).join('')}</div>` : ''}
+      ${t.insurance.length ? `<label class="field-label">Seguro</label><div class="bk-extras">
+        <label class="bk-extra"><input type="radio" name="bk_ins" value="" checked> <span><b>Só a cobertura base do carro</b></span></label>
+        ${t.insurance.map(x=>`<label class="bk-extra"><input type="radio" name="bk_ins" value="${x.id}"> <span><b>${esc(x.name)}</b> · MT ${money(x.price)} ${x.charge==='dia'?'/dia':'por reserva'}${x.excess_amount!=null?` · franquia MT ${money(x.excess_amount)}`:''}${x.description?`<br><small>${esc(x.description)}</small>`:''}</span></label>`).join('')}</div>` : ''}
+      ${needAge ? `<div id="bk_driver_rules" class="${withDriver===1?'hidden':''}"><div class="form-row2">
+        ${pol.min_age ? `<div><label class="field-label">Data de nascimento do condutor</label><input class="input" type="date" id="bk_birth" max="${todayIso}" value="${esc(state.user.birth_date||'')}"></div>` : ''}
+        ${pol.min_license_years ? `<div><label class="field-label">Carta emitida em</label><input class="input" type="date" id="bk_licdate" max="${todayIso}" value="${esc(state.user.license_issued_at||'')}"></div>` : ''}
+      </div></div>` : ''}
+      ${t.policy_text.length || t.seasons.length ? `<div class="bk-rules"><b>Regras desta frota</b><ul>${t.policy_text.map(x=>`<li>${esc(x)}</li>`).join('')}
+        ${t.seasons.map(x=>`<li>${esc(x.name)}: ${fmtDate(x.start_date)} a ${fmtDate(x.end_date)} — preço ${x.pct>0?'+':''}${x.pct}%</li>`).join('')}</ul></div>` : ''}`;
+    termsBox.querySelectorAll('input, select').forEach(x=> x.addEventListener('change', updateEstimate));
+    updateEstimate();
+  }).catch(()=>{});
+  // estimativa ao vivo: o servidor faz a conta (épocas, motorista e extras) — a mesma que a reserva vai usar
+  let quoteSeq = 0;
+  const updateEstimate = async ()=>{
     const s = backdrop.querySelector('#bk_start').value, e = backdrop.querySelector('#bk_end').value;
     const box = backdrop.querySelector('#bk_estimate');
     if(!s || !e){ box.textContent=''; return; }
     const days = Math.round((new Date(e) - new Date(s))/86400000);
     if(days < 1){ box.textContent = 'A data de devolução tem de ser depois da data de levantamento.'; return; }
-    const rent = days * v.price_per_day;
-    const driver = (withDriver===1 && v.driver_fee_per_day) ? days * v.driver_fee_per_day : 0;
+    const seq = ++quoteSeq;
     const delivery = backdrop.querySelector('#bk_delivery').checked ? (APP_CONFIG.delivery_fee ?? 500) : 0;
     const deposit = (APP_CONFIG.deposit_days ?? 2) * v.price_per_day;
-    box.innerHTML = `${days} dia${days===1?'':'s'} · aluguer MT ${money(rent)}${driver?` + motorista MT ${money(driver)}`:''}${delivery?` + entrega MT ${money(delivery)}`:''} + caução reembolsável MT ${money(deposit)}<br><b>Total estimado: MT ${money(rent+driver+delivery+deposit)}</b> (sem cupão)`;
+    let q;
+    try{ q = await api(`/api/vehicles/${vid}/quote`, {method:'POST', body:JSON.stringify({start_date:s, end_date:e, with_driver:withDriver,
+      extras:chosenExtras(), insurance_id:chosenInsurance()})}); }
+    catch(err){ if(seq===quoteSeq) box.textContent = err.message; return; }
+    if(seq !== quoteSeq) return;
+    const rows = [[`Aluguer · ${q.days} dia${q.days===1?'':'s'}${q.season_note?` <small>(${esc(q.season_note)})</small>`:''}`, q.rental]];
+    if(q.driver_fee) rows.push(['Motorista', q.driver_fee]);
+    q.extras.forEach(x=> rows.push([`${x.kind==='seguro'?'Seguro':'Extra'}: ${esc(x.name)}${x.qty>1?` × ${x.qty}`:''}`, x.amount]));
+    if(delivery) rows.push(['Entrega', delivery]);
+    rows.push(['Caução (devolvida no fim)', deposit]);
+    box.innerHTML = `<table class="bk-quote">${rows.map(([l,a])=>`<tr><td>${l}</td><td class="mono">MT ${money(a)}</td></tr>`).join('')}
+      <tr class="bk-quote-total"><td>Total estimado</td><td class="mono">MT ${money(q.total + delivery + deposit)}</td></tr></table>`;
   };
   backdrop.querySelector('#bk_start').onchange = ()=>{
     const s = backdrop.querySelector('#bk_start').value; const endEl = backdrop.querySelector('#bk_end');
@@ -2655,13 +2724,19 @@ window.openBooking = (vid, pre={})=>{
         delivery_address: deliveryAddress,
         coupon_code: (backdrop.querySelector('#bk_coupon')||{value:''}).value.trim() || undefined,
         accept_contract: true,
+        extras: chosenExtras(), insurance_id: chosenInsurance(),
+        birth_date: withDriver===0 && termsBox.querySelector('#bk_birth') ? termsBox.querySelector('#bk_birth').value || undefined : undefined,
+        license_issued_at: withDriver===0 && termsBox.querySelector('#bk_licdate') ? termsBox.querySelector('#bk_licdate').value || undefined : undefined,
       })});
+      if(termsBox.querySelector('#bk_birth')) state.user.birth_date = termsBox.querySelector('#bk_birth').value || state.user.birth_date;
+      if(termsBox.querySelector('#bk_licdate')) state.user.license_issued_at = termsBox.querySelector('#bk_licdate').value || state.user.license_issued_at;
       if(withDriver===0 && licenseInput) state.user.license_number = licenseInput;
       backdrop.remove();
       let label = `Reserva de ${v.name} (aluguer MT ${money(r.total_price)}`;
       if(r.driver_fee_amount>0) label += ` + motorista MT ${money(r.driver_fee_amount)}`;
       if(r.discount_amount>0) label += ` − desconto MT ${money(r.discount_amount)}`;
       if(r.delivery_fee>0) label += ` + entrega MT ${money(r.delivery_fee)}`;
+      if(r.extras_amount>0) label += ` + extras MT ${money(r.extras_amount)}`;
       label += ` + caução MT ${money(r.deposit_amount)})`;
       if(r.requires_owner_approval){
         infoModal('Pedido enviado ao Dono',
@@ -2673,7 +2748,8 @@ window.openBooking = (vid, pre={})=>{
         openPaymentModal({booking_id:r.id, amount:r.grand_total, label, onDone:()=> setView('mybookings')});
       }
     }catch(err){
-      showFormError(errBox, err, {driver_license_number:'bk_license', accept_contract:'bk_contract', pickup_location:'bk_pickup', dropoff_location:'bk_dropoff', delivery_address:'bk_delivery_addr'}, backdrop);
+      showFormError(errBox, err, {driver_license_number:'bk_license', accept_contract:'bk_contract', pickup_location:'bk_pickup', dropoff_location:'bk_dropoff', delivery_address:'bk_delivery_addr',
+        birth_date:'bk_birth', license_issued_at:'bk_licdate'}, backdrop);
       confirmBtn.disabled = false;
       if(err.field==='phone'){ backdrop.remove(); setView('profile'); toast(err.message, true); }
     }
@@ -2788,7 +2864,7 @@ RENDERERS.mybookings = async (el)=>{
   <div class="card">${rows.length? `<table><thead><tr><th>Veículo</th><th>Período</th><th>Modalidade</th><th>Aluguer</th><th>Caução</th><th>Estado</th><th></th></tr></thead><tbody>
     ${rows.map(b=>{ const due = bookingAmountDue(b); return `<tr><td><b>${esc(b.vehicle_name)}</b><br><span class="nowrap" style="color:var(--text-soft);font-size:12px;">${esc(b.plate)}</span></td><td>${fmtPeriod(b.start_date, b.end_date)}</td>
     <td>${b.with_driver? `Com motorista${b.driver_fee_amount>0?`<br><span style="color:var(--text-soft);font-size:12px;">+MT ${money(b.driver_fee_amount)}</span>`:''}` : 'Sem motorista'}</td>
-    <td class="mono">MT ${money(b.total_price - (b.discount_amount||0) + (b.driver_fee_amount||0) + (b.delivery_fee||0))}</td>
+    <td class="mono">MT ${money(b.total_price - (b.discount_amount||0) + (b.driver_fee_amount||0) + (b.delivery_fee||0) + (b.extras_amount||0))}${b.extras_amount>0?`<br><span style="color:var(--text-soft);font-size:12px;">inclui extras MT ${money(b.extras_amount)}</span>`:''}${b.cancellation_fee>0?`<br><span class="badge danger">Taxa de cancelamento MT ${money(b.cancellation_fee)}</span>`:''}</td>
     <td class="mono">MT ${money(b.deposit_amount)}<br>${b.status==='pendente'||b.status==='cancelada'?'':depositBadge(b)}</td>
     <td>${badge(b.status)}${b.payment_in_review?'<br><span class="badge warn" style="margin-top:4px;">Pagamento em verificação</span>':''}${b.status==='pendente' && (b.owner_decision==='aguarda' || !billingOn())?'<br><span class="badge warn" style="margin-top:4px;">Aguarda confirmação do Dono</span>':''}${billingOn() && b.status==='pendente' && b.owner_decision==='aceite'?'<br><span class="badge ok" style="margin-top:4px;">Aceite — pode pagar</span>':''}${!billingOn() && ['confirmada','em_curso'].includes(b.status)?'<div style="font-size:11px;color:var(--text-soft);margin-top:3px;max-width:180px;">Pagamento combinado diretamente com o Dono</div>':''}${b.status==='cancelada' && b.cancel_reason?`<div style="font-size:11px;color:var(--text-soft);margin-top:3px;max-width:180px;">${esc(b.cancel_reason)}</div>`:''}</td>
     <td style="white-space:nowrap;">
@@ -2853,17 +2929,26 @@ window.openEditDates = (bid, start, end)=>{
 window.openCancelBooking = (bid, paid)=>{
   const backdrop = document.createElement('div'); backdrop.className='modal-backdrop';
   backdrop.innerHTML = `<div class="modal"><h3>Cancelar reserva</h3><div class="sub">Esta ação não pode ser revertida.${paid?' Como a reserva já foi paga, a equipa RideMatch trata do reembolso.':''}</div>
+    <div id="cb_fee"></div>
     <label class="field-label">Motivo (opcional)</label><input class="input" id="cb_reason" placeholder="Ex: mudança de planos">
     <div style="display:flex; gap:10px; margin-top:20px;">
       <button class="btn-ghost" style="flex:1" id="cb_close">Voltar</button>
       <button class="btn-mini danger" style="flex:1; padding:11px;" id="cb_confirm">Confirmar cancelamento</button>
     </div></div>`;
   document.body.appendChild(backdrop);
+  // Fase F: o cliente vê antes de confirmar se a política da frota cobra alguma coisa
+  if(state.user.role==='cliente') api(`/api/bookings/${bid}/cancel-preview`).then(p=>{
+    const box = backdrop.querySelector('#cb_fee'); if(!box) return;
+    box.innerHTML = p.fee > 0
+      ? `<div class="notice-soft cf-black"><b>Pela política desta frota, ao cancelar agora paga MT ${money(p.fee)} ao Dono.</b>${p.policy_text.length?`<br><span class="sub" style="margin:0;">${p.policy_text.map(esc).join(' ')}</span>`:''}</div>`
+      : (p.policy_text.length ? `<div class="notice-soft">Cancelar agora não tem custo. <span class="sub" style="margin:0;">${p.policy_text.map(esc).join(' ')}</span></div>` : '');
+  }).catch(()=>{});
   backdrop.querySelector('#cb_close').onclick = ()=> backdrop.remove();
   backdrop.querySelector('#cb_confirm').onclick = async ()=>{
     try{
-      await api(`/api/bookings/${bid}/cancel`, {method:'PUT', body:JSON.stringify({reason: backdrop.querySelector('#cb_reason').value})});
-      toast('Reserva cancelada.'); backdrop.remove(); setView(state.view);
+      const r = await api(`/api/bookings/${bid}/cancel`, {method:'PUT', body:JSON.stringify({reason: backdrop.querySelector('#cb_reason').value})});
+      toast(r.cancellation_fee > 0 ? `Reserva cancelada. Taxa de cancelamento: MT ${money(r.cancellation_fee)} (a combinar com o Dono).` : 'Reserva cancelada.');
+      backdrop.remove(); setView(state.view);
     }catch(err){ toast(err.message, true); }
   };
 };
@@ -2887,12 +2972,14 @@ window.openReceipt = async (bid)=>{
         ${b.delivery_requested ? `<div class="row"><span>Entrega em</span><b>${esc(b.delivery_address)}</b></div>` : ''}
         <div class="row"><span>Modalidade</span><b>${b.with_driver?'Com motorista':'Sem motorista'}</b></div>
         <div class="row"><span>Estado</span><b>${STATUS_LABEL[b.status]||esc(b.status)}</b></div>
-        <div class="row"><span>Aluguer</span><b class="mono">MT ${money(b.total_price)}</b></div>
+        <div class="row"><span>Aluguer${b.season_note?`<br><small class="sub">${esc(b.season_note)}</small>`:''}</span><b class="mono">MT ${money(b.total_price)}</b></div>
         ${b.driver_fee_amount>0 ? `<div class="row"><span>Motorista</span><b class="mono">MT ${money(b.driver_fee_amount)}</b></div>` : ''}
+        ${(b.extras||[]).map(x=>`<div class="row"><span>${x.kind==='seguro'?'Seguro':'Extra'}: ${esc(x.name)}${x.qty>1?` × ${x.qty}`:''}${x.excess_amount!=null?`<br><small class="sub">franquia MT ${money(x.excess_amount)}</small>`:''}</span><b class="mono">MT ${money(x.amount)}</b></div>`).join('')}
         ${b.discount_amount>0 ? `<div class="row"><span>Desconto${b.coupon_code?' ('+esc(b.coupon_code)+')':''}</span><b class="mono">− MT ${money(b.discount_amount)}</b></div>` : ''}
         ${b.delivery_fee>0 ? `<div class="row"><span>Entrega</span><b class="mono">MT ${money(b.delivery_fee)}</b></div>` : ''}
         <div class="row"><span>Caução (reembolsável)</span><b class="mono">MT ${money(b.deposit_amount)} (${STATUS_LABEL[b.deposit_status]||''})</b></div>
         <div class="row total"><span>Total</span><b class="mono">MT ${money(b.amount_due)}</b></div>
+        ${b.cancellation_fee>0 ? `<div class="row"><span>Taxa de cancelamento (política da frota)</span><b class="mono">MT ${money(b.cancellation_fee)}</b></div>` : ''}
         ${pay ? `<div class="row"><span>Referência de pagamento</span><b class="mono">${esc(pay.reference)}</b></div>` : ''}
       </div>
       <div style="display:flex; gap:10px; margin-top:20px;">
@@ -4400,6 +4487,122 @@ window.openBusinessClientFile = async (id)=>{
   const a = b.querySelector('#bf_arch'); if(a) a.onclick = async ()=>{ try{ await api(`/api/owner/business-clients/${id}`, {method:'PUT', body:JSON.stringify({active:!x.active})}); toast(x.active?'Empresa arquivada.':'Empresa reativada.'); reload(); }catch(err){ toast(err.message, true); } };
 };
 
+/* ---------- Fase F: tarifas da frota (épocas, extras, seguros, regras do condutor e cancelamento) ---------- */
+const CHARGE_LABEL = {dia:'por dia', reserva:'por reserva'};
+RENDERERS.tariffs = async (el)=>{
+  const t = await api('/api/owner/tariffs');
+  const manage = can('vehicles.manage');
+  window.__tfItems = {}; t.seasons.forEach(x=> window.__tfItems['s'+x.id] = x); t.extras.forEach(x=> window.__tfItems['x'+x.id] = x);
+  const pol = t.policy || {};
+  const today = t.today;
+  const sState = s=> !s.active ? ['neutral','Desligada'] : s.end_date < today ? ['neutral','Já passou'] : s.start_date <= today ? ['ok','A decorrer'] : ['warn','Agendada'];
+  const extras = t.extras.filter(x=>x.kind==='extra'), ins = t.extras.filter(x=>x.kind==='seguro');
+  const exRow = x=> `<tr class="${x.active?'':'row-muted'}"><td><b>${esc(x.name)}</b>${x.description?`<br><span class="sub" style="margin:0;">${esc(x.description)}</span>`:''}${x.active?'':' <span class="badge neutral">Desligado</span>'}</td>
+      <td class="mono">MT ${money(x.price)} <span class="sub" style="display:inline; margin:0;">${CHARGE_LABEL[x.charge]}</span></td>
+      <td>${x.kind==='seguro' ? (x.excess_amount!=null ? `Franquia MT ${money(x.excess_amount)}` : '—') : (x.max_qty>1 ? `Até ${x.max_qty}` : '1')}</td>
+      <td>${x.uses||0}</td>
+      <td>${manage ? `<button class="btn-mini" onclick="openExtraForm(window.__tfItems['x${x.id}'])">Editar</button>
+        <button class="btn-mini" onclick="toggleTariff('extras', ${x.id}, ${x.active?0:1})">${x.active?'Desligar':'Ligar'}</button>` : ''}</td></tr>`;
+  el.innerHTML = `<div class="sectionhead"><div><h2>Tarifas</h2><p>Preços por época, extras, seguros e as regras do seu aluguer. O cliente vê tudo antes de pedir e o total já vem certo no pedido, no contrato e na fatura.</p></div></div>
+
+  <div class="card tf-card"><div class="tf-head"><div><h3 class="card-title">Épocas</h3><p class="sub" style="margin:0;">Ex: época alta no fim de ano (+30 %) ou época baixa em fevereiro (−10 %). Vale para cada noite dentro das datas.</p></div>
+    ${manage ? '<button class="btn-primary" id="tfAddSeason">+ Época</button>' : ''}</div>
+    ${t.seasons.length ? `<table><thead><tr><th>Época</th><th>Datas</th><th>Preço</th><th>Veículos</th><th>Estado</th><th></th></tr></thead><tbody>
+      ${t.seasons.map(s=>{ const [tone,l] = sState(s); return `<tr class="${s.active?'':'row-muted'}"><td><b>${esc(s.name)}</b></td>
+        <td>${fmtDate(s.start_date)} a ${fmtDate(s.end_date)}</td><td class="mono"><b class="${s.pct>0?'':'pos'}">${s.pct>0?'+':''}${s.pct}%</b></td>
+        <td>${s.vehicle_name ? esc(s.vehicle_name) : 'Toda a frota'}</td><td><span class="badge ${tone}">${l}</span></td>
+        <td>${manage ? `<button class="btn-mini" onclick="openSeasonForm(window.__tfItems['s${s.id}'])">Editar</button>
+          <button class="btn-mini" onclick="toggleTariff('seasons', ${s.id}, ${s.active?0:1})">${s.active?'Desligar':'Ligar'}</button>` : ''}</td></tr>`; }).join('')}</tbody></table>`
+      : '<div class="empty" style="padding:14px;">Sem épocas: o preço é sempre o preço por dia de cada carro.</div>'}
+  </div>
+
+  <div class="card tf-card"><div class="tf-head"><div><h3 class="card-title">Extras</h3><p class="sub" style="margin:0;">O que o cliente pode juntar ao aluguer: cadeira de bebé, GPS, condutor adicional, entrega no aeroporto…</p></div>
+    ${manage ? '<button class="btn-primary" id="tfAddExtra">+ Extra</button>' : ''}</div>
+    ${extras.length ? `<table><thead><tr><th>Extra</th><th>Preço</th><th>Quantidade</th><th>Usado em</th><th></th></tr></thead><tbody>${extras.map(exRow).join('')}</tbody></table>`
+      : '<div class="empty" style="padding:14px;">Sem extras.</div>'}
+  </div>
+
+  <div class="card tf-card"><div class="tf-head"><div><h3 class="card-title">Seguros</h3><p class="sub" style="margin:0;">Coberturas que o cliente pode escolher, com a franquia (o máximo que paga em caso de dano). Sem escolha, fica a cobertura base do carro.</p></div>
+    ${manage ? '<button class="btn-primary" id="tfAddIns">+ Seguro</button>' : ''}</div>
+    ${ins.length ? `<table><thead><tr><th>Seguro</th><th>Preço</th><th>Franquia</th><th>Usado em</th><th></th></tr></thead><tbody>${ins.map(exRow).join('')}</tbody></table>`
+      : '<div class="empty" style="padding:14px;">Sem seguros opcionais.</div>'}
+  </div>
+
+  <div class="card tf-card"><h3 class="card-title">Regras do condutor e cancelamento</h3>
+    <p class="sub">Valem para os pedidos dos clientes (sem motorista). Ao balcão, a sua equipa confirma os documentos.</p>
+    <div class="form-row2">
+      <div><label class="field-label">Idade mínima do condutor <span>(vazio = sem regra)</span></label><input class="input" type="number" min="18" max="30" id="tp_age" value="${pol.min_age||''}" placeholder="ex: 23" ${manage?'':'disabled'}></div>
+      <div><label class="field-label">Anos de carta, no mínimo</label><input class="input" type="number" min="0" max="10" id="tp_lic" value="${pol.min_license_years||''}" placeholder="ex: 2" ${manage?'':'disabled'}></div>
+      <div><label class="field-label">Cancelamento grátis até (horas antes)</label><input class="input" type="number" min="0" max="720" id="tp_hours" value="${pol.cancel_free_hours||''}" placeholder="ex: 48" ${manage?'':'disabled'}></div>
+      <div><label class="field-label">Depois disso, o cliente paga (% do aluguer)</label><input class="input" type="number" min="0" max="100" id="tp_fee" value="${pol.cancel_fee_pct||''}" placeholder="ex: 50" ${manage?'':'disabled'}></div>
+    </div>
+    <label class="field-label">Nota para o cliente <span>(opcional)</span></label><input class="input" id="tp_note" maxlength="300" value="${esc(pol.cancel_note||'')}" placeholder="ex: Não comparecer sem avisar conta como cancelamento fora do prazo." ${manage?'':'disabled'}>
+    <div id="tp_err" class="auth-error hidden"></div>
+    <div class="tf-preview" id="tp_preview">${t.policy_text.length ? `<b>O cliente vê:</b><ul>${t.policy_text.map(x=>`<li>${esc(x)}</li>`).join('')}</ul>` : '<span class="sub" style="margin:0;">Sem regras: qualquer condutor com carta, e cancelar não custa nada.</span>'}</div>
+    ${manage ? '<button class="btn-primary" id="tp_save" style="margin-top:12px;">Guardar regras</button>' : ''}
+  </div>`;
+  const on = (id, fn)=>{ const x = el.querySelector('#'+id); if(x) x.onclick = fn; };
+  on('tfAddSeason', ()=> openSeasonForm(null));
+  on('tfAddExtra', ()=> openExtraForm({kind:'extra'}));
+  on('tfAddIns', ()=> openExtraForm({kind:'seguro'}));
+  window.__tfVehicles = t.vehicles;
+  on('tp_save', async ()=>{
+    const q = id=> el.querySelector('#'+id).value;
+    try{ const r = await api('/api/owner/rental-policy', {method:'PUT', body:JSON.stringify({min_age:q('tp_age'), min_license_years:q('tp_lic'),
+          cancel_free_hours:q('tp_hours'), cancel_fee_pct:q('tp_fee'), cancel_note:q('tp_note')})});
+      toast('Regras guardadas.'); setView('tariffs'); }
+    catch(err){ showFormError(el.querySelector('#tp_err'), err, {min_age:'tp_age', min_license_years:'tp_lic', cancel_free_hours:'tp_hours', cancel_fee_pct:'tp_fee', cancel_note:'tp_note'}, el); }
+  });
+};
+window.toggleTariff = async (kind, id, active)=>{
+  try{ await api(`/api/owner/${kind}/${id}`, {method:'PUT', body:JSON.stringify({active: !!active})});
+    toast(active ? 'Ligado: conta para os próximos pedidos.' : 'Desligado: deixa de contar nos próximos pedidos (as reservas já feitas não mudam).'); setView('tariffs'); }
+  catch(err){ toast(err.message, true); }
+};
+window.openSeasonForm = (s)=>{
+  s = s || {pct:20};
+  const vs = window.__tfVehicles || [];
+  const b = modalShell(`<h3>${s.id?'Editar':'Nova'} época</h3>
+    <label class="field-label">Nome</label><input class="input" id="se_name" maxlength="60" value="${esc(s.name||'')}" placeholder="ex: Época alta — fim de ano">
+    <div class="form-row2"><div><label class="field-label">De</label><input class="input" type="date" id="se_start" value="${esc(s.start_date||'')}"></div>
+      <div><label class="field-label">Até (inclusive)</label><input class="input" type="date" id="se_end" value="${esc(s.end_date||'')}"></div></div>
+    <label class="field-label">Variação do preço (%)</label>
+    <div class="tf-pct"><input class="input" type="number" id="se_pct" min="-50" max="200" step="1" value="${s.pct??''}"><span class="sub" id="se_hint" style="margin:0;"></span></div>
+    <label class="field-label">Veículos</label><select class="input" id="se_vehicle"><option value="">Toda a frota</option>${vs.map(v=>`<option value="${v.id}" ${v.id===s.vehicle_id?'selected':''}>${esc(v.name)}</option>`).join('')}</select>
+    <div id="se_err" class="auth-error hidden"></div>
+    <div style="display:flex; gap:10px; margin-top:18px;"><button class="btn-ghost" style="flex:1" data-close>Cancelar</button><button class="btn-primary" style="flex:1" id="se_ok">Guardar</button></div>`);
+  const hint = ()=>{ const p = parseFloat(b.querySelector('#se_pct').value); b.querySelector('#se_hint').textContent =
+    isNaN(p) || !p ? '' : `Um carro de MT 3 000/dia passa a MT ${money(Math.round(3000*(1+p/100)))}/dia.`; };
+  b.querySelector('#se_pct').oninput = hint; hint();
+  b.querySelector('#se_ok').onclick = async ()=>{
+    const q = id=> b.querySelector('#'+id).value;
+    const body = {name:q('se_name'), start_date:q('se_start'), end_date:q('se_end'), pct:q('se_pct'), vehicle_id:q('se_vehicle')||null};
+    try{ await api(s.id ? `/api/owner/seasons/${s.id}` : '/api/owner/seasons', {method: s.id?'PUT':'POST', body:JSON.stringify(body)});
+      b.remove(); toast(s.id ? 'Época atualizada.' : 'Época criada: os próximos pedidos nessas datas já usam o novo preço.'); setView('tariffs'); }
+    catch(err){ showFormError(b.querySelector('#se_err'), err, {name:'se_name', start_date:'se_start', end_date:'se_end', pct:'se_pct', vehicle_id:'se_vehicle'}, b); }
+  };
+};
+window.openExtraForm = (x)=>{
+  const ins = x.kind==='seguro';
+  const b = modalShell(`<h3>${x.id?'Editar':'Novo'} ${ins?'seguro':'extra'}</h3>
+    <label class="field-label">Nome</label><input class="input" id="ex_name" maxlength="60" value="${esc(x.name||'')}" placeholder="${ins?'ex: Seguro contra todos os riscos':'ex: Cadeira de bebé'}">
+    <label class="field-label">Descrição <span>(opcional)</span></label><input class="input" id="ex_desc" maxlength="200" value="${esc(x.description||'')}" placeholder="${ins?'ex: Cobre danos ao carro, incluindo vidros e pneus':'ex: Para crianças de 9 a 18 kg'}">
+    <div class="form-row2"><div><label class="field-label">Preço (MT)</label><input class="input" type="number" min="0" id="ex_price" value="${x.price??''}"></div>
+      <div><label class="field-label">Cobrado</label><select class="input" id="ex_charge">${Object.entries(CHARGE_LABEL).map(([k,l])=>`<option value="${k}" ${k===(x.charge||'dia')?'selected':''}>${l}</option>`).join('')}</select></div>
+      ${ins ? `<div><label class="field-label">Franquia (MT) <span>(opcional)</span></label><input class="input" type="number" min="0" id="ex_excess" value="${x.excess_amount??''}" placeholder="ex: 20000"></div>`
+            : `<div><label class="field-label">Quantidade máxima</label><input class="input" type="number" min="1" max="10" id="ex_max" value="${x.max_qty||1}"></div>`}</div>
+    ${x.id && x.uses ? '<p class="sub">As reservas já feitas guardam o nome e o preço antigos: a mudança só vale para os próximos pedidos.</p>' : ''}
+    <div id="ex_err" class="auth-error hidden"></div>
+    <div style="display:flex; gap:10px; margin-top:18px;"><button class="btn-ghost" style="flex:1" data-close>Cancelar</button><button class="btn-primary" style="flex:1" id="ex_ok">Guardar</button></div>`);
+  b.querySelector('#ex_ok').onclick = async ()=>{
+    const q = id=> (b.querySelector('#'+id)||{value:''}).value;
+    const body = {kind:x.kind, name:q('ex_name'), description:q('ex_desc'), price:q('ex_price'), charge:q('ex_charge'), excess_amount:q('ex_excess'), max_qty:q('ex_max')||1};
+    try{ await api(x.id ? `/api/owner/extras/${x.id}` : '/api/owner/extras', {method: x.id?'PUT':'POST', body:JSON.stringify(body)});
+      b.remove(); toast(x.id ? 'Atualizado.' : (ins ? 'Seguro criado: o cliente já o pode escolher.' : 'Extra criado: o cliente já o pode escolher.')); setView('tariffs'); }
+    catch(err){ showFormError(b.querySelector('#ex_err'), err, {name:'ex_name', description:'ex_desc', price:'ex_price', charge:'ex_charge', excess_amount:'ex_excess', max_qty:'ex_max'}, b); }
+  };
+};
+
 /* ================= CUPÕES ================= */
 RENDERERS.coupons = async (el)=>{
   const coupons = await api('/api/coupons');
@@ -4507,6 +4710,8 @@ window.openNewBooking = async ()=>{
   let vehicles; try{ vehicles = await api('/api/vehicles'); }catch(err){ toast(err.message, true); return; }
   vehicles = vehicles.filter(v=>!['manutencao','inativo'].includes(v.status));
   const bcs = (await api('/api/owner/business-clients').catch(()=>({business_clients:[]}))).business_clients.filter(x=>x.active);
+  const tf = await api('/api/owner/tariffs').catch(()=>({extras:[]}));
+  const nbExtras = (tf.extras||[]).filter(x=>x.active && x.kind==='extra'), nbIns = (tf.extras||[]).filter(x=>x.active && x.kind==='seguro');
   const today = new Date().toISOString().slice(0,10);
   const b = modalShell(`<h3>Nova reserva (balcão, telefone, WhatsApp…)</h3>
     <div class="sub">Fica logo <b>confirmada</b>. O cliente não precisa de conta na RideMatch.</div>
@@ -4531,22 +4736,46 @@ window.openNewBooking = async ()=>{
     ${bcs.length ? `<label class="field-label">Empresa cliente <span class="sub" style="display:inline;">(opcional — fatura em nome da empresa, com o desconto e o prazo combinados)</span></label>
       <select class="input" id="nb_bc"><option value="">Particular (sem empresa)</option>${bcs.map(x=>`<option value="${x.id}" data-disc="${x.discount_pct}">${esc(x.name)}${x.discount_pct?` · ${x.discount_pct}% desconto`:''}</option>`).join('')}</select>` : ''}
     <div class="form-row2">
-      <div><label class="field-label">Preço por dia (MT)</label><input class="input" type="number" id="nb_price" min="100"></div>
+      <div><label class="field-label">Preço por dia (MT)</label><input class="input" type="number" id="nb_price" min="100">
+        <div class="sub" id="nb_price_hint" style="margin:4px 0 0; font-size:12px;"></div></div>
       <div><label class="field-label">Caução (MT)</label><input class="input" type="number" id="nb_deposit" min="0" placeholder="por defeito: 2 dias"></div>
     </div>
     <label class="check-line" id="nb_driver_line"><input type="checkbox" id="nb_driver"> Com motorista</label>
+    ${nbExtras.length ? `<label class="field-label">Extras</label><div class="bk-extras" id="nb_extras">${nbExtras.map(x=>`<label class="bk-extra"><input type="checkbox" value="${x.id}"> <span><b>${esc(x.name)}</b> · MT ${money(x.price)} ${x.charge==='dia'?'/dia':'por reserva'}</span>
+      ${x.max_qty>1 ? `<select class="input bk-qty" data-qty="${x.id}" aria-label="Quantidade">${Array.from({length:x.max_qty},(_,i)=>`<option>${i+1}</option>`).join('')}</select>` : ''}</label>`).join('')}</div>` : ''}
+    ${nbIns.length ? `<label class="field-label">Seguro</label><div class="bk-extras" id="nb_ins"><label class="bk-extra"><input type="radio" name="nb_ins" value="" checked> <span><b>Só a cobertura base</b></span></label>
+      ${nbIns.map(x=>`<label class="bk-extra"><input type="radio" name="nb_ins" value="${x.id}"> <span><b>${esc(x.name)}</b> · MT ${money(x.price)} ${x.charge==='dia'?'/dia':'por reserva'}${x.excess_amount!=null?` · franquia MT ${money(x.excess_amount)}`:''}</span></label>`).join('')}</div>` : ''}
     <label class="field-label">Notas internas <span class="sub" style="display:inline;">(só a equipa vê)</span></label><input class="input" id="nb_notes" maxlength="500" placeholder="ex: pediu cadeira de bebé">
     <div class="nb-total sub" id="nb_total"></div>
     <div style="display:flex; gap:10px; margin-top:14px;"><button class="btn-ghost" style="flex:1" data-close>Cancelar</button><button class="btn-primary" style="flex:1" id="nb_save">Criar reserva</button></div>`, true);
   const q = id=> b.querySelector('#'+id);
   let picked = null;
   const bcDisc = ()=>{ const s = q('nb_bc'); const o = s && s.selectedOptions[0]; return o && o.value ? parseFloat(o.dataset.disc)||0 : 0; };
-  const syncVehicle = ()=>{ const o = q('nb_vehicle').selectedOptions[0]; if(!o) return; q('nb_price').value = Math.round(parseFloat(o.dataset.price)*(1-bcDisc()/100)*100)/100; q('nb_driver_line').classList.toggle('hidden', o.dataset.driver!=='1'); calc(); };
+  // preço escrito à mão vale tal e qual; sem mexer, aplicam-se as épocas da frota (o servidor faz a mesma conta)
+  let priceTouched = false;
+  const syncVehicle = ()=>{ const o = q('nb_vehicle').selectedOptions[0]; if(!o) return; priceTouched = false;
+    q('nb_price').value = Math.round(parseFloat(o.dataset.price)*(1-bcDisc()/100)*100)/100; q('nb_driver_line').classList.toggle('hidden', o.dataset.driver!=='1'); calc(); };
   if(q('nb_bc')) q('nb_bc').onchange = syncVehicle;
-  const calc = ()=>{ const s = q('nb_start').value, e = q('nb_end').value, p = parseFloat(q('nb_price').value)||0;
+  const nbChosen = ()=> [...b.querySelectorAll('#nb_extras input[type=checkbox]:checked')].map(c=>{ const s = b.querySelector(`#nb_extras select[data-qty="${c.value}"]`); return {id:+c.value, qty: s ? +s.value : 1}; });
+  const nbInsurance = ()=>{ const r = b.querySelector('input[name=nb_ins]:checked'); return r && r.value ? +r.value : null; };
+  let seq = 0;
+  const calc = async ()=>{ const s = q('nb_start').value, e = q('nb_end').value, p = parseFloat(q('nb_price').value)||0;
     const days = s && e ? Math.round((new Date(e)-new Date(s))/86400000) : 0;
-    q('nb_total').innerHTML = days>0 ? `${plural(days,'dia','dias')} · <b>MT ${money(days*p)}</b>` : ''; };
-  ['nb_start','nb_end','nb_price'].forEach(id=> q(id).addEventListener('input', calc));
+    q('nb_price_hint').textContent = priceTouched ? 'Preço fixado à mão: as épocas não se aplicam.' : (tf.seasons||[]).some(x=>x.active) ? 'As épocas da frota aplicam-se sozinhas. Escreva outro preço para o fixar.' : '';
+    if(days < 1 || !p){ q('nb_total').innerHTML = ''; return; }
+    const my = ++seq;
+    try{ const r = await api(`/api/vehicles/${q('nb_vehicle').value}/quote`, {method:'POST', body:JSON.stringify({start_date:s, end_date:e, price_per_day:p,
+          with_driver: q('nb_driver').checked ? 1 : 0, extras:nbChosen(), insurance_id:nbInsurance()})});
+      if(my !== seq) return;
+      const rental = priceTouched ? Math.round(days*p*100)/100 : r.rental;
+      q('nb_total').innerHTML = `${plural(days,'dia','dias')} · aluguer MT ${money(rental)}${!priceTouched && r.season_note ? ` <small>(${esc(r.season_note)})</small>` : ''}`
+        + (r.driver_fee ? ` + motorista MT ${money(r.driver_fee)}` : '') + (r.extras_total ? ` + extras MT ${money(r.extras_total)}` : '')
+        + ` · <b>Total MT ${money(rental + r.driver_fee + r.extras_total)}</b> <span class="sub" style="display:inline;">(+ caução)</span>`; }
+    catch(err){ if(my===seq) q('nb_total').textContent = err.message; } };
+  ['nb_start','nb_end'].forEach(id=> q(id).addEventListener('input', calc));
+  q('nb_price').addEventListener('input', ()=>{ priceTouched = true; calc(); });
+  q('nb_driver').addEventListener('change', calc);
+  b.querySelectorAll('#nb_extras input, #nb_extras select, #nb_ins input').forEach(x=> x.addEventListener('change', calc));
   q('nb_vehicle').onchange = syncVehicle; syncVehicle();
   let timer = null;
   q('nb_search').addEventListener('input', ()=>{ clearTimeout(timer); const term = q('nb_search').value.trim();
@@ -4565,14 +4794,16 @@ window.openNewBooking = async ()=>{
     if(!picked) checks.push([q('nb_name').value.trim().length>=3 ? null : 'Indique o nome do cliente.', 'nb_name'], [q('nb_phone').value.trim() ? null : 'Indique o telefone do cliente.', 'nb_phone']);
     if(firstError(checks, errBox, b)) return;
     const body = {vehicle_id:+q('nb_vehicle').value, source:q('nb_source').value, start_date:q('nb_start').value, end_date:q('nb_end').value,
-      pickup_time:q('nb_ptime').value, return_time:q('nb_rtime').value, price_per_day:q('nb_price').value, deposit_amount:q('nb_deposit').value,
-      with_driver: q('nb_driver').checked ? 1 : 0, notes:q('nb_notes').value, business_client_id: q('nb_bc') ? q('nb_bc').value : ''};
+      pickup_time:q('nb_ptime').value, return_time:q('nb_rtime').value, price_per_day: priceTouched ? q('nb_price').value : '', deposit_amount:q('nb_deposit').value,
+      with_driver: q('nb_driver').checked ? 1 : 0, notes:q('nb_notes').value, business_client_id: q('nb_bc') ? q('nb_bc').value : '',
+      extras: nbChosen(), insurance_id: nbInsurance()};
     if(picked) body.customer_id = picked;
     else body.customer = {name:q('nb_name').value.trim(), phone:phoneMZ(q('nb_phone').value), email:q('nb_email').value.trim(), license_number:q('nb_license').value.trim()};
     q('nb_save').disabled = true;
     try{ await api('/api/owner/bookings', {method:'POST', body:JSON.stringify(body)}); b.remove(); toast('Reserva criada e confirmada.'); setView(state.view === 'dashboard' ? 'dashboard' : 'bookings'); }
     catch(err){ showFormError(errBox, err, {vehicle_id:'nb_vehicle', start_date:'nb_start', end_date:'nb_end', source:'nb_source', pickup_time:'nb_ptime', return_time:'nb_rtime',
-      customer_name:'nb_name', customer_phone:'nb_phone', customer_email:'nb_email', customer_license:'nb_license', price_per_day:'nb_price', deposit_amount:'nb_deposit', customer_id:'nb_search', business_client_id:'nb_bc'}, b); }
+      customer_name:'nb_name', customer_phone:'nb_phone', customer_email:'nb_email', customer_license:'nb_license', price_per_day:'nb_price', deposit_amount:'nb_deposit', customer_id:'nb_search', business_client_id:'nb_bc',
+      extras:'nb_extras', insurance_id:'nb_ins'}, b); }
     finally{ q('nb_save').disabled = false; }
   };
 };
@@ -4672,7 +4903,7 @@ RENDERERS.bookings = async (el)=>{
   ${rows.map(b=>`<tr><td>${!isAdmin && can('bookings.manage') ? `<a href="#" class="cust-link" onclick="openClientFile(${b.user_id}); return false;">${esc(b.customer_name)}</a>` : esc(b.customer_name)}${b.customer_blacklisted?' <span class="badge danger">Lista negra</span>':''}${b.customer_vip?' <span class="badge ok">Frequente</span>':''}${b.business_name?` <span class="badge neutral">${esc(b.business_name)}</span>`:''}${b.source && b.source!=='online' ? ` <span class="badge neutral" title="Origem da reserva">${esc(SOURCE_LABEL[b.source]||b.source)}</span>` : ''}${!b.customer_phone && b.status==='pendente' && !isAdmin ? `<br><span class="sub" style="margin:0; font-size:11.5px;">Contacto visível depois de confirmar</span>` : ''}${b.customer_phone?`<br><span class="nowrap" style="color:var(--text-soft);font-size:12px;">${esc(b.customer_phone)}</span>`:''}</td><td>${esc(b.vehicle_name)}<br><span class="nowrap" style="color:var(--text-soft);font-size:12px;">${esc(b.plate)}</span></td>
   <td>${fmtPeriod(b.start_date, b.end_date)}${timeRange(b)}${b.delivery_requested?`<br><span class="badge warn" style="margin-top:4px;">${IC.truck}Entregar em: ${esc(b.delivery_address)}</span>`:''}${b.coupon_code?`<br><span class="badge ok" style="margin-top:4px;">Cupão ${esc(b.coupon_code)}</span>`:''}</td>
   <td>${b.with_driver? `Com motorista${b.driver_fee_amount>0?` <span style="color:var(--text-soft);font-size:12px;">(+MT ${money(b.driver_fee_amount)})</span>`:''}${driverCell(b)}` : `Sem motorista${b.driver_license_number?`<br><span class="mono" style="color:var(--text-soft);font-size:12px;">Carta: ${esc(b.driver_license_number)}</span>`:''}`}</td>
-  <td class="nowrap"><b>MT ${money(b.total_price-b.discount_amount+b.delivery_fee+(b.driver_fee_amount||0))}</b><br><span style="font-size:11.5px;color:var(--text-soft);">+ caução MT ${money(b.deposit_amount)}</span></td>
+  <td class="nowrap"><b>MT ${money(b.total_price-b.discount_amount+b.delivery_fee+(b.driver_fee_amount||0)+(b.extras_amount||0))}</b><br><span style="font-size:11.5px;color:var(--text-soft);">+ caução MT ${money(b.deposit_amount)}</span>${b.extras_amount>0?`<br><span style="font-size:11.5px;color:var(--text-soft);">inclui extras MT ${money(b.extras_amount)}</span>`:''}${b.season_note?`<br><span class="badge warn" style="margin-top:3px;" title="${esc(b.season_note)}">Época</span>`:''}${b.cancellation_fee>0?`<br><span class="badge danger" style="margin-top:3px;">Taxa canc. MT ${money(b.cancellation_fee)}</span>`:''}</td>
   <td>${badge(b.status)}${b.invoice_id ? `<br><span class="badge ${b.invoice_status==='paga'?'ok':'neutral'}" style="margin-top:4px;">${b.invoice_status==='paga'?'Fatura paga':'Faturada'}</span>` : (b.invoice_requested_at && !isAdmin ? '<br><span class="badge warn" style="margin-top:4px;">Cliente pediu fatura</span>' : '')}${b.payment_in_review?'<br><span class="badge warn" style="margin-top:4px;">Pagamento em verificação</span>':''}${b.status==='pendente' && (b.owner_decision==='aguarda' || !billingOn())?'<br><span class="badge warn" style="margin-top:4px;">Aguarda a sua confirmação</span>':''}${billingOn() && b.status==='pendente' && b.owner_decision==='aceite'?'<br><span class="badge ok" style="margin-top:4px;">Aceite — aguarda pagamento</span>':''}${b.trip_started_at?`<br><span style="font-size:11px;color:var(--text-soft);">Iniciada ${esc(fmtDateTime(b.trip_started_at))}</span>`:''}${b.trip_ended_at?`<br><span style="font-size:11px;color:var(--text-soft);">Concluída ${esc(fmtDateTime(b.trip_ended_at))}</span>`:''}</td>
   <td class="row-actions">
     ${manage && b.status==='pendente' && (b.owner_decision==='aguarda' || !billingOn()) ? `<button class="btn-mini solid-ok" onclick="decideBooking(${b.id}, 'aceite')">${IC.check}${billingOn() ? 'Aceitar' : 'Confirmar'}</button>

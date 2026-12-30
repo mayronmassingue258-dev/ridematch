@@ -1,5 +1,20 @@
 # Changelog
 
+## Fase F — Tarifas e regras do aluguer (Dezembro 2026)
+
+- **Novo ecrã "Tarifas"** (menu "Mais" do Dono): **épocas** (ex: +20 % no fim de ano, −10 % em fevereiro — para toda
+  a frota ou um carro; o preço muda por noite dentro das datas), **extras** (cadeira de bebé, GPS, condutor adicional…,
+  por dia ou por reserva, com quantidade) e **seguros** opcionais com **franquia**. Ligar e desligar sem apagar.
+- **Regras do condutor e cancelamento:** idade mínima, anos de carta, horas de cancelamento grátis e a percentagem a
+  pagar depois disso. O cliente vê as regras escritas tal como vão para o contrato.
+- **Cliente:** a ficha do carro mostra extras, seguros, épocas e regras; no pedido escolhe extras e seguro e a
+  estimativa é feita pelo servidor (a mesma conta da reserva, com a época). Sem motorista, indica a data de nascimento
+  e da carta quando a frota o exige — fica guardado no perfil. Antes de cancelar vê se paga alguma coisa.
+- **Balcão:** extras e seguro na nova reserva; a época aplica-se sozinha e um preço escrito à mão vale tal e qual.
+- **Contrato e fatura:** o contrato ganha as "Condições da frota" (época, extras, seguro com franquia, regras); a
+  fatura tem uma linha por extra e seguro. Extras somados no total devido, relatórios, rentabilidade, CSV e PDF.
+- Mudar um preço ou desligar um extra não mexe nas reservas já feitas. Outra frota não vê nem altera nada disto (testado).
+
 ## Revisão geral — só fica o que funciona (Dezembro 2026)
 
 - Robô de verificação: todos os ecrãs de cada perfil (cliente, Dono, gestor de frota, operador de reservas, motorista,

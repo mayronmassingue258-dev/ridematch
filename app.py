@@ -62,6 +62,7 @@ from services import invoices as inv_svc
 from services import fleet_care as care_svc
 from services import customers as care_cust
 from services import tariffs
+from services import finance as fin
 from services.nl_parser import FIELD_LABELS as NL_FIELD_LABELS, interpret as nl_interpret
 from services.gps import (clean_position as gps_clean_position, geofence_transitions as gps_geofence_transitions,
                           parse_osmand as gps_parse_osmand,
@@ -833,7 +834,7 @@ CREATE TABLE IF NOT EXISTS fines (
     vehicle_id INTEGER NOT NULL REFERENCES vehicles(id),
     reason TEXT NOT NULL,
     amount REAL NOT NULL,
-    status TEXT NOT NULL DEFAULT 'pendente' CHECK(status IN ('pendente','paga','contestada')),
+    status TEXT NOT NULL DEFAULT 'pendente' CHECK(status IN ('pendente','paga','contestada','anulada')),
     location TEXT,
     issued_by INTEGER REFERENCES users(id),
     created_at TEXT NOT NULL DEFAULT (datetime('now'))
@@ -1424,6 +1425,7 @@ CREATE TABLE IF NOT EXISTS rental_policies (
     cancel_free_hours INTEGER NOT NULL DEFAULT 0,
     cancel_fee_pct REAL NOT NULL DEFAULT 0,
     cancel_note TEXT,
+    no_show_fee_pct REAL NOT NULL DEFAULT 0,
     updated_by INTEGER REFERENCES users(id),
     updated_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
@@ -1665,6 +1667,15 @@ def migrate_db_postgres():
     db = _raw_connect()
     column_migrations = [
         ("bookings", "business_client_id", "INTEGER"),     # Fase E: reserva de uma empresa cliente (B2B)
+        # Fase G: multas ligadas ao contrato (tipo, data da infração, prazo, pagamento, contestação e decisão)
+        ("fines", "kind", "TEXT"), ("fines", "occurred_at", "TEXT"), ("fines", "reference", "TEXT"),
+        ("fines", "due_date", "TEXT"), ("fines", "paid_at", "TEXT"), ("fines", "paid_method", "TEXT"),
+        ("fines", "paid_by", "INTEGER"), ("fines", "contest_reason", "TEXT"), ("fines", "contested_at", "TEXT"),
+        ("fines", "resolution_note", "TEXT"), ("fines", "resolved_at", "TEXT"), ("fines", "resolved_by", "INTEGER"),
+        # Fase G: taxa de cancelamento/falta e valor em falta na devolução — recebido, perdoado ou por receber
+        ("bookings", "fee_kind", "TEXT"), ("bookings", "fee_status", "TEXT"), ("bookings", "fee_settled_at", "TEXT"),
+        ("bookings", "fee_method", "TEXT"), ("bookings", "balance_status", "TEXT"),
+        ("bookings", "balance_settled_at", "TEXT"), ("bookings", "balance_method", "TEXT"),
         ("bookings", "extras_amount", "REAL NOT NULL DEFAULT 0"),   # Fase F: extras e seguro escolhidos
         ("bookings", "season_note", "TEXT"),               # Fase F: épocas aplicadas ao preço (ex: "Época alta +20% (3 dias)")
         ("bookings", "cancellation_fee", "REAL NOT NULL DEFAULT 0"),  # Fase F: taxa pela política de cancelamento
@@ -1871,6 +1882,10 @@ def migrate_db_postgres():
         "CREATE INDEX IF NOT EXISTS idx_documents_status ON documents(status)",
         "CREATE INDEX IF NOT EXISTS idx_appeals_status ON appeals(status, kind)",
         "CREATE INDEX IF NOT EXISTS idx_customer_reviews_customer ON customer_reviews(customer_id)",
+        "ALTER TABLE rental_policies ADD COLUMN IF NOT EXISTS no_show_fee_pct REAL NOT NULL DEFAULT 0",   # Fase G
+        "ALTER TABLE fines DROP CONSTRAINT IF EXISTS fines_status_check",
+        "ALTER TABLE fines ADD CONSTRAINT fines_status_check CHECK (status IN ('pendente','paga','contestada','anulada'))",
+        "CREATE INDEX IF NOT EXISTS idx_fines_vehicle ON fines(vehicle_id, status)",
         "ALTER TABLE bookings DROP CONSTRAINT IF EXISTS bookings_status_check",
         "ALTER TABLE bookings ADD CONSTRAINT bookings_status_check CHECK (status IN "
         "('pendente','confirmada','em_curso','concluida','cancelada','no_show'))",
@@ -2305,7 +2320,8 @@ ENDPOINT_PERMISSIONS = {
     "list_vehicle_blocks": "vehicles.view", "create_vehicle_block": "vehicles.manage",
     "delete_vehicle_block": "vehicles.manage",
     "list_expenses": "finance.reports", "create_expense": "finance.reports", "delete_expense": "finance.reports",
-    "owner_profitability": "finance.reports", "report_bookings_csv": "finance.reports",
+    "owner_profitability": "finance.reports", "owner_finance": "finance.reports", "report_channels_csv": "finance.reports",
+    "booking_no_show_preview": "bookings.manage", "settle_booking_charge": "bookings.manage", "settle_fine": "fines", "report_bookings_csv": "finance.reports",
     "report_profitability_csv": "finance.reports",
     "owner_dashboard": "dashboard", "admin_stats": "dashboard", "occupancy_calendar": "calendar",
     "owner_profile_get": "company_profile", "owner_profile_update": "company_profile",
@@ -2440,6 +2456,11 @@ def _validation_error(e):
 
 @app.errorhandler(tariffs.TariffError)
 def _tariff_error(e):
+    return jsonify({"error": str(e), "field": e.field}), 400
+
+
+@app.errorhandler(fin.FinanceError)
+def _finance_error(e):
     return jsonify({"error": str(e), "field": e.field}), 400
 
 
@@ -4351,7 +4372,7 @@ def cancel_booking(bid):
         fee, _pol = _cancel_fee_for(db, booking)
     paid = _cancel_booking_effects(db, booking, user, reason)
     if fee:
-        db.execute("UPDATE bookings SET cancellation_fee=? WHERE id=?", (fee, bid))
+        db.execute("UPDATE bookings SET cancellation_fee=?, fee_kind='cancelamento', fee_status='pendente' WHERE id=?", (fee, bid))
         booking_event(db, bid, "taxa_cancelamento", f"MT {fee:.2f} pela política de cancelamento da frota")
         db.commit()
     if user["role"] != "cliente" and data.get("refund_amount") not in (None, ""):
@@ -4748,9 +4769,10 @@ def list_fines():
     if user["role"] == "cliente":
         rows = db.execute(
             """SELECT f.*, v.name AS vehicle_name, v.plate FROM fines f
-               JOIN vehicles v ON v.id=f.vehicle_id WHERE f.user_id=? ORDER BY f.id DESC""",
+               JOIN vehicles v ON v.id=f.vehicle_id WHERE f.user_id=? AND f.status <> 'anulada' ORDER BY f.id DESC""",
             (user["id"],),
         ).fetchall()
+        return jsonify([_fine_out(db, r) for r in rows])
     else:
         owner_filter = "WHERE v.owner_id=?" if user["role"] == "operador" else ""
         rows = db.execute(
@@ -4759,7 +4781,22 @@ def list_fines():
                JOIN users u ON u.id=f.user_id {owner_filter} ORDER BY f.id DESC""",
             (fleet_owner_id(),) if user["role"] == "operador" else (),
         ).fetchall()
-    return jsonify([row_to_dict(r) for r in rows])
+    return jsonify([_fine_out(db, r) for r in rows])
+
+
+def _fine_out(db, f):
+    """Multa com o contrato a que pertence (nº, período) e o prazo — o que a liga ao aluguer."""
+    out = row_to_dict(f)
+    out["kind_label"] = fin.FINE_KINDS.get(f["kind"] or "outro", fin.FINE_KINDS["outro"])["label"]
+    out["paid_method_label"] = fin.PAY_METHODS.get(f["paid_method"]) if f["paid_method"] else None
+    out["overdue"] = f["status"] == "pendente" and fin.overdue(f["due_date"], _local_now().date())
+    if f["booking_id"]:
+        b = db.execute("SELECT start_date, end_date, pickup_time, return_time, contract_accepted_at FROM bookings WHERE id=?",
+                       (f["booking_id"],)).fetchone()
+        if b:
+            out.update({"contract_number": f"RM-{f['booking_id']:06d}", "booking_start": str(b["start_date"])[:10],
+                        "booking_end": str(b["end_date"])[:10], "contract_signed": bool(b["contract_accepted_at"])})
+    return out
 
 
 @app.post("/api/fines")
@@ -4784,23 +4821,32 @@ def create_fine():
     if g.current_user["role"] != "admin" and booking["vehicle_owner_id"] != fleet_owner_id():
         return jsonify({"error": "Só pode multar reservas dos veículos da sua frota."}), 403
     if booking["status"] not in ("confirmada", "em_curso", "concluida"):
-        return jsonify({"error": "Só é possível registar multas em reservas pagas."}), 409
+        return jsonify({"error": "Só é possível registar multas em reservas confirmadas, em curso ou concluídas."}), 409
+    # Fase G: a multa fica ligada ao contrato — tipo, data da infração dentro do aluguer, prazo e nº do auto
+    kind, occurred, due = fin.check_fine(data.get("kind") or "outro", data.get("occurred_at"), booking["start_date"],
+                                         booking["end_date"], _local_now().date(), data.get("due_date"))
+    reference = clean_text(data.get("reference"), 60) or None
     data["user_id"], data["vehicle_id"], data["amount"], data["reason"] = booking["user_id"], booking["vehicle_id"], amount, reason
     cur = db.execute(
-        """INSERT INTO fines (booking_id,user_id,vehicle_id,reason,amount,location,issued_by)
-           VALUES (?,?,?,?,?,?,?)""",
+        """INSERT INTO fines (booking_id,user_id,vehicle_id,reason,amount,location,issued_by,kind,occurred_at,due_date,reference)
+           VALUES (?,?,?,?,?,?,?,?,?,?,?)""",
         (booking["id"], booking["user_id"], booking["vehicle_id"], reason,
-         amount, (data.get("location") or "").strip()[:200] or None, g.current_user["id"]),
+         amount, (data.get("location") or "").strip()[:200] or None, g.current_user["id"], kind, occurred, due, reference),
     )
+    booking_event(db, booking["id"], "multa", f"{fin.FINE_KINDS[kind]['label']}: MT {amount:.2f} — {reason}")
     db.commit()
     log_action(g.current_user["id"], "multa_emitida", f"utilizador id={data['user_id']} valor={data['amount']}")
     notify(data["user_id"], "Nova multa registada",
-           f"Foi-lhe atribuída uma multa de MT {data['amount']:.0f} — {data['reason']}.", "alerta")
+           f"Contrato RM-{booking['id']:06d}: multa de MT {data['amount']:.0f} — {data['reason']}. "
+           f"Prazo: {datetime.date.fromisoformat(due).strftime('%d/%m/%Y')}. Pode contestar em 'Multas'.", "alerta")
     cliente = db.execute("SELECT name, email FROM users WHERE id=?", (data["user_id"],)).fetchone()
     if cliente:
         send_email(cliente["email"], "Nova multa registada — RideMatch",
                    f"Olá {cliente['name']},\n\nFoi registada uma multa de MT {data['amount']:.0f} associada ao motivo: "
-                   f"{data['reason']}.\nPode consultar e pagar esta multa na plataforma, em 'Minhas multas'.\n\n— Equipa RideMatch")
+                   f"{data['reason']} (contrato RM-{booking['id']:06d}).\nPrazo de pagamento: {datetime.date.fromisoformat(due).strftime('%d/%m/%Y')}.\n"
+                   + ("Pode consultar e pagar esta multa na plataforma, em 'Multas'." if billing_active()
+                      else "O pagamento é feito diretamente ao Dono do carro. Se não concordar, pode contestar na plataforma, em 'Multas'.")
+                   + "\n\n— Equipa RideMatch")
     return jsonify({"id": cur.lastrowid}), 201
 
 
@@ -4817,9 +4863,24 @@ def update_fine_status(fid):
         return jsonify({"error": "Multa não encontrada."}), 404
     user = g.current_user
     if user["role"] == "cliente":
-        # o cliente só pode contestar; "paga" só através de um pagamento confirmado
+        # o cliente só pode contestar (com motivo); "paga" só através de um pagamento confirmado
         if fine["user_id"] != user["id"] or status != "contestada":
             return jsonify({"error": "Sem permissão para esta alteração."}), 403
+        if fine["status"] != "pendente":
+            return jsonify({"error": "Só se contesta uma multa por pagar."}), 409
+        motive = clean_text(data.get("reason"), 500)
+        if len(motive) < 10:
+            raise ValidationError("Explique porque contesta a multa (ex: nesse dia o carro estava parado no hotel).", "reason")
+        db.execute("UPDATE fines SET status='contestada', contest_reason=?, contested_at=? WHERE id=?",
+                   (motive, _local_now().strftime("%Y-%m-%d %H:%M:%S"), fid))
+        if fine["booking_id"]:
+            booking_event(db, fine["booking_id"], "multa_contestada", motive)
+        db.commit()
+        log_action(user["id"], "multa_contestada", f"id={fid}")
+        owner = db.execute("SELECT owner_id FROM vehicles WHERE id=?", (fine["vehicle_id"],)).fetchone()
+        if owner:
+            notify_team(owner["owner_id"], "Multa contestada", f"O cliente contestou a multa #{fid}: {motive}", "alerta", roles=("admin_empresa", "gestor_frota"))
+        return jsonify({"ok": True, "status": "contestada"})
     elif user["role"] == "operador":
         vehicle = db.execute("SELECT owner_id FROM vehicles WHERE id=?", (fine["vehicle_id"],)).fetchone()
         if not vehicle or vehicle["owner_id"] != fleet_owner_id():
@@ -4828,6 +4889,56 @@ def update_fine_status(fid):
     db.commit()
     log_action(user["id"], "multa_atualizada", f"id={fid} -> {status}")
     return jsonify({"ok": True, "status": status})
+
+
+@app.post("/api/fines/<int:fid>/settle")
+@require_roles("admin", "operador")
+def settle_fine(fid):
+    """O Dono regista o pagamento (com o meio), anula a multa ou mantém-na depois de uma contestação (respondendo)."""
+    db = get_db()
+    fine = db.execute("SELECT f.*, v.owner_id FROM fines f JOIN vehicles v ON v.id=f.vehicle_id WHERE f.id=?", (fid,)).fetchone()
+    if not fine or (g.current_user["role"] != "admin" and fine["owner_id"] != fleet_owner_id()):
+        return jsonify({"error": "Multa não encontrada."}), 404
+    data = request.get_json(force=True, silent=True) or {}
+    action = data.get("action")
+    note = clean_text(data.get("note"), 500) or None
+    now = _local_now().strftime("%Y-%m-%d %H:%M:%S")
+    if fine["status"] in ("paga", "anulada"):
+        return jsonify({"error": "Esta multa já está fechada."}), 409
+    if action == "paga":
+        method = data.get("method")
+        if method not in fin.PAY_METHODS:
+            raise ValidationError("Escolha como foi paga.", "method")
+        if method == "caucao":
+            b = db.execute("SELECT deposit_amount, deposit_received FROM bookings WHERE id=?", (fine["booking_id"],)).fetchone()
+            dep = float((b["deposit_received"] if b and b["deposit_received"] is not None else (b["deposit_amount"] if b else 0)) or 0)
+            if fine["amount"] > dep:
+                raise ValidationError(f"A caução desta reserva (MT {dep:,.2f}) não chega para a multa.".replace(",", " "), "method")
+        db.execute("UPDATE fines SET status='paga', paid_at=?, paid_method=?, paid_by=?, resolution_note=COALESCE(?, resolution_note) "
+                   "WHERE id=?", (now, method, g.current_user["id"], note, fid))
+        msg = f"A multa #{fid} (MT {fine['amount']:,.2f}) ficou registada como paga ({fin.PAY_METHODS[method]}).".replace(",", " ")
+    elif action == "anulada":
+        if not note or len(note) < 5:
+            raise ValidationError("Escreva porque anula a multa (o cliente vê).", "note")
+        db.execute("UPDATE fines SET status='anulada', resolution_note=?, resolved_at=?, resolved_by=? WHERE id=?",
+                   (note, now, g.current_user["id"], fid))
+        msg = f"A multa #{fid} foi anulada: {note}"
+    elif action == "manter":
+        if fine["status"] != "contestada":
+            return jsonify({"error": "Só se responde a uma multa contestada."}), 409
+        if not note or len(note) < 10:
+            raise ValidationError("Responda ao cliente: porque a multa se mantém (ex: auto n.º 123, câmara da EN4).", "note")
+        db.execute("UPDATE fines SET status='pendente', resolution_note=?, resolved_at=?, resolved_by=? WHERE id=?",
+                   (note, now, g.current_user["id"], fid))
+        msg = f"A sua contestação da multa #{fid} foi analisada e a multa mantém-se: {note}"
+    else:
+        raise ValidationError("Ação inválida.", "action")
+    if fine["booking_id"]:
+        booking_event(db, fine["booking_id"], "multa_" + action, msg)
+    db.commit()
+    log_action(g.current_user["id"], "multa_" + action, f"id={fid}")
+    notify(fine["user_id"], "Multa atualizada", msg, "info")
+    return jsonify({"ok": True})
 
 
 # ---------------------------------------------------------------------------
@@ -6588,12 +6699,12 @@ def save_rental_policy():
     d = tariffs.clean_policy(request.get_json(force=True, silent=True) or {})
     now = _local_now().strftime("%Y-%m-%d %H:%M:%S")
     db.execute("INSERT INTO rental_policies (owner_id, min_age, min_license_years, cancel_free_hours, cancel_fee_pct, cancel_note, "
-               "updated_by, updated_at) VALUES (?,?,?,?,?,?,?,?) ON CONFLICT (owner_id) DO UPDATE SET min_age=EXCLUDED.min_age, "
-               "min_license_years=EXCLUDED.min_license_years, cancel_free_hours=EXCLUDED.cancel_free_hours, "
-               "cancel_fee_pct=EXCLUDED.cancel_fee_pct, cancel_note=EXCLUDED.cancel_note, updated_by=EXCLUDED.updated_by, "
-               "updated_at=EXCLUDED.updated_at",
+               "no_show_fee_pct, updated_by, updated_at) VALUES (?,?,?,?,?,?,?,?,?) ON CONFLICT (owner_id) DO UPDATE SET "
+               "min_age=EXCLUDED.min_age, min_license_years=EXCLUDED.min_license_years, cancel_free_hours=EXCLUDED.cancel_free_hours, "
+               "cancel_fee_pct=EXCLUDED.cancel_fee_pct, cancel_note=EXCLUDED.cancel_note, no_show_fee_pct=EXCLUDED.no_show_fee_pct, "
+               "updated_by=EXCLUDED.updated_by, updated_at=EXCLUDED.updated_at",
                (oid, d["min_age"], d["min_license_years"], d["cancel_free_hours"], d["cancel_fee_pct"], d["cancel_note"],
-                g.current_user["id"], now))
+                d["no_show_fee_pct"], g.current_user["id"], now))
     db.commit()
     log_action(g.current_user["id"], "politica_aluguer", json.dumps(d, ensure_ascii=False)[:300])
     return jsonify({"ok": True, "policy": d, "policy_text": tariffs.policy_text(d)})
@@ -6971,6 +7082,83 @@ def _fleet_profitability(db, p_from, p_to, vehicle_id=None):
                    "category": v["category"], "status": v["status"]})
         out.append(st)
     return out, fleet_totals(out)
+
+
+
+# ---------------------------------------------------------------------------
+# Fase G — Finanças da frota: vendas por canal, faltas e tudo o que está por receber
+# ---------------------------------------------------------------------------
+
+def _finance_data(db, p_from, p_to):
+    oid = fleet_owner_id()
+    rows = [row_to_dict(r) for r in db.execute(
+        "SELECT b.id, b.source, b.status, b.start_date, b.end_date, b.total_price, b.discount_amount, b.driver_fee_amount, "
+        "b.extras_amount, b.cancellation_fee, b.fee_status FROM bookings b JOIN vehicles v ON v.id=b.vehicle_id "
+        "WHERE v.owner_id=? AND b.start_date >= ? AND b.start_date <= ? AND b.status <> 'pendente'",
+        (oid, p_from.isoformat(), p_to.isoformat())).fetchall()]
+    channels, totals = fin.channel_report(rows)
+    today = _local_now().date()
+    q = lambda sql, args: [row_to_dict(r) for r in db.execute(sql, args).fetchall()]
+    fines = [_fine_out(db, r) for r in db.execute(
+        "SELECT f.*, v.name AS vehicle_name, v.plate, u.name AS customer_name FROM fines f JOIN vehicles v ON v.id=f.vehicle_id "
+        "JOIN users u ON u.id=f.user_id WHERE v.owner_id=? AND f.status IN ('pendente','contestada') ORDER BY f.due_date, f.id",
+        (oid,)).fetchall()]
+    fees = q("SELECT b.id, b.cancellation_fee AS amount, b.fee_kind, b.status, b.start_date, u.name AS customer_name, "
+             "v.name AS vehicle_name, v.plate FROM bookings b JOIN vehicles v ON v.id=b.vehicle_id JOIN users u ON u.id=b.user_id "
+             "WHERE v.owner_id=? AND b.cancellation_fee > 0 AND b.fee_status='pendente' ORDER BY b.start_date", (oid,))
+    balances = q("SELECT b.id, b.balance_due AS amount, b.end_date, u.name AS customer_name, v.name AS vehicle_name, v.plate "
+                 "FROM bookings b JOIN vehicles v ON v.id=b.vehicle_id JOIN users u ON u.id=b.user_id "
+                 "WHERE v.owner_id=? AND b.balance_due > 0 AND b.balance_status='pendente' ORDER BY b.end_date", (oid,))
+    invoices = q("SELECT id, number, customer_name, total AS amount, due_date, status, booking_id FROM invoices "
+                 "WHERE issuer_id=? AND status IN ('emitida','pagamento_declarado') ORDER BY due_date, id", (oid,))
+    for x in invoices:
+        x["overdue"] = fin.overdue(x["due_date"], today)
+    no_shows = q("SELECT b.id, b.start_date, b.cancellation_fee AS fee, b.fee_status, b.source, u.name AS customer_name, "
+                 "v.name AS vehicle_name FROM bookings b JOIN vehicles v ON v.id=b.vehicle_id JOIN users u ON u.id=b.user_id "
+                 "WHERE v.owner_id=? AND b.status='no_show' AND b.start_date >= ? AND b.start_date <= ? ORDER BY b.start_date DESC",
+                 (oid, p_from.isoformat(), p_to.isoformat()))
+    collected = db.execute(
+        "SELECT COALESCE(SUM(f.amount),0) s FROM fines f JOIN vehicles v ON v.id=f.vehicle_id WHERE v.owner_id=? "
+        "AND f.status='paga' AND f.paid_at >= ? AND f.paid_at < ?",
+        (oid, p_from.isoformat(), (p_to + datetime.timedelta(days=1)).isoformat())).fetchone()["s"]
+    fees_collected = db.execute(
+        "SELECT COALESCE(SUM(b.cancellation_fee),0) s FROM bookings b JOIN vehicles v ON v.id=b.vehicle_id WHERE v.owner_id=? "
+        "AND b.fee_status='paga' AND b.fee_settled_at >= ? AND b.fee_settled_at < ?",
+        (oid, p_from.isoformat(), (p_to + datetime.timedelta(days=1)).isoformat())).fetchone()["s"]
+    receivable = {
+        "fines": fines, "fees": fees, "balances": balances, "invoices": invoices,
+        "total": round(sum(float(x["amount"]) for x in fines) + sum(float(x["amount"]) for x in fees)
+                       + sum(float(x["amount"]) for x in balances) + sum(float(x["amount"]) for x in invoices), 2),
+        "overdue": round(sum(float(x["amount"]) for x in fines if x["overdue"])
+                         + sum(float(x["amount"]) for x in invoices if x["overdue"]), 2),
+    }
+    totals.update({"fines_collected": round(float(collected or 0), 2), "fees_collected": round(float(fees_collected or 0), 2)})
+    return {"from": p_from.isoformat(), "to": p_to.isoformat(), "channels": channels, "totals": totals,
+            "receivable": receivable, "no_shows": no_shows, "pay_methods": fin.PAY_METHODS, "fine_kinds":
+            {k: v["label"] for k, v in fin.FINE_KINDS.items()}, "fine_kinds_in_period":
+            [k for k, v in fin.FINE_KINDS.items() if v["no_periodo"]], "billing_active": billing_active()}
+
+
+@app.get("/api/owner/finance")
+@require_roles("operador")
+def owner_finance():
+    p_from, p_to = parse_period()
+    return jsonify(_finance_data(get_db(), p_from, p_to))
+
+
+@app.get("/api/owner/reports/channels.csv")
+@require_roles("operador")
+def report_channels_csv():
+    p_from, p_to = parse_period()
+    d = _finance_data(get_db(), p_from, p_to)
+    rows = [[r["label"], r["requests"], r["bookings"], r["days"], r["value"], r["avg"], r["share"], r["cancelled"],
+             r["no_shows"], r["fees"]] for r in d["channels"]]
+    t = d["totals"]
+    rows.append(["Total", t["requests"], t["bookings"], t["days"], t["value"], t["avg"], 100 if t["value"] else 0,
+                 t["cancelled"], t["no_shows"], t["fees"]])
+    return _csv_response(f"vendas-por-canal-{d['from']}-a-{d['to']}.csv",
+                        ["Canal", "Pedidos", "Reservas", "Dias", "Valor (MT)", "Valor médio (MT)", "% do valor",
+                         "Cancelamentos", "Faltas", "Taxas (MT)"], rows)
 
 
 @app.get("/api/owner/profitability")
@@ -7584,16 +7772,79 @@ def booking_no_show(bid):
         return jsonify({"error": "Só uma reserva confirmada (ainda não levantada) pode ser marcada como no-show."}), 409
     if datetime.date.fromisoformat(str(booking["start_date"])[:10]) > _local_now().date():
         return jsonify({"error": "Só pode marcar no-show a partir do dia do levantamento."}), 409
-    note = clean_text((request.get_json(force=True, silent=True) or {}).get("note"), 300) or None
+    body = request.get_json(force=True, silent=True) or {}
+    note = clean_text(body.get("note"), 300) or None
+    # Fase G: taxa de falta pela política da frota (a equipa pode não a cobrar)
+    fee = _no_show_fee_for(db, booking) if body.get("charge_fee", True) not in (False, 0, "0", "false") else 0.0
     db.execute("UPDATE bookings SET status='no_show', no_show_at=?, cancelled_by='dono', cancelled_from='confirmada', "
-               "cancel_reason=? WHERE id=? AND status='confirmada'",
-               (datetime.datetime.utcnow().strftime("%Y-%m-%d %H:%M:%S"), note or "Cliente não compareceu", bid))
-    booking_event(db, bid, "no_show", note or "")
+               "cancel_reason=?, cancellation_fee=?, fee_kind=?, fee_status=? WHERE id=? AND status='confirmada'",
+               (datetime.datetime.utcnow().strftime("%Y-%m-%d %H:%M:%S"), note or "Cliente não compareceu", fee,
+                "falta" if fee else None, "pendente" if fee else None, bid))
+    booking_event(db, bid, "no_show", (note or "") + (f" · taxa de falta MT {fee:.2f}" if fee else ""))
     db.commit()
-    log_action(g.current_user["id"], "reserva_no_show", f"reserva id={bid}")
+    log_action(g.current_user["id"], "reserva_no_show", f"reserva id={bid} taxa={fee}")
     notify(booking["user_id"], "Reserva fechada: não compareceu",
-           f"A reserva #{bid} ({booking['vehicle_name']}) foi fechada porque o levantamento não foi feito.", "alerta")
-    return jsonify({"ok": True, "status": "no_show"})
+           f"A reserva #{bid} ({booking['vehicle_name']}) foi fechada porque o levantamento não foi feito."
+           + (f" Pela política da frota, há uma taxa de falta de MT {fee:,.2f} a pagar ao Dono.".replace(",", " ") if fee else ""),
+           "alerta")
+    return jsonify({"ok": True, "status": "no_show", "fee": fee})
+
+
+def _no_show_fee_for(db, booking):
+    pol = db.execute("SELECT no_show_fee_pct FROM rental_policies WHERE owner_id=(SELECT owner_id FROM vehicles WHERE id=?)",
+                     (booking["vehicle_id"],)).fetchone()
+    base = float(booking["total_price"] or 0) - float(booking["discount_amount"] or 0) \
+        + float(booking["driver_fee_amount"] or 0) + _extras_of(booking)
+    return fin.no_show_fee(row_to_dict(pol) if pol else None, base)
+
+
+@app.get("/api/bookings/<int:bid>/no-show-preview")
+@require_roles("admin", "operador")
+def booking_no_show_preview(bid):
+    db = get_db()
+    booking, err = _manage_booking(db, bid)
+    if err:
+        return err
+    pol = db.execute("SELECT no_show_fee_pct FROM rental_policies WHERE owner_id=(SELECT owner_id FROM vehicles WHERE id=?)",
+                     (booking["vehicle_id"],)).fetchone()
+    return jsonify({"fee": _no_show_fee_for(db, booking), "pct": float(pol["no_show_fee_pct"] or 0) if pol else 0.0})
+
+
+@app.post("/api/bookings/<int:bid>/charges/settle")
+@require_roles("admin", "operador")
+def settle_booking_charge(bid):
+    """Taxa de cancelamento/falta ou valor em falta da devolução: recebido (com o meio) ou perdoado."""
+    db = get_db()
+    booking, err = _manage_booking(db, bid)
+    if err:
+        return err
+    data = request.get_json(force=True, silent=True) or {}
+    what, action = data.get("what"), data.get("action")
+    if what not in ("fee", "balance"):
+        raise ValidationError("Escolha o valor a acertar.", "what")
+    amount = float(booking["cancellation_fee"] or 0) if what == "fee" else float(booking["balance_due"] or 0)
+    status = booking["fee_status"] if what == "fee" else booking["balance_status"]
+    if amount <= 0 or status != "pendente":
+        return jsonify({"error": "Não há nada por receber nesta reserva."}), 409
+    if action == "paga":
+        method = data.get("method")
+        if method not in fin.PAY_METHODS:
+            raise ValidationError("Escolha como foi pago.", "method")
+    elif action == "perdoada":
+        method = None
+    else:
+        raise ValidationError("Ação inválida.", "action")
+    now = _local_now().strftime("%Y-%m-%d %H:%M:%S")
+    col = "fee" if what == "fee" else "balance"
+    db.execute(f"UPDATE bookings SET {col}_status=?, {col}_settled_at=?, {col}_method=? WHERE id=? AND {col}_status='pendente'",
+               (action, now, method, bid))
+    label = {"fee": "taxa de " + (booking["fee_kind"] or "cancelamento"), "balance": "valor em falta da devolução"}[what]
+    booking_event(db, bid, "acerto", f"{label} MT {amount:.2f}: " + (f"recebida ({fin.PAY_METHODS[method]})" if method else "perdoada"))
+    db.commit()
+    log_action(g.current_user["id"], "acerto_valor", f"reserva id={bid} {what} {action}")
+    if action == "perdoada":
+        notify(booking["user_id"], "Valor perdoado", f"Reserva #{bid}: a {label} (MT {amount:,.2f}) foi perdoada pelo Dono.".replace(",", " "), "info")
+    return jsonify({"ok": True, "status": action})
 
 
 @app.get("/api/bookings/<int:bid>/events")
@@ -7820,6 +8071,8 @@ def booking_checkin(bid):
                "WHERE id=? AND status='em_curso'",
                (now, now, g.current_user["id"], json.dumps(calc["extras"]), calc["extras"]["total"], st["retained"],
                 st["to_return"], st["balance_due"], now, deposit_status, note, bid))
+    if st["balance_due"]:
+        db.execute("UPDATE bookings SET balance_status='pendente' WHERE id=?", (bid,))
     if f.get("save_rules") == "1" and g.current_user["role"] == "operador":
         save_rental_rules(db, booking["vehicle_owner_id"], calc["rules"])
     release_vehicle_if_idle(db, booking["vehicle_id"])
@@ -8116,7 +8369,7 @@ def report_bookings_csv():
         f"reservas_{p_from}_{p_to}.csv",
         ["Reserva", "Criada em", "Levantamento", "Devolução", "Estado", "Veículo", "Matrícula", "Cliente",
          "Com motorista", "Aluguer (MT)", "Desconto (MT)", "Motorista (MT)", "Entrega (MT)", "Caução (MT)",
-         "Estado da caução", "Decisão do Dono", "Extras e seguro (MT)", "Taxa de cancelamento (MT)"],
+         "Estado da caução", "Decisão do Dono", "Extras e seguro (MT)", "Taxa de cancelamento/falta (MT)"],
         [[r["id"], r["created_at"], r["start_date"], r["end_date"], STATUS_LABEL_PT.get(r["status"], r["status"]),
           r["name"], r["plate"], r["cliente"], "Sim" if r["with_driver"] else "Não", float(r["total_price"] or 0),
           float(r["discount_amount"] or 0), float(r["driver_fee_amount"] or 0), float(r["delivery_fee"] or 0),

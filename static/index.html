@@ -778,6 +778,18 @@ td.veh-actions .input.veh-status{ width:auto; max-width:128px; padding:5px 8px; 
 .cf-note-new{ display:flex; gap:8px; align-items:flex-start; margin:4px 0 8px; } .cf-note-new textarea{ flex:1; resize:vertical; }
 tr.row-danger td{ background:rgba(220,38,38,.05); } tr.row-muted td{ opacity:.6; }
 .cust-link{ color:inherit; text-decoration:underline dotted; }
+.fin-period{ display:flex; flex-wrap:wrap; align-items:center; gap:8px; margin-bottom:14px; }
+.fin-range{ display:inline-flex; align-items:center; gap:6px; margin-left:auto; font-size:13px; } .fin-range .input{ width:150px; padding:6px 10px; }
+.fin-kpis{ display:grid; grid-template-columns:repeat(auto-fit, minmax(210px, 1fr)); gap:12px; margin-bottom:14px; }
+.fin-kpi{ display:flex; flex-direction:column; gap:4px; margin:0; } .fin-kpi span{ font-size:12.5px; color:var(--text-soft); font-weight:600; }
+.fin-kpi b{ font-size:22px; } .fin-kpi small{ color:var(--text-soft); font-size:12px; }
+.fin-alert{ border-color:var(--danger, #d33); } .fin-alert b{ color:var(--danger, #d33); }
+.fin-bar{ height:5px; border-radius:3px; background:var(--surface-2); margin-top:5px; max-width:180px; } .fin-bar i{ display:block; height:100%; border-radius:3px; background:var(--azure-600); }
+.fin-total td{ font-weight:700; border-top:2px solid var(--border); }
+tr.fin-late td{ background:rgba(220,50,50,.04); }
+.fn-note{ margin-top:6px; padding:6px 9px; border-radius:8px; background:var(--surface-2); font-size:12.5px; }
+.chips-row{ display:flex; flex-wrap:wrap; gap:8px; margin-bottom:12px; }
+@media (max-width:640px){ .fin-range{ margin-left:0; flex-wrap:wrap; } }
 .tf-card{ margin-bottom:14px; } .tf-head{ display:flex; justify-content:space-between; align-items:flex-start; gap:12px; margin-bottom:10px; }
 .tf-head .btn-primary{ white-space:nowrap; flex-shrink:0; }
 .tf-preview{ margin-top:12px; padding:10px 12px; border-radius:10px; background:var(--surface-2); font-size:13px; } .tf-preview ul{ margin:6px 0 0; padding-left:18px; }
@@ -1756,6 +1768,7 @@ const NAV = {
   operador: [
     ["dashboard","Painel", `<path d="M4 13h6V4H4v9zM14 20h6V4h-6v16zM4 20h6v-5H4v5z"/>`],
     ["profitability","Rentabilidade", `<path d="M3 3v18h18"/><path d="M7 15l4-4 3 3 5-6"/>`],
+    ["finance","Finanças", `<path d="M12 2v20M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6"/>`],
     ["assistant","RideMatch AI", `<path d="M12 3l1.8 4.6L18.5 9l-4.7 1.6L12 15l-1.8-4.4L5.5 9l4.7-1.4z"/><path d="M19 15l.8 2 2 .8-2 .8-.8 2-.8-2-2-.8 2-.8z"/>`],
     ["wallet","A minha carteira", `<rect x="2" y="5" width="20" height="14" rx="2"/><path d="M2 10h20M7 15h4"/>`],
     ["vehicles","Veículos", `<path d="M3 13l1.2-4.4A2 2 0 0 1 6.1 7h9.3a2 2 0 0 1 1.8 1.1L19 13v5a1 1 0 0 1-1 1h-1a1 1 0 0 1-1-1v-1H8v1a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1v-5z"/>`],
@@ -1786,7 +1799,7 @@ const NAV = {
 // RideMatch Business: cada função da equipa só vê o que pode usar (o servidor volta a verificar tudo)
 const NAV_PERM = {dashboard:'dashboard', profitability:'finance.reports', assistant:'finance.reports', wallet:'finance.wallet', vehicles:'vehicles.view',
   bookings:'bookings.view', calendar:'calendar', maintenance:'maintenance', fines:'fines', payments:'bookings.manage',
-  messages:'messages', reviews:'reviews', location:'location.view', team:'members', invoices:'invoices', clients:'bookings.manage', tariffs:'vehicles.view'};
+  messages:'messages', reviews:'reviews', location:'location.view', team:'members', invoices:'invoices', clients:'bookings.manage', tariffs:'vehicles.view', finance:'finance.reports'};
 function teamInfo(){ return (state.user && state.user.team) || null; }
 function can(perm){ const t = teamInfo(); return !t || (t.permissions||[]).includes(perm); }
 function isTeamMember(){ const t = teamInfo(); return !!(t && t.member); }
@@ -1909,7 +1922,7 @@ async function setView(view){
   state.view = view;
   setActiveNav(view);
   if(window.__viewRefreshTimer){ clearInterval(window.__viewRefreshTimer); window.__viewRefreshTimer = null; }
-  const titles = {smartmatch:"Encontrar veículo", dashboard:"Painel", profitability:"Rentabilidade", overview:"Visão geral", vehicles:"Frota de veículos", bookings:"Reservas", calendar:"Calendário da frota", maintenance:"Manutenção da frota", customers:"Clientes", clients:"Clientes", tariffs:"Tarifas", operators:"Donos", payouts:"Levantamentos", wallet:"A minha carteira", fines:"Multas & infrações", payments:"Pagamentos", coupons:"Cupões & descontos", messages:"Mensagens", emails:"Registo de emails", reviews:"Avaliações", location:"Localização da frota", security:"Segurança & auditoria", docrules:"Regras de documentos", team:"Equipa da empresa", billing:"Faturação e planos", plan:"O meu plano", credit:"Saldo RideMatch", assistant:"RideMatch AI", verifications:"Verificação de documentos", appeals:"Contestações", contract:"Modelo de contrato", browse:"Veículos disponíveis", mybookings:"Minhas reservas", myfines:"Minhas multas", profile:"Perfil"};
+  const titles = {smartmatch:"Encontrar veículo", dashboard:"Painel", profitability:"Rentabilidade", overview:"Visão geral", vehicles:"Frota de veículos", bookings:"Reservas", calendar:"Calendário da frota", maintenance:"Manutenção da frota", customers:"Clientes", clients:"Clientes", tariffs:"Tarifas", finance:"Finanças", operators:"Donos", payouts:"Levantamentos", wallet:"A minha carteira", fines:"Multas", payments:"Pagamentos", coupons:"Cupões & descontos", messages:"Mensagens", emails:"Registo de emails", reviews:"Avaliações", location:"Localização da frota", security:"Segurança & auditoria", docrules:"Regras de documentos", team:"Equipa da empresa", billing:"Faturação e planos", plan:"O meu plano", credit:"Saldo RideMatch", assistant:"RideMatch AI", verifications:"Verificação de documentos", appeals:"Contestações", contract:"Modelo de contrato", browse:"Veículos disponíveis", mybookings:"Minhas reservas", myfines:"Multas e dívidas", profile:"Perfil"};
   if(isDriver()) titles.bookings = "As minhas viagens";
   if(isTeamMember()) titles.profile = "O meu perfil";
   const pt = document.getElementById('pageTitle'); if(pt) pt.textContent = titles[view]||"";
@@ -3106,19 +3119,34 @@ window.openVehicleLocation = async (vehicleId)=>{
 };
 
 RENDERERS.myfines = async (el)=>{
-  const rows = await api('/api/fines');
-  el.innerHTML = `<div class="sectionhead"><div><h2>Minhas multas</h2><p>Infrações registadas associadas às suas reservas.</p></div></div>
-  <div class="card">${rows.length? `<table><thead><tr><th>Veículo</th><th>Motivo</th><th>Local</th><th>Valor</th><th>Estado</th><th></th></tr></thead><tbody>
-    ${rows.map(f=>`<tr><td>${esc(f.vehicle_name)}</td><td>${esc(f.reason)}</td><td>${esc(f.location||'—')}</td><td class="mono">MT ${money(f.amount)}</td><td>${badge(f.status)}</td>
-    <td style="white-space:nowrap;">${f.status!=='paga' ? `<button class="btn-mini" onclick='openPaymentModal({fine_id:${f.id}, amount:${f.amount}, label:"Multa — ${jsAttrEscape(f.reason)}", onDone:()=>setView("myfines")})'>Pagar multa</button>` : ''}
-      ${f.status==='pendente' ? `<button class="btn-mini danger" onclick="contestFine(${f.id})">Contestar</button>` : ''}</td></tr>`).join('')}
-  </tbody></table>` : '<div class="empty">Não tem multas registadas.</div>'}</div>`;
+  const [rows, bks] = await Promise.all([api('/api/fines'), api('/api/bookings').catch(()=>[])]);
+  const owed = bks.filter(b=> (b.cancellation_fee>0 && b.fee_status==='pendente') || (b.balance_due>0 && b.balance_status==='pendente'));
+  el.innerHTML = `<div class="sectionhead"><div><h2>Multas e valores em dívida</h2><p>Multas ligadas ao contrato das suas reservas e taxas de cancelamento ou falta. ${billingOn() ? '' : 'Paga-se diretamente ao Dono do carro, que regista o pagamento aqui.'}</p></div></div>
+  <div class="card tf-card">${rows.length? `<table><thead><tr><th>Contrato</th><th>Multa</th><th>Valor</th><th>Prazo</th><th>Estado</th><th></th></tr></thead><tbody>
+    ${rows.map(f=>`<tr class="${f.overdue?'fin-late':''}"><td>${f.contract_number?`<b class="mono">${esc(f.contract_number)}</b><br><span class="sub" style="margin:0;">${fmtDate(f.booking_start)} a ${fmtDate(f.booking_end)}</span><br>`:''}<span class="sub" style="margin:0;">${esc(f.vehicle_name)}</span></td>
+    <td><b>${esc(f.kind_label)}</b>${f.occurred_at?` · ${fmtDate(f.occurred_at)}`:''}<br>${esc(f.reason)}${f.location?` · ${esc(f.location)}`:''}${f.reference?`<br><span class="sub" style="margin:0;">Ref.: ${esc(f.reference)}</span>`:''}
+      ${f.contest_reason ? `<div class="fn-note"><b>A sua contestação:</b> ${esc(f.contest_reason)}</div>` : ''}${f.resolution_note ? `<div class="fn-note"><b>Resposta do Dono:</b> ${esc(f.resolution_note)}</div>` : ''}</td>
+    <td class="mono"><b>MT ${money(f.amount)}</b></td><td>${f.status==='paga' ? `Paga ${fmtDate(f.paid_at)}` : (f.due_date?fmtDate(f.due_date):'—')}</td><td>${fineBadge(f)}</td>
+    <td class="row-actions">${billingOn() && f.status==='pendente' ? `<button class="btn-mini" onclick='openPaymentModal({fine_id:${f.id}, amount:${f.amount}, label:"Multa — ${jsAttrEscape(f.reason)}", onDone:()=>setView("myfines")})'>Pagar multa</button>` : ''}
+      ${f.status==='pendente' && !f.contest_reason ? `<button class="btn-mini danger" onclick="contestFine(${f.id})">Contestar</button>` : ''}</td></tr>`).join('')}
+  </tbody></table>` : '<div class="empty">Não tem multas registadas.</div>'}</div>
+  ${owed.length ? `<div class="card tf-card"><h3 class="card-title">Taxas por pagar</h3><table><thead><tr><th>Reserva</th><th>O quê</th><th>Valor</th></tr></thead><tbody>
+    ${owed.map(b=>`<tr><td>#${b.id} · ${esc(b.vehicle_name)}<br><span class="sub" style="margin:0;">${fmtDate(b.start_date)} a ${fmtDate(b.end_date)}</span></td>
+      <td>${b.cancellation_fee>0 && b.fee_status==='pendente' ? (b.fee_kind==='falta' ? 'Taxa de falta (não compareceu)' : 'Taxa de cancelamento') : 'Valor em falta na devolução'}</td>
+      <td class="mono"><b>MT ${money(b.cancellation_fee>0 && b.fee_status==='pendente' ? b.cancellation_fee : b.balance_due)}</b></td></tr>`).join('')}</tbody></table>
+    <p class="sub">Combine o pagamento com o Dono pelo chat da reserva.</p></div>` : ''}`;
 };
 
-window.contestFine = async (id)=>{
-  if(!confirm('Contestar esta multa? A equipa vai analisar e entrar em contacto pelo chat da reserva.')) return;
-  try{ await api(`/api/fines/${id}/status`, {method:'PUT', body:JSON.stringify({status:'contestada'})}); toast('Multa contestada.'); setView('myfines'); }
-  catch(err){ toast(err.message, true); }
+window.contestFine = (id)=>{
+  const b = modalShell(`<h3>Contestar multa</h3><p class="sub">Explique porque não concorda. O Dono analisa e responde; até lá a multa fica "contestada".</p>
+    <label class="field-label">Motivo</label><textarea class="input" id="cf_reason" rows="3" maxlength="500" placeholder="ex: nesse dia o carro ficou estacionado no hotel"></textarea>
+    <div id="cfn_err" class="auth-error hidden"></div>
+    <div style="display:flex; gap:10px; margin-top:18px;"><button class="btn-ghost" style="flex:1" data-close>Voltar</button><button class="btn-primary" style="flex:1" id="cfn_ok">Enviar contestação</button></div>`);
+  b.querySelector('#cfn_ok').onclick = async ()=>{
+    try{ await api(`/api/fines/${id}/status`, {method:'PUT', body:JSON.stringify({status:'contestada', reason:b.querySelector('#cf_reason').value})});
+      b.remove(); toast('Contestação enviada ao Dono.'); setView('myfines'); }
+    catch(err){ showFormError(b.querySelector('#cfn_err'), err, {reason:'cf_reason'}, b); }
+  };
 };
 RENDERERS.profile = async (el)=>{
   const u = state.user;
@@ -4487,6 +4515,94 @@ window.openBusinessClientFile = async (id)=>{
   const a = b.querySelector('#bf_arch'); if(a) a.onclick = async ()=>{ try{ await api(`/api/owner/business-clients/${id}`, {method:'PUT', body:JSON.stringify({active:!x.active})}); toast(x.active?'Empresa arquivada.':'Empresa reativada.'); reload(); }catch(err){ toast(err.message, true); } };
 };
 
+/* ---------- Fase G: finanças da frota — vendas por canal, faltas e tudo o que está por receber ---------- */
+const FINE_KINDS = {transito:'Infração de trânsito', estacionamento:'Estacionamento', portagem:'Portagem não paga', combustivel:'Combustível em falta',
+  limpeza:'Limpeza', atraso:'Atraso na devolução', km_extra:'Quilómetros a mais', outro:'Outro'};
+const FINE_IN_PERIOD = ['transito','estacionamento','portagem'];
+const PAY_METHOD_LABEL = {dinheiro:'Dinheiro', mpesa:'M-Pesa', emola:'e-Mola', transferencia:'Transferência', caucao:'Descontada da caução'};
+const FINE_STATUS = {pendente:['warn','Por pagar'], contestada:['danger','Contestada'], paga:['ok','Paga'], anulada:['neutral','Anulada']};
+const fineBadge = f=>{ const [t,l] = FINE_STATUS[f.status]||['neutral',f.status]; return `<span class="badge ${t}">${l}</span>${f.overdue?' <span class="badge danger">Atrasada</span>':''}`; };
+function finPeriod(key){
+  const t = new Date(Date.now()+2*3600e3), iso = d=> d.toISOString().slice(0,10);
+  const y = t.getUTCFullYear(), m = t.getUTCMonth();
+  if(key==='mes') return [iso(new Date(Date.UTC(y,m,1))), iso(t)];
+  if(key==='anterior') return [iso(new Date(Date.UTC(y,m-1,1))), iso(new Date(Date.UTC(y,m,0)))];
+  if(key==='90'){ const f = new Date(t); f.setUTCDate(f.getUTCDate()-89); return [iso(f), iso(t)]; }
+  const f = new Date(Date.UTC(y,0,1)); return [iso(f), iso(t)];
+}
+RENDERERS.finance = async (el)=>{
+  window.__finKey = window.__finKey || 'mes';
+  const [from, to] = window.__finKey==='custom' ? window.__finRange : finPeriod(window.__finKey);
+  const d = await api(`/api/owner/finance?from=${from}&to=${to}`);
+  const t = d.totals, rec = d.receivable;
+  const chips = [['mes','Este mês'],['anterior','Mês passado'],['90','Últimos 90 dias'],['ano','Este ano']];
+  const maxV = Math.max(1, ...d.channels.map(c=>c.value));
+  const recRows = [
+    ...rec.fees.map(x=>({kind:x.fee_kind==='falta'?'Taxa de falta':'Taxa de cancelamento', who:x.customer_name, what:`${esc(x.vehicle_name)} · reserva #${x.id} · ${fmtDate(x.start_date)}`, amount:x.amount,
+      act:`<button class="btn-mini solid-ok" onclick="settleCharge(${x.id},'fee')">Recebido</button><button class="btn-mini" onclick="forgiveCharge(${x.id},'fee')">Perdoar</button>`})),
+    ...rec.balances.map(x=>({kind:'Falta pagar na devolução', who:x.customer_name, what:`${esc(x.vehicle_name)} · reserva #${x.id} · devolvido ${fmtDate(x.end_date)}`, amount:x.amount,
+      act:`<button class="btn-mini solid-ok" onclick="settleCharge(${x.id},'balance')">Recebido</button><button class="btn-mini" onclick="forgiveCharge(${x.id},'balance')">Perdoar</button>`})),
+    ...rec.fines.map(x=>({kind:`Multa · ${esc(x.kind_label)}`, who:x.customer_name, what:`${esc(x.reason)} · contrato ${esc(x.contract_number||'—')}`, amount:x.amount, late:x.overdue,
+      due:x.due_date, badge: x.status==='contestada' ? '<span class="badge danger">Contestada</span>' : '',
+      act:`<button class="btn-mini" onclick="setView('fines')">Abrir multas</button>`})),
+    ...rec.invoices.map(x=>({kind:`Fatura ${esc(x.number)}`, who:x.customer_name, what: x.status==='pagamento_declarado' ? 'O cliente diz que já pagou — confirme' : 'Emitida, por pagar', amount:x.amount, late:x.overdue, due:x.due_date,
+      act:`<button class="btn-mini" onclick="setView('invoices')">Abrir faturas</button>`})),
+  ];
+  el.innerHTML = `<div class="sectionhead"><div><h2>Finanças</h2><p>De onde vêm as suas reservas, o que se perde em cancelamentos e faltas, e tudo o que os clientes ainda lhe devem.</p></div>
+    <a class="btn-ghost" href="#" id="finCsv">${IC.download||''}Exportar CSV</a></div>
+  <div class="fin-period">${chips.map(([k,l])=>`<button class="chip-btn ${window.__finKey===k?'active':''}" data-k="${k}">${l}</button>`).join('')}
+    <span class="fin-range"><input class="input" type="date" id="finFrom" value="${from}"> a <input class="input" type="date" id="finTo" value="${to}"> <button class="btn-mini" id="finGo">Ver</button></span></div>
+  <div class="fin-kpis">
+    <div class="card fin-kpi"><span>Valor reservado</span><b>MT ${money(t.value)}</b><small>${plural(t.bookings,'reserva','reservas')} · ${plural(t.days,'dia','dias')} · média MT ${money(t.avg)}</small></div>
+    <div class="card fin-kpi"><span>Trazido pela RideMatch</span><b>MT ${money(t.ridematch_value)}</b><small>${t.ridematch_share}% do valor reservado</small></div>
+    <div class="card fin-kpi"><span>Perdido em cancelamentos e faltas</span><b>${t.cancelled + t.no_shows}</b><small>${plural(t.cancelled,'cancelamento','cancelamentos')} · ${plural(t.no_shows,'falta','faltas')} · taxas MT ${money(t.fees)}</small></div>
+    <div class="card fin-kpi ${rec.overdue>0?'fin-alert':''}"><span>Por receber (hoje)</span><b>MT ${money(rec.total)}</b><small>${rec.overdue>0 ? `MT ${money(rec.overdue)} com o prazo passado` : 'nada atrasado'} · recebido no período: multas MT ${money(t.fines_collected)}, taxas MT ${money(t.fees_collected)}</small></div>
+  </div>
+  <div class="card tf-card"><h3 class="card-title">Vendas por canal</h3>
+    ${d.channels.length ? `<table class="fin-table"><thead><tr><th>Canal</th><th>Pedidos</th><th>Reservas</th><th>Dias</th><th>Valor</th><th>Média</th><th>Cancel. / faltas</th><th>Taxas</th></tr></thead><tbody>
+      ${d.channels.map(c=>`<tr><td><b>${esc(c.label)}</b><div class="fin-bar"><i style="width:${Math.max(2, 100*c.value/maxV)}%"></i></div></td><td>${c.requests}</td><td>${c.bookings}</td><td>${c.days}</td>
+        <td class="mono"><b>MT ${money(c.value)}</b><br><small class="sub" style="margin:0;">${c.share}%</small></td><td class="mono">MT ${money(c.avg)}</td>
+        <td>${c.cancelled} / ${c.no_shows}${c.loss_rate>=20?` <span class="badge danger" title="pedidos perdidos">${c.loss_rate}%</span>`:''}</td><td class="mono">${c.fees?`MT ${money(c.fees)}`:'—'}</td></tr>`).join('')}
+      <tr class="fin-total"><td>Total</td><td>${t.requests}</td><td>${t.bookings}</td><td>${t.days}</td><td class="mono">MT ${money(t.value)}</td><td class="mono">MT ${money(t.avg)}</td><td>${t.cancelled} / ${t.no_shows}</td><td class="mono">${t.fees?`MT ${money(t.fees)}`:'—'}</td></tr>
+    </tbody></table>
+    <p class="sub">Conta o valor do aluguer, motorista e extras (sem caução nem entrega) das reservas que começam no período. O canal é a origem escolhida na reserva; "RideMatch (online)" são os pedidos feitos pelos clientes na plataforma.</p>`
+    : '<div class="empty">Sem reservas neste período.</div>'}
+  </div>
+  <div class="card tf-card"><h3 class="card-title">Por receber</h3>
+    ${recRows.length ? `<table class="fin-table"><thead><tr><th>O quê</th><th>Cliente</th><th>Detalhe</th><th>Valor</th><th>Prazo</th><th></th></tr></thead><tbody>
+      ${recRows.map(r=>`<tr class="${r.late?'fin-late':''}"><td><b>${r.kind}</b> ${r.badge||''}</td><td>${esc(r.who||'—')}</td><td>${r.what}</td><td class="mono"><b>MT ${money(r.amount)}</b></td>
+        <td>${r.due ? fmtDate(r.due) + (r.late?' <span class="badge danger">Atrasado</span>':'') : '—'}</td><td class="row-actions">${r.act}</td></tr>`).join('')}</tbody></table>`
+      : '<div class="empty">Nada por receber. 👍</div>'}
+  </div>
+  <div class="card tf-card"><h3 class="card-title">Faltas no período</h3>
+    ${d.no_shows.length ? `<table class="fin-table"><thead><tr><th>Data</th><th>Cliente</th><th>Veículo</th><th>Canal</th><th>Taxa de falta</th></tr></thead><tbody>
+      ${d.no_shows.map(n=>`<tr><td>${fmtDate(n.start_date)}</td><td>${esc(n.customer_name)}</td><td>${esc(n.vehicle_name)}</td><td>${esc(SOURCE_LABEL[n.source||'online']||n.source)}</td>
+        <td>${n.fee>0 ? `MT ${money(n.fee)} <span class="badge ${n.fee_status==='paga'?'ok':n.fee_status==='perdoada'?'neutral':'warn'}">${n.fee_status==='paga'?'Recebida':n.fee_status==='perdoada'?'Perdoada':'Por receber'}</span>` : '<span class="sub" style="margin:0;">sem taxa</span>'}</td></tr>`).join('')}</tbody></table>`
+      : `<div class="empty">Nenhuma falta neste período.</div>`}
+    <p class="sub">A taxa de falta é definida em <a href="#" onclick="setView('tariffs'); return false;">Tarifas</a> (regras do cancelamento).</p>
+  </div>`;
+  el.querySelectorAll('.fin-period [data-k]').forEach(b=> b.onclick = ()=>{ window.__finKey = b.dataset.k; setView('finance'); });
+  el.querySelector('#finGo').onclick = ()=>{ const f = el.querySelector('#finFrom').value, x = el.querySelector('#finTo').value;
+    if(!f || !x){ toast('Escolha as duas datas.', true); return; } window.__finKey = 'custom'; window.__finRange = [f, x]; setView('finance'); };
+  el.querySelector('#finCsv').onclick = (e)=>{ e.preventDefault(); downloadFile(`/api/owner/reports/channels.csv?from=${from}&to=${to}`, `vendas-por-canal-${from}-a-${to}.csv`); };
+};
+window.settleCharge = (bid, what)=>{
+  const b = modalShell(`<h3>Registar pagamento</h3><p class="sub">Reserva #${bid}: ${what==='fee'?'taxa de cancelamento/falta':'valor em falta na devolução'}.</p>
+    <label class="field-label">Como foi pago</label><select class="input" id="sc_method">${Object.entries(PAY_METHOD_LABEL).filter(([k])=>k!=='caucao').map(([k,l])=>`<option value="${k}">${l}</option>`).join('')}</select>
+    <div id="sc_err" class="auth-error hidden"></div>
+    <div style="display:flex; gap:10px; margin-top:18px;"><button class="btn-ghost" style="flex:1" data-close>Cancelar</button><button class="btn-primary" style="flex:1" id="sc_ok">Recebido</button></div>`);
+  b.querySelector('#sc_ok').onclick = async ()=>{
+    try{ await api(`/api/bookings/${bid}/charges/settle`, {method:'POST', body:JSON.stringify({what, action:'paga', method:b.querySelector('#sc_method').value})});
+      b.remove(); toast('Pagamento registado.'); setView(state.view); }
+    catch(err){ showFormError(b.querySelector('#sc_err'), err, {method:'sc_method'}, b); }
+  };
+};
+window.forgiveCharge = async (bid, what)=>{
+  if(!confirm('Perdoar este valor? O cliente é avisado e deixa de constar como dívida.')) return;
+  try{ await api(`/api/bookings/${bid}/charges/settle`, {method:'POST', body:JSON.stringify({what, action:'perdoada'})}); toast('Valor perdoado.'); setView(state.view); }
+  catch(err){ toast(err.message, true); }
+};
+
 /* ---------- Fase F: tarifas da frota (épocas, extras, seguros, regras do condutor e cancelamento) ---------- */
 const CHARGE_LABEL = {dia:'por dia', reserva:'por reserva'};
 RENDERERS.tariffs = async (el)=>{
@@ -4536,6 +4652,7 @@ RENDERERS.tariffs = async (el)=>{
       <div><label class="field-label">Cancelamento grátis até (horas antes)</label><input class="input" type="number" min="0" max="720" id="tp_hours" value="${pol.cancel_free_hours||''}" placeholder="ex: 48" ${manage?'':'disabled'}></div>
       <div><label class="field-label">Depois disso, o cliente paga (% do aluguer)</label><input class="input" type="number" min="0" max="100" id="tp_fee" value="${pol.cancel_fee_pct||''}" placeholder="ex: 50" ${manage?'':'disabled'}></div>
     </div>
+    <div class="form-row2"><div><label class="field-label">Se não comparecer sem avisar, paga (% do aluguer)</label><input class="input" type="number" min="0" max="100" id="tp_noshow" value="${pol.no_show_fee_pct||''}" placeholder="ex: 30" ${manage?'':'disabled'}></div></div>
     <label class="field-label">Nota para o cliente <span>(opcional)</span></label><input class="input" id="tp_note" maxlength="300" value="${esc(pol.cancel_note||'')}" placeholder="ex: Não comparecer sem avisar conta como cancelamento fora do prazo." ${manage?'':'disabled'}>
     <div id="tp_err" class="auth-error hidden"></div>
     <div class="tf-preview" id="tp_preview">${t.policy_text.length ? `<b>O cliente vê:</b><ul>${t.policy_text.map(x=>`<li>${esc(x)}</li>`).join('')}</ul>` : '<span class="sub" style="margin:0;">Sem regras: qualquer condutor com carta, e cancelar não custa nada.</span>'}</div>
@@ -4549,9 +4666,9 @@ RENDERERS.tariffs = async (el)=>{
   on('tp_save', async ()=>{
     const q = id=> el.querySelector('#'+id).value;
     try{ const r = await api('/api/owner/rental-policy', {method:'PUT', body:JSON.stringify({min_age:q('tp_age'), min_license_years:q('tp_lic'),
-          cancel_free_hours:q('tp_hours'), cancel_fee_pct:q('tp_fee'), cancel_note:q('tp_note')})});
+          cancel_free_hours:q('tp_hours'), cancel_fee_pct:q('tp_fee'), cancel_note:q('tp_note'), no_show_fee_pct:q('tp_noshow')})});
       toast('Regras guardadas.'); setView('tariffs'); }
-    catch(err){ showFormError(el.querySelector('#tp_err'), err, {min_age:'tp_age', min_license_years:'tp_lic', cancel_free_hours:'tp_hours', cancel_fee_pct:'tp_fee', cancel_note:'tp_note'}, el); }
+    catch(err){ showFormError(el.querySelector('#tp_err'), err, {min_age:'tp_age', min_license_years:'tp_lic', cancel_free_hours:'tp_hours', cancel_fee_pct:'tp_fee', cancel_note:'tp_note', no_show_fee_pct:'tp_noshow'}, el); }
   });
 };
 window.toggleTariff = async (kind, id, active)=>{
@@ -4837,12 +4954,22 @@ window.openChangePeriod = (bk)=>{
     catch(err){ showFormError(errBox, err, {start_date:'cp_start', end_date:'cp_end', pickup_time:'cp_ptime', return_time:'cp_rtime'}, b); } };
 };
 window.markNoShow = async (bid)=>{
-  const note = prompt('O cliente não apareceu no levantamento? A reserva fecha como "Não compareceu" e o carro fica livre.\n\nNota (opcional):', '');
-  if(note===null) return;
-  try{ await api(`/api/bookings/${bid}/no-show`, {method:'POST', body:JSON.stringify({note})}); toast('Reserva marcada como "Não compareceu".'); setView(state.view==='dashboard'?'dashboard':'bookings'); }
-  catch(err){ toast(err.message, true); }
+  let pv = {fee:0, pct:0}; try{ pv = await api(`/api/bookings/${bid}/no-show-preview`); }catch(_e){}
+  const b = modalShell(`<h3>O cliente não compareceu?</h3><p class="sub">A reserva #${bid} fecha como "Não compareceu" e o carro fica livre.</p>
+    ${pv.fee > 0 ? `<label class="check-line"><input type="checkbox" id="ns_fee" checked> Cobrar a taxa de falta: <b>MT ${money(pv.fee)}</b> (${pv.pct}% do aluguer, pelas suas Tarifas)</label>`
+      : `<p class="sub">Não tem taxa de falta definida. Pode criar uma em <a href="#" onclick="document.querySelector('.modal-backdrop:last-child').remove(); setView('tariffs'); return false;">Tarifas</a>.</p>`}
+    <label class="field-label">Nota <span>(opcional)</span></label><input class="input" id="ns_note" maxlength="300" placeholder="ex: liguei duas vezes, não atendeu">
+    <div style="display:flex; gap:10px; margin-top:18px;"><button class="btn-ghost" style="flex:1" data-close>Voltar</button><button class="btn-mini danger" style="flex:1; padding:11px;" id="ns_ok">Fechar como "Não compareceu"</button></div>`);
+  b.querySelector('#ns_ok').onclick = async ()=>{
+    const fee = b.querySelector('#ns_fee');
+    try{ const r = await api(`/api/bookings/${bid}/no-show`, {method:'POST', body:JSON.stringify({note:b.querySelector('#ns_note').value, charge_fee: fee ? fee.checked : false})});
+      b.remove(); toast(r.fee > 0 ? `Fechada como "Não compareceu". Taxa de MT ${money(r.fee)} em Finanças → Por receber.` : 'Reserva marcada como "Não compareceu".');
+      setView(state.view==='dashboard'?'dashboard':'bookings'); }
+    catch(err){ toast(err.message, true); }
+  };
 };
-const EVENT_LABEL = {criada_manual:'Reserva criada pela equipa', carro_trocado:'Carro trocado', periodo_alterado:'Datas alteradas', no_show:'Não compareceu', cancelada:'Cancelada'};
+const EVENT_LABEL = {criada_manual:'Reserva criada pela equipa', carro_trocado:'Carro trocado', periodo_alterado:'Datas alteradas', no_show:'Não compareceu', cancelada:'Cancelada',
+  taxa_cancelamento:'Taxa de cancelamento', multa:'Multa registada', multa_contestada:'Multa contestada pelo cliente', multa_manter:'Multa mantida', multa_paga:'Multa paga', multa_anulada:'Multa anulada', acerto:'Valor acertado', entrega:'Carro entregue', devolucao:'Carro devolvido'};
 window.openBookingEvents = async (bid)=>{
   let ev; try{ ev = await api(`/api/bookings/${bid}/events`); }catch(err){ toast(err.message, true); return; }
   modalShell(`<h3>Histórico da reserva #${bid}</h3>
@@ -6496,49 +6623,89 @@ function openRequestPayout(available){
 RENDERERS.fines = async (el)=>{
   const [rows, bookings] = await Promise.all([api('/api/fines'), api('/api/bookings')]);
   const finable = bookings.filter(b=> ['confirmada','em_curso','concluida'].includes(b.status));
-  el.innerHTML = `<div class="sectionhead"><div><h2>Multas & infrações</h2><p>${billingOn() ? 'Cada multa fica ligada a uma reserva paga — o cliente é notificado e paga na plataforma.' : 'Cada multa fica ligada a uma reserva — o cliente é notificado e o pagamento é combinado diretamente com o Dono.'}</p></div>
-  <button class="btn-primary" id="addFineBtn">+ Registar multa</button></div>
-  <div class="card">${rows.length? `<table><thead><tr><th>Cliente</th><th>Veículo</th><th>Motivo</th><th>Local</th><th>Valor</th><th>Estado</th><th></th></tr></thead><tbody>
-  ${rows.map(f=>`<tr><td>${esc(f.customer_name)||'—'}</td><td>${esc(f.vehicle_name)} <span class="mono" style="color:var(--text-soft);font-size:12px;">${esc(f.plate)}</span>${f.booking_id?`<br><span style="font-size:11px;color:var(--text-soft);">Reserva #${f.booking_id}</span>`:''}</td><td>${esc(f.reason)}</td><td>${esc(f.location||'—')}</td><td class="mono">MT ${money(f.amount)}</td><td>${badge(f.status)}</td>
-  <td>${f.status==='contestada' ? `<button class="btn-mini" onclick="setFineStatus(${f.id}, 'pendente')">Manter multa</button>` : ''}</td></tr>`).join('')}
-  </tbody></table>` : '<div class="empty">Sem multas registadas.</div>'}</div>`;
-  document.getElementById('addFineBtn').onclick = ()=>{
-    if(!finable.length){ toast('Só é possível multar reservas pagas — ainda não há nenhuma.', true); return; }
+  const tab = window.__finesTab || 'abertas';
+  const shown = rows.filter(f=> tab==='abertas' ? ['pendente','contestada'].includes(f.status) : tab==='todas' ? true : f.status===tab);
+  const count = k=> rows.filter(f=> k==='abertas' ? ['pendente','contestada'].includes(f.status) : f.status===k).length;
+  const manage = state.user.role==='admin' || can('fines');
+  el.innerHTML = `<div class="sectionhead"><div><h2>Multas</h2><p>Cada multa fica ligada ao contrato da reserva: infrações de trânsito, estacionamento e portagens só podem ser de datas dentro do aluguer. ${billingOn() ? 'O cliente é notificado e paga na plataforma.' : 'O cliente é notificado e paga-lhe diretamente; registe aqui quando receber.'}</p></div>
+  ${manage ? '<button class="btn-primary" id="addFineBtn">+ Registar multa</button>' : ''}</div>
+  <div class="chips-row" id="fnTabs">${[['abertas','Por resolver'],['contestada','Contestadas'],['paga','Pagas'],['anulada','Anuladas'],['todas','Todas']].map(([k,l])=>
+    `<button class="chip-btn ${tab===k?'active':''}" data-t="${k}">${l}${k!=='todas'?` (${count(k)})`:''}</button>`).join('')}</div>
+  <div class="card">${shown.length? `<table><thead><tr><th>Cliente</th><th>Contrato</th><th>Multa</th><th>Valor</th><th>Prazo</th><th>Estado</th><th></th></tr></thead><tbody>
+  ${shown.map(f=>`<tr class="${f.overdue?'fin-late':''}"><td>${esc(f.customer_name)||'—'}</td>
+    <td>${f.contract_number ? `<b class="mono">${esc(f.contract_number)}</b><br><span class="sub" style="margin:0;">${fmtDate(f.booking_start)} a ${fmtDate(f.booking_end)}</span>` : '—'}<br><span class="sub" style="margin:0;">${esc(f.vehicle_name)} · ${esc(f.plate)}</span></td>
+    <td><b>${esc(f.kind_label)}</b>${f.occurred_at?` · ${fmtDate(f.occurred_at)}`:''}<br>${esc(f.reason)}${f.location?` · ${esc(f.location)}`:''}${f.reference?`<br><span class="sub" style="margin:0;">Ref.: ${esc(f.reference)}</span>`:''}
+      ${f.contest_reason ? `<div class="fn-note"><b>Cliente:</b> ${esc(f.contest_reason)}</div>` : ''}${f.resolution_note ? `<div class="fn-note"><b>Resposta:</b> ${esc(f.resolution_note)}</div>` : ''}</td>
+    <td class="mono"><b>MT ${money(f.amount)}</b></td>
+    <td>${f.status==='paga' ? `Paga ${fmtDate(f.paid_at)}<br><span class="sub" style="margin:0;">${esc(f.paid_method_label||'')}</span>` : (f.due_date ? fmtDate(f.due_date) : '—')}</td>
+    <td>${fineBadge(f)}</td>
+    <td class="row-actions">${manage && ['pendente','contestada'].includes(f.status) ? `
+      ${f.status==='contestada' ? `<button class="btn-mini" onclick="openFineDecision(${f.id}, 'manter')">Manter e responder</button>` : `<button class="btn-mini solid-ok" onclick="openFinePaid(${f.id}, ${f.amount})">Registar pagamento</button>`}
+      <button class="btn-mini danger" onclick="openFineDecision(${f.id}, 'anulada')">Anular</button>` : ''}</td></tr>`).join('')}
+  </tbody></table>` : `<div class="empty">${rows.length ? 'Nenhuma multa neste filtro.' : 'Sem multas registadas.'}</div>`}</div>`;
+  el.querySelectorAll('#fnTabs .chip-btn').forEach(x=> x.onclick = ()=>{ window.__finesTab = x.dataset.t; setView('fines'); });
+  const add = el.querySelector('#addFineBtn');
+  if(add) add.onclick = ()=>{
+    if(!finable.length){ toast('Só é possível multar reservas confirmadas, em curso ou concluídas — ainda não há nenhuma.', true); return; }
     openAddFine(finable);
   };
 };
-window.setFineStatus = async (id, status)=>{
-  try{ await api(`/api/fines/${id}/status`, {method:'PUT', body:JSON.stringify({status})}); toast('Multa atualizada.'); setView('fines'); }
-  catch(err){ toast(err.message, true); }
+window.openFinePaid = (id, amount)=>{
+  const b = modalShell(`<h3>Registar pagamento da multa</h3><p class="sub">MT ${money(amount)}. O cliente é avisado.</p>
+    <label class="field-label">Como foi paga</label><select class="input" id="fp_method">${Object.entries(PAY_METHOD_LABEL).map(([k,l])=>`<option value="${k}">${l}</option>`).join('')}</select>
+    <label class="field-label">Nota <span>(opcional)</span></label><input class="input" id="fp_note" maxlength="300" placeholder="ex: código M-Pesa 8HJ2K…">
+    <div id="fp_err" class="auth-error hidden"></div>
+    <div style="display:flex; gap:10px; margin-top:18px;"><button class="btn-ghost" style="flex:1" data-close>Cancelar</button><button class="btn-primary" style="flex:1" id="fp_ok">Paga</button></div>`);
+  b.querySelector('#fp_ok').onclick = async ()=>{
+    try{ await api(`/api/fines/${id}/settle`, {method:'POST', body:JSON.stringify({action:'paga', method:b.querySelector('#fp_method').value, note:b.querySelector('#fp_note').value})});
+      b.remove(); toast('Multa registada como paga.'); setView(state.view); }
+    catch(err){ showFormError(b.querySelector('#fp_err'), err, {method:'fp_method', note:'fp_note'}, b); }
+  };
+};
+window.openFineDecision = (id, action)=>{
+  const keep = action==='manter';
+  const b = modalShell(`<h3>${keep ? 'Manter a multa' : 'Anular a multa'}</h3>
+    <p class="sub">${keep ? 'Explique ao cliente porque a multa se mantém (ex: n.º do auto, foto, hora). Ele recebe a resposta e a multa volta a ficar por pagar.' : 'A multa deixa de contar e o cliente é avisado com o motivo.'}</p>
+    <label class="field-label">${keep ? 'Resposta ao cliente' : 'Motivo'}</label><textarea class="input" id="fd_note" rows="3" maxlength="500"></textarea>
+    <div id="fd_err" class="auth-error hidden"></div>
+    <div style="display:flex; gap:10px; margin-top:18px;"><button class="btn-ghost" style="flex:1" data-close>Voltar</button><button class="${keep?'btn-primary':'btn-mini danger'}" style="flex:1; padding:11px;" id="fd_ok">${keep?'Manter a multa':'Anular a multa'}</button></div>`);
+  b.querySelector('#fd_ok').onclick = async ()=>{
+    try{ await api(`/api/fines/${id}/settle`, {method:'POST', body:JSON.stringify({action, note:b.querySelector('#fd_note').value})});
+      b.remove(); toast(keep ? 'Resposta enviada ao cliente.' : 'Multa anulada.'); setView(state.view); }
+    catch(err){ showFormError(b.querySelector('#fd_err'), err, {note:'fd_note'}, b); }
+  };
 };
 function openAddFine(bookings){
-  const backdrop = document.createElement('div'); backdrop.className='modal-backdrop';
-  backdrop.innerHTML = `<div class="modal">
-    <h3>Registar multa</h3>
-    <label class="field-label">Reserva</label>
-    <select class="input" id="fn_booking">${bookings.map(b=>`<option value="${b.id}">#${b.id} · ${esc(b.customer_name)} · ${esc(b.vehicle_name)} (${fmtDate(b.start_date)} → ${fmtDate(b.end_date)})</option>`).join('')}</select>
-    <label class="field-label">Motivo</label><input class="input" id="fn_reason" maxlength="300" placeholder="Excesso de velocidade">
-    <div class="row-2">
-      <div><label class="field-label">Valor (MT)</label><input class="input" type="number" min="1" id="fn_amount" placeholder="2500"></div>
-      <div><label class="field-label">Local (opcional)</label><input class="input" id="fn_location" maxlength="200" placeholder="EN1, Xai-Xai"></div>
+  const in7 = new Date(Date.now()+2*3600e3); const today = in7.toISOString().slice(0,10);
+  const b = modalShell(`<h3>Registar multa</h3>
+    <label class="field-label">Reserva (contrato)</label>
+    <select class="input" id="fn_booking">${bookings.map(x=>`<option value="${x.id}" data-s="${String(x.start_date).slice(0,10)}" data-e="${String(x.end_date).slice(0,10)}">RM-${String(x.id).padStart(6,'0')} · ${esc(x.customer_name)} · ${esc(x.vehicle_name)} (${fmtDate(x.start_date)} → ${fmtDate(x.end_date)})</option>`).join('')}</select>
+    <div class="form-row2">
+      <div><label class="field-label">Tipo</label><select class="input" id="fn_kind">${Object.entries(FINE_KINDS).map(([k,l])=>`<option value="${k}">${l}</option>`).join('')}</select></div>
+      <div><label class="field-label">Data da infração <span id="fn_occ_opt">(opcional)</span></label><input class="input" type="date" id="fn_occ" max="${today}"></div>
     </div>
-    <div style="display:flex; gap:10px; margin-top:20px;">
-      <button class="btn-ghost" style="flex:1" id="fn_cancel">Cancelar</button>
-      <button class="btn-primary" style="flex:1" id="fn_save">Registar</button>
+    <div class="sub" id="fn_hint" style="margin:4px 0 0;"></div>
+    <label class="field-label">Motivo</label><input class="input" id="fn_reason" maxlength="300" placeholder="Excesso de velocidade (92 km/h numa zona de 60)">
+    <div class="form-row2">
+      <div><label class="field-label">Valor (MT)</label><input class="input" type="number" min="50" id="fn_amount" placeholder="2500"></div>
+      <div><label class="field-label">Local <span>(opcional)</span></label><input class="input" id="fn_location" maxlength="200" placeholder="EN1, Xai-Xai"></div>
+      <div><label class="field-label">N.º do auto / referência <span>(opcional)</span></label><input class="input" id="fn_ref" maxlength="60" placeholder="PRM 2027/4471"></div>
+      <div><label class="field-label">Prazo de pagamento <span>(por defeito 15 dias)</span></label><input class="input" type="date" id="fn_due" min="${today}"></div>
     </div>
-  </div>`;
-  document.body.appendChild(backdrop);
-  backdrop.querySelector('#fn_cancel').onclick = ()=> backdrop.remove();
-  backdrop.querySelector('#fn_save').onclick = async ()=>{
+    <div id="fn_err" class="auth-error hidden"></div>
+    <div style="display:flex; gap:10px; margin-top:20px;"><button class="btn-ghost" style="flex:1" data-close>Cancelar</button><button class="btn-primary" style="flex:1" id="fn_save">Registar</button></div>`);
+  const q = id=> b.querySelector('#'+id);
+  const hint = ()=>{ const o = q('fn_booking').selectedOptions[0]; const inP = FINE_IN_PERIOD.includes(q('fn_kind').value);
+    q('fn_occ_opt').textContent = inP ? '' : '(opcional)';
+    q('fn_hint').innerHTML = inP ? `Pelo contrato, só conta uma infração de <b>${fmtDate(o.dataset.s)}</b> a <b>${fmtDate(o.dataset.e)}</b> (período do aluguer).` : 'Cobrada na devolução: não precisa de data.';
+    if(inP){ q('fn_occ').min = o.dataset.s; q('fn_occ').max = o.dataset.e < today ? o.dataset.e : today; } else { q('fn_occ').min = ''; q('fn_occ').max = today; } };
+  q('fn_booking').onchange = hint; q('fn_kind').onchange = hint; hint();
+  q('fn_save').onclick = async ()=>{
     try{
-      await api('/api/fines', {method:'POST', body:JSON.stringify({
-        booking_id: parseInt(backdrop.querySelector('#fn_booking').value),
-        reason: backdrop.querySelector('#fn_reason').value.trim(),
-        amount: parseFloat(backdrop.querySelector('#fn_amount').value||0),
-        location: backdrop.querySelector('#fn_location').value.trim(),
-      })});
-      toast('Multa registada.'); backdrop.remove(); setView('fines');
-    }catch(err){ toast(err.message, true); }
+      await api('/api/fines', {method:'POST', body:JSON.stringify({booking_id:+q('fn_booking').value, kind:q('fn_kind').value, occurred_at:q('fn_occ').value || null,
+        reason:q('fn_reason').value.trim(), amount:q('fn_amount').value, location:q('fn_location').value.trim(), reference:q('fn_ref').value.trim(), due_date:q('fn_due').value || null})});
+      b.remove(); toast('Multa registada. O cliente foi avisado.'); window.__finesTab = 'abertas'; setView('fines');
+    }catch(err){ showFormError(q('fn_err'), err, {booking_id:'fn_booking', kind:'fn_kind', occurred_at:'fn_occ', reason:'fn_reason', amount:'fn_amount', location:'fn_location', reference:'fn_ref', due_date:'fn_due'}, b); }
   };
 }
 

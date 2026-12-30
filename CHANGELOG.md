@@ -1,5 +1,22 @@
 # Changelog
 
+## Fase G — Finanças: multas ligadas ao contrato, faltas e vendas por canal (Dezembro 2026)
+
+- **Novo ecrã "Finanças"** (menu "Mais" do Dono): valor reservado, quanto a RideMatch trouxe, o que se perdeu em
+  cancelamentos e faltas e **tudo o que está por receber** (taxas, valor em falta na devolução, multas e faturas,
+  com os atrasados assinalados). **Vendas por canal** (RideMatch, balcão, telefone, WhatsApp, site, broker…) com
+  reservas, dias, valor, média e taxa de perda; períodos rápidos ou à escolha; exportação CSV.
+- **Multas ligadas ao contrato:** tipo (trânsito, estacionamento, portagem, combustível, limpeza, atraso, km a mais),
+  data da infração — trânsito, estacionamento e portagens só são aceites se forem do período do aluguer —, n.º do auto
+  e prazo de pagamento. O cliente vê o n.º do contrato e pode **contestar com motivo**; o Dono **mantém e responde** ou
+  **anula** (com motivo) e **regista o pagamento** (dinheiro, M-Pesa, e-Mola, transferência ou descontada da caução,
+  que tem de chegar). Tudo fica no histórico da reserva.
+- **Faltas com taxa:** nas Tarifas, a percentagem que o cliente paga se não comparecer. Ao marcar "Não compareceu" a
+  equipa vê a taxa e pode não a cobrar. Taxas de falta, de cancelamento e o valor em falta na devolução são marcados
+  como recebidos ou perdoados (o cliente é avisado).
+- Sem cobrança pela plataforma, o cliente já não vê "Pagar multa" (pagaria à RideMatch): paga ao Dono, que regista.
+- Outra frota não vê nem mexe em nada disto (testado).
+
 ## Fase F — Tarifas e regras do aluguer (Dezembro 2026)
 
 - **Novo ecrã "Tarifas"** (menu "Mais" do Dono): **épocas** (ex: +20 % no fim de ano, −10 % em fevereiro — para toda

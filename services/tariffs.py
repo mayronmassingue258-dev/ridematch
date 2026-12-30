@@ -93,8 +93,10 @@ def clean_policy(data):
         raise TariffError("Indique quanto o cliente paga se cancelar fora do prazo (ex: 50 %).", "cancel_fee_pct")
     if fee and not hours:
         raise TariffError("Indique até quantas horas antes o cancelamento é grátis (ex: 48).", "cancel_free_hours")
+    no_show = _num(data.get("no_show_fee_pct") if data.get("no_show_fee_pct") not in (None, "") else 0,
+                   "no_show_fee_pct", "a taxa de falta (%)", 0, 100)
     return {"min_age": min_age, "min_license_years": years, "cancel_free_hours": hours, "cancel_fee_pct": fee,
-            "cancel_note": _txt(data.get("cancel_note"), 300) or None}
+            "cancel_note": _txt(data.get("cancel_note"), 300) or None, "no_show_fee_pct": no_show}
 
 
 def pick_season(day, seasons, vehicle_id=None):
@@ -210,6 +212,8 @@ def policy_text(policy):
     if policy.get("cancel_free_hours") and policy.get("cancel_fee_pct"):
         out.append(f"Cancelamento grátis até {policy['cancel_free_hours']} h antes do levantamento; depois disso, "
                    f"o cliente paga {policy['cancel_fee_pct']:g}% do aluguer.")
+    if policy.get("no_show_fee_pct"):
+        out.append(f"Se não comparecer no levantamento sem avisar, o cliente paga {float(policy['no_show_fee_pct']):g}% do aluguer.")
     if policy.get("cancel_note"):
         out.append(policy["cancel_note"])
     return out

@@ -1,0 +1,10 @@
+tests/
+docs/
+private_uploads/
+static/uploads/
+__pycache__/
+*.pyc
+.env
+docker-compose.yml
+render.yaml
+Procfile

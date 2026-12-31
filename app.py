@@ -395,6 +395,13 @@ ALLOWED_PHOTO_EXTENSIONS = {"jpg", "jpeg", "png", "webp"}
 # e os documentos. Sem ela, usa pastas dentro do projecto (apagadas em hospedagens com disco
 # temporário a cada deploy — por isso em produção deve apontar para um disco persistente).
 DATA_DIR = os.environ.get("DATA_DIR")
+# Vercel (e outros alojamentos "serverless"): o disco é só de leitura, exceto /tmp, que se perde a cada
+# arranque. Aí os ficheiros enviados (fotos, documentos, assinaturas) ficam guardados na base de dados
+# (tabela stored_files) e /tmp serve só de cópia rápida. FILE_STORE=db força este modo noutro sítio.
+ON_VERCEL = bool(os.environ.get("VERCEL"))
+if ON_VERCEL and not DATA_DIR:
+    DATA_DIR = "/tmp/ridematch"
+FILE_STORE = os.environ.get("FILE_STORE", "db" if ON_VERCEL else "disk").lower()
 if DATA_DIR:
     UPLOAD_FOLDER = os.path.join(DATA_DIR, "uploads", "inspections")
     VEHICLE_PHOTOS_FOLDER = os.path.join(DATA_DIR, "uploads", "vehicles")
@@ -432,8 +439,68 @@ log = logging.getLogger("ridematch")
 if DATA_DIR:
     @app.get("/uploads/<path:filename>")
     def serve_uploads(filename):
-        """Fotos de veículos/inspeções guardadas no disco persistente (DATA_DIR)."""
-        return send_from_directory(os.path.join(DATA_DIR, "uploads"), filename)
+        """Fotos de veículos/inspeções guardadas no disco persistente (DATA_DIR) ou na base de dados."""
+        folder = os.path.join(DATA_DIR, "uploads")
+        path = os.path.normpath(os.path.join(folder, filename))
+        if not path.startswith(folder + os.sep) or not ensure_local_file(path):
+            return jsonify({"error": "Ficheiro não encontrado."}), 404
+        resp = send_from_directory(folder, filename)
+        resp.headers["Cache-Control"] = "public, max-age=604800, immutable"   # nomes aleatórios: nunca mudam
+        return resp
+
+
+# ---------------------------------------------------------------------------
+# Ficheiros enviados: disco e, em FILE_STORE=db, também a base de dados (sobrevive a reinícios)
+# ---------------------------------------------------------------------------
+_FILES_ROOT = DATA_DIR or BASE_DIR
+
+
+def _file_key(path):
+    return os.path.relpath(os.path.abspath(path), os.path.abspath(_FILES_ROOT)).replace(os.sep, "/")
+
+
+def store_file(path, content):
+    """Grava um ficheiro enviado. Em FILE_STORE=db guarda-o também na base de dados."""
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, "wb") as out:
+        out.write(content)
+    if FILE_STORE == "db":
+        import base64
+        db = get_db()
+        db.execute("DELETE FROM stored_files WHERE path=?", (_file_key(path),))
+        db.execute("INSERT INTO stored_files (path, data, size) VALUES (?,?,?)",
+                   (_file_key(path), base64.b64encode(content).decode(), len(content)))
+        db.commit()
+
+
+def ensure_local_file(path):
+    """True se o ficheiro existe no disco; em FILE_STORE=db vai buscá-lo à base de dados se faltar."""
+    if os.path.isfile(path):
+        return True
+    if FILE_STORE != "db":
+        return False
+    import base64
+    r = get_db().execute("SELECT data FROM stored_files WHERE path=?", (_file_key(path),)).fetchone()
+    if not r:
+        return False
+    try:
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "wb") as out:
+            out.write(base64.b64decode(r["data"]))
+    except (OSError, ValueError):
+        return False
+    return True
+
+
+def remove_stored_file(path):
+    try:
+        os.remove(path)
+    except OSError:
+        pass
+    if FILE_STORE == "db":
+        db = get_db()
+        db.execute("DELETE FROM stored_files WHERE path=?", (_file_key(path),))
+        db.commit()
 
 
 # ---------------------------------------------------------------------------
@@ -1438,6 +1505,14 @@ CREATE TABLE IF NOT EXISTS message_templates (
     updated_by INTEGER REFERENCES users(id),
     updated_at TEXT NOT NULL DEFAULT (datetime('now')),
     UNIQUE(owner_id, key)
+);
+
+CREATE TABLE IF NOT EXISTS stored_files (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    path TEXT NOT NULL UNIQUE,
+    data TEXT NOT NULL,
+    size INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
 
 CREATE TABLE IF NOT EXISTS company_logos (
@@ -3781,7 +3856,9 @@ def upload_vehicle_photos(vid):
             known_hashes.add(p["sha256"])
             continue
         try:
-            with open(os.path.join(VEHICLE_PHOTOS_FOLDER, os.path.basename(p["url"])), "rb") as fh:
+            fp = os.path.join(VEHICLE_PHOTOS_FOLDER, os.path.basename(p["url"]))
+            ensure_local_file(fp)
+            with open(fp, "rb") as fh:
                 known_hashes.add(hashlib.sha256(fh.read()).hexdigest())
         except OSError:
             pass
@@ -3804,10 +3881,8 @@ def upload_vehicle_photos(vid):
         big, ext = optimize_image(content, 1600)
         small, ext_s = optimize_image(content, 640)
         filename, thumbname = f"{base}.{ext}", f"{base}_t.{ext_s}"
-        with open(os.path.join(VEHICLE_PHOTOS_FOLDER, filename), "wb") as out:
-            out.write(big)
-        with open(os.path.join(VEHICLE_PHOTOS_FOLDER, thumbname), "wb") as out:
-            out.write(small)
+        store_file(os.path.join(VEHICLE_PHOTOS_FOLDER, filename), big)
+        store_file(os.path.join(VEHICLE_PHOTOS_FOLDER, thumbname), small)
         url, thumb = f"/uploads/vehicles/{filename}", f"/uploads/vehicles/{thumbname}"
         cur = db.execute("INSERT INTO vehicle_photos (vehicle_id, url, thumb_url, sha256) VALUES (?,?,?,?)",
                          (vid, url, thumb, digest))
@@ -3876,10 +3951,7 @@ def delete_vehicle_photo(vid, pid):
     for u in (photo["url"], photo["thumb_url"]):
         if not u or str(u).startswith("data:"):
             continue
-        try:
-            os.remove(os.path.join(VEHICLE_PHOTOS_FOLDER, os.path.basename(u)))
-        except OSError:
-            pass
+        remove_stored_file(os.path.join(VEHICLE_PHOTOS_FOLDER, os.path.basename(u)))
     log_action(g.current_user["id"], "foto_veiculo_removida", f"veiculo id={vid} foto id={pid}")
     return jsonify({"ok": True})
 
@@ -4714,8 +4786,7 @@ def _save_inspection(db, booking, insp_type, form, files_in):
             continue
         content, kind = optimize_image(content, 1600)
         filename = f"{uuid.uuid4().hex}.{kind}"
-        with open(os.path.join(UPLOAD_FOLDER, filename), "wb") as out:
-            out.write(content)
+        store_file(os.path.join(UPLOAD_FOLDER, filename), content)
         saved_files.append(f"/uploads/inspections/{filename}")
     cur = db.execute(
         """INSERT INTO inspections (booking_id,type,odometer,fuel_level,notes,photos,created_by,accessories,damages)
@@ -6298,8 +6369,7 @@ def create_vehicle_damage(vid):
             raise ValidationError(f"{x.filename}: não é uma imagem JPG/PNG/WEBP.", "photos")
         content, kind = optimize_image(content, 1600)
         name = f"{uuid.uuid4().hex}.{kind}"
-        with open(os.path.join(UPLOAD_FOLDER, name), "wb") as out:
-            out.write(content)
+        store_file(os.path.join(UPLOAD_FOLDER, name), content)
         photos.append(f"/uploads/inspections/{name}")
     cur = db.execute("INSERT INTO damages (vehicle_id, booking_id, customer_id, description, amount, photos, created_by, part, severity, updated_at) "
                      "VALUES (?,?,?,?,?,?,?,?,?,?)", (vid, booking_id, customer_id, dmg["description"], amount, json.dumps(photos),
@@ -8177,9 +8247,7 @@ def _save_signature(data_url):
     if len(content) > 600_000 or image_kind(content) != "png":
         raise ValidationError("Assinatura inválida.", "signature")
     filename = f"assinatura_{uuid.uuid4().hex}.png"
-    os.makedirs(SIGNATURES_FOLDER, exist_ok=True)
-    with open(os.path.join(SIGNATURES_FOLDER, filename), "wb") as out:      # pasta privada: nunca servida ao público
-        out.write(content)
+    store_file(os.path.join(SIGNATURES_FOLDER, filename), content)      # pasta privada: nunca servida ao público
     return f"sig:{filename}"
 
 
@@ -8823,8 +8891,7 @@ def _read_document_upload():
     if len(content) < 10 * 1024:
         raise ValidationError("O ficheiro é demasiado pequeno — envie uma foto legível do documento.", "file")
     stored_name = f"{uuid.uuid4().hex}.{ext}"
-    with open(os.path.join(DOCUMENTS_FOLDER, stored_name), "wb") as out:
-        out.write(content)
+    store_file(os.path.join(DOCUMENTS_FOLDER, stored_name), content)
     return stored_name
 
 
@@ -9018,6 +9085,8 @@ def get_vehicle_document_file(vid, did):
     if not doc or not doc["storage_reference"]:
         return jsonify({"error": "Documento não encontrado."}), 404
     log_action(g.current_user["id"], "documento_acedido", f"documento id={did}")
+    if not ensure_local_file(os.path.join(DOCUMENTS_FOLDER, os.path.basename(doc["storage_reference"]))):
+        return jsonify({"error": "Ficheiro não encontrado."}), 404
     return send_from_directory(DOCUMENTS_FOLDER, doc["storage_reference"])
 
 
@@ -9483,7 +9552,7 @@ def _inspection_photo_path(url):
     """/uploads/inspections/<ficheiro> → caminho no disco (só ficheiros dessa pasta)."""
     name = os.path.basename(str(url or ""))
     path = os.path.join(UPLOAD_FOLDER, name)
-    return path if name and os.path.isfile(path) else None
+    return path if name and ensure_local_file(path) else None
 
 
 @app.get("/api/bookings/<int:bid>/document.pdf")
@@ -9536,7 +9605,7 @@ def _signature_file(ref):
         return None
     if str(ref).startswith("sig:"):
         path = os.path.join(SIGNATURES_FOLDER, os.path.basename(str(ref)[4:]))
-        return path if os.path.isfile(path) else None
+        return path if ensure_local_file(path) else None
     return _inspection_photo_path(ref)
 
 
@@ -11213,8 +11282,7 @@ def upload_owner_document():
     owner = g.current_user
     expires_at = _v_expiry(request.form.get("expires_at"), False)
     stored_name = f"{uuid.uuid4().hex}.{ext}"
-    with open(os.path.join(DOCUMENTS_FOLDER, stored_name), "wb") as out:
-        out.write(content)
+    store_file(os.path.join(DOCUMENTS_FOLDER, stored_name), content)
     db = get_db()
     db.execute(
         "INSERT INTO documents (owner_id, document_type, status, storage_reference, expires_at) VALUES (?,?,?,?,?)",
@@ -11259,6 +11327,8 @@ def get_document_file(did):
     if not doc["storage_reference"]:
         return jsonify({"error": "Ficheiro não encontrado."}), 404
     log_action(g.current_user["id"], "documento_acedido", f"documento id={did}")
+    if not ensure_local_file(os.path.join(DOCUMENTS_FOLDER, os.path.basename(doc["storage_reference"]))):
+        return jsonify({"error": "Ficheiro não encontrado."}), 404
     return send_from_directory(DOCUMENTS_FOLDER, doc["storage_reference"])
 
 

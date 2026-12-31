@@ -1229,6 +1229,41 @@ b.pos{ color:var(--ok); }
 <div class="toast" id="toast"></div>
 
 <script>
+/* ---------- Envio de ficheiros: fotos reduzidas no telemóvel antes de enviar ----------
+   Poupa dados móveis e respeita o limite do servidor (~4,5 MB por envio). O servidor volta a otimizar. */
+(function(){
+  const MAX_BODY = 4.3 * 1024 * 1024, SHRINK_FROM = 450 * 1024, MAX_SIDE = 2000;
+  const shrink = (file)=> new Promise((resolve)=>{
+    if(!/^image\/(jpeg|png|webp)$/.test(file.type) || file.size < SHRINK_FROM) return resolve(file);
+    const url = URL.createObjectURL(file), img = new Image();
+    img.onload = ()=>{
+      URL.revokeObjectURL(url);
+      const k = Math.min(1, MAX_SIDE / Math.max(img.naturalWidth, img.naturalHeight));
+      const c = document.createElement('canvas'); c.width = Math.round(img.naturalWidth*k); c.height = Math.round(img.naturalHeight*k);
+      const ctx = c.getContext('2d'); ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, c.width, c.height); ctx.drawImage(img, 0, 0, c.width, c.height);
+      c.toBlob(b=> resolve(b && b.size < file.size ? new File([b], file.name.replace(/\.\w+$/, '') + '.jpg', {type:'image/jpeg'}) : file), 'image/jpeg', 0.85);
+    };
+    img.onerror = ()=>{ URL.revokeObjectURL(url); resolve(file); };
+    img.src = url;
+  });
+  const origFetch = window.fetch.bind(window);
+  window.fetch = async (input, opts)=>{
+    if(opts && opts.body instanceof FormData){
+      const fd = new FormData(); let total = 0;
+      for(const [k, v] of opts.body.entries()){
+        const val = v instanceof File ? await shrink(v) : v;
+        total += val instanceof File ? val.size : String(val).length;
+        if(val instanceof File) fd.append(k, val, val.name); else fd.append(k, val);
+      }
+      if(total > MAX_BODY) throw new Error('Os ficheiros são grandes demais para enviar de uma vez (máximo cerca de 4 MB). Envie menos fotos de cada vez ou um PDF mais leve.');
+      opts = {...opts, body: fd};
+    }
+    const res = await origFetch(input, opts);
+    if(res.status === 413) throw new Error('O envio é grande demais (máximo cerca de 4 MB). Envie menos fotos de cada vez.');
+    return res;
+  };
+})();
+
 /* ============================================================
    RideMatch — Frontend SPA (vanilla JS, ligado à API Flask)
    ============================================================ */

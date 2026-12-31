@@ -63,6 +63,7 @@ from services import fleet_care as care_svc
 from services import customers as care_cust
 from services import tariffs
 from services import finance as fin
+from services import company_settings as cset
 from services.nl_parser import FIELD_LABELS as NL_FIELD_LABELS, interpret as nl_interpret
 from services.gps import (clean_position as gps_clean_position, geofence_transitions as gps_geofence_transitions,
                           parse_osmand as gps_parse_osmand,
@@ -1077,7 +1078,7 @@ CREATE TABLE IF NOT EXISTS business_members (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     owner_id INTEGER NOT NULL REFERENCES users(id),
     user_id INTEGER NOT NULL UNIQUE REFERENCES users(id),
-    role TEXT NOT NULL CHECK(role IN ('admin_empresa','gestor_frota','operador_reservas','motorista')),
+    role TEXT NOT NULL CHECK(role IN ('admin_empresa','gestor_frota','operador_reservas','motorista','mecanico')),
     status TEXT NOT NULL DEFAULT 'ativo' CHECK(status IN ('ativo','suspenso')),
     invited_by INTEGER REFERENCES users(id),
     created_at TEXT NOT NULL DEFAULT (datetime('now'))
@@ -1417,6 +1418,37 @@ CREATE TABLE IF NOT EXISTS booking_extras (
     excess_amount REAL
 );
 
+CREATE TABLE IF NOT EXISTS branches (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    owner_id INTEGER NOT NULL REFERENCES users(id),
+    name TEXT NOT NULL,
+    city TEXT NOT NULL,
+    address TEXT,
+    phone TEXT,
+    active INTEGER NOT NULL DEFAULT 1,
+    created_by INTEGER REFERENCES users(id),
+    created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+CREATE TABLE IF NOT EXISTS message_templates (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    owner_id INTEGER NOT NULL REFERENCES users(id),
+    key TEXT NOT NULL,
+    body TEXT NOT NULL,
+    updated_by INTEGER REFERENCES users(id),
+    updated_at TEXT NOT NULL DEFAULT (datetime('now')),
+    UNIQUE(owner_id, key)
+);
+
+CREATE TABLE IF NOT EXISTS company_logos (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    owner_id INTEGER NOT NULL UNIQUE REFERENCES users(id),
+    mime TEXT NOT NULL,
+    data TEXT NOT NULL,
+    updated_by INTEGER REFERENCES users(id),
+    updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
 CREATE TABLE IF NOT EXISTS rental_policies (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     owner_id INTEGER NOT NULL UNIQUE REFERENCES users(id),
@@ -1667,6 +1699,8 @@ def migrate_db_postgres():
     db = _raw_connect()
     column_migrations = [
         ("bookings", "business_client_id", "INTEGER"),     # Fase E: reserva de uma empresa cliente (B2B)
+        # Fase H: filial do veículo e do funcionário
+        ("vehicles", "branch_id", "INTEGER"),
         # Fase G: multas ligadas ao contrato (tipo, data da infração, prazo, pagamento, contestação e decisão)
         ("fines", "kind", "TEXT"), ("fines", "occurred_at", "TEXT"), ("fines", "reference", "TEXT"),
         ("fines", "due_date", "TEXT"), ("fines", "paid_at", "TEXT"), ("fines", "paid_method", "TEXT"),
@@ -1883,6 +1917,12 @@ def migrate_db_postgres():
         "CREATE INDEX IF NOT EXISTS idx_appeals_status ON appeals(status, kind)",
         "CREATE INDEX IF NOT EXISTS idx_customer_reviews_customer ON customer_reviews(customer_id)",
         "ALTER TABLE rental_policies ADD COLUMN IF NOT EXISTS no_show_fee_pct REAL NOT NULL DEFAULT 0",   # Fase G
+        "ALTER TABLE business_members ADD COLUMN IF NOT EXISTS branch_id INTEGER",   # Fase H: filial do funcionário
+        "ALTER TABLE business_members DROP CONSTRAINT IF EXISTS business_members_role_check",   # Fase H: mecânico
+        "ALTER TABLE business_members ADD CONSTRAINT business_members_role_check CHECK (role IN "
+        "('admin_empresa','gestor_frota','operador_reservas','motorista','mecanico'))",
+        "CREATE INDEX IF NOT EXISTS idx_branches_owner ON branches(owner_id)",
+        "CREATE INDEX IF NOT EXISTS idx_security_logs_user ON security_logs(user_id, created_at)",
         "ALTER TABLE fines DROP CONSTRAINT IF EXISTS fines_status_check",
         "ALTER TABLE fines ADD CONSTRAINT fines_status_check CHECK (status IN ('pendente','paga','contestada','anulada'))",
         "CREATE INDEX IF NOT EXISTS idx_fines_vehicle ON fines(vehicle_id, status)",
@@ -2309,7 +2349,10 @@ ENDPOINT_PERMISSIONS = {
     "list_messages": "messages", "send_message": "messages", "list_conversations": "messages",
     "create_maintenance": "maintenance", "list_vehicle_maintenance": "maintenance", "upcoming_maintenance": "maintenance",
     "list_maintenance_plans": "maintenance", "save_maintenance_plan": "maintenance", "stop_maintenance_plan": "maintenance",
-    "list_vehicle_damages": "vehicles.view", "create_vehicle_damage": "vehicles.manage", "update_damage": "vehicles.manage",
+    "list_vehicle_damages": "vehicles.view", "create_vehicle_damage": "damages", "update_damage": "damages",
+    "owner_settings": "settings", "create_branch": "settings", "update_branch": "settings", "upload_logo": "settings",
+    "delete_logo": "settings", "save_message_template": "settings", "owner_message_templates": "bookings.view",
+    "team_activity": "members", "set_vehicle_branch": "vehicles.manage", "list_branches": "vehicles.view",
     "vehicle_file": "vehicles.view",
     "owner_clients": "bookings.view", "owner_client_file": "bookings.view", "owner_client_update": "bookings.manage",
     "owner_client_note": "bookings.view", "owner_client_note_delete": "bookings.view",
@@ -2456,6 +2499,11 @@ def _validation_error(e):
 
 @app.errorhandler(tariffs.TariffError)
 def _tariff_error(e):
+    return jsonify({"error": str(e), "field": e.field}), 400
+
+
+@app.errorhandler(cset.SettingsError)
+def _settings_error(e):
     return jsonify({"error": str(e), "field": e.field}), 400
 
 
@@ -2607,18 +2655,20 @@ def owner_verification_state(db, owner_id):
 ALL_TEAM_PERMS = frozenset({
     "dashboard", "vehicles.view", "vehicles.manage", "bookings.view", "bookings.manage", "trips", "inspections",
     "calendar", "maintenance", "finance.reports", "finance.wallet", "messages", "reviews", "fines",
-    "location.view", "location.share", "members", "company_profile", "invoices"})
+    "location.view", "location.share", "members", "company_profile", "invoices", "settings", "damages"})
 ROLE_PERMISSIONS = {
     "admin_empresa": ALL_TEAM_PERMS - {"company_profile"},
     "gestor_frota": frozenset({"dashboard", "vehicles.view", "vehicles.manage", "bookings.view", "bookings.manage",
                                "trips", "inspections", "calendar", "maintenance", "finance.reports", "messages",
-                               "reviews", "fines", "location.view", "location.share", "invoices"}),
+                               "reviews", "fines", "location.view", "location.share", "invoices", "damages"}),
     "operador_reservas": frozenset({"dashboard", "vehicles.view", "bookings.view", "bookings.manage", "trips",
                                     "inspections", "calendar", "messages", "reviews", "fines", "location.view", "invoices"}),
     "motorista": frozenset({"bookings.view", "trips", "inspections", "messages", "location.view", "location.share"}),
+    # Fase H: oficina — vê a frota e trata de manutenção e danos; sem reservas, clientes nem dinheiro
+    "mecanico": frozenset({"vehicles.view", "maintenance", "damages", "calendar"}),
 }
 TEAM_ROLE_LABELS = {"dono": "Dono", "admin_empresa": "Administrador da empresa", "gestor_frota": "Gestor de frota",
-                    "operador_reservas": "Operador de reservas", "motorista": "Motorista"}
+                    "operador_reservas": "Operador de reservas", "motorista": "Motorista", "mecanico": "Mecânico"}
 
 
 def team_context(user=None):
@@ -6333,7 +6383,8 @@ def vehicle_file(vid):
                                                  (vid, today.isoformat())).fetchall()]
     bookings = [row_to_dict(b) for b in db.execute(
         "SELECT b.id, b.start_date, b.end_date, b.status, b.total_price, b.source, u.name AS customer_name FROM bookings b "
-        "JOIN users u ON u.id=b.user_id WHERE b.vehicle_id=? ORDER BY b.start_date DESC, b.id DESC LIMIT 10", (vid,)).fetchall()]
+        "JOIN users u ON u.id=b.user_id WHERE b.vehicle_id=? ORDER BY b.start_date DESC, b.id DESC LIMIT 10", (vid,)).fetchall()] \
+        if has_perm("bookings.view") else []          # o mecânico não vê clientes nem valores das reservas
     damages = vehicle_damages(db, vid)
     stats = db.execute("SELECT COUNT(*) n, COALESCE(SUM(CASE WHEN status IN ('confirmada','em_curso','concluida') THEN 1 ELSE 0 END),0) done "
                        "FROM bookings WHERE vehicle_id=?", (vid,)).fetchone()
@@ -7089,13 +7140,14 @@ def _fleet_profitability(db, p_from, p_to, vehicle_id=None):
 # Fase G — Finanças da frota: vendas por canal, faltas e tudo o que está por receber
 # ---------------------------------------------------------------------------
 
-def _finance_data(db, p_from, p_to):
+def _finance_data(db, p_from, p_to, branch_id=None):
     oid = fleet_owner_id()
     rows = [row_to_dict(r) for r in db.execute(
         "SELECT b.id, b.source, b.status, b.start_date, b.end_date, b.total_price, b.discount_amount, b.driver_fee_amount, "
         "b.extras_amount, b.cancellation_fee, b.fee_status FROM bookings b JOIN vehicles v ON v.id=b.vehicle_id "
-        "WHERE v.owner_id=? AND b.start_date >= ? AND b.start_date <= ? AND b.status <> 'pendente'",
-        (oid, p_from.isoformat(), p_to.isoformat())).fetchall()]
+        "WHERE v.owner_id=? AND b.start_date >= ? AND b.start_date <= ? AND b.status <> 'pendente'"
+        + (" AND v.branch_id=?" if branch_id else ""),
+        (oid, p_from.isoformat(), p_to.isoformat()) + ((branch_id,) if branch_id else ())).fetchall()]
     channels, totals = fin.channel_report(rows)
     today = _local_now().date()
     q = lambda sql, args: [row_to_dict(r) for r in db.execute(sql, args).fetchall()]
@@ -7136,14 +7188,17 @@ def _finance_data(db, p_from, p_to):
     return {"from": p_from.isoformat(), "to": p_to.isoformat(), "channels": channels, "totals": totals,
             "receivable": receivable, "no_shows": no_shows, "pay_methods": fin.PAY_METHODS, "fine_kinds":
             {k: v["label"] for k, v in fin.FINE_KINDS.items()}, "fine_kinds_in_period":
-            [k for k, v in fin.FINE_KINDS.items() if v["no_periodo"]], "billing_active": billing_active()}
+            [k for k, v in fin.FINE_KINDS.items() if v["no_periodo"]], "billing_active": billing_active(),
+            "branches": [row_to_dict(r) for r in db.execute("SELECT id, name FROM branches WHERE owner_id=? AND active=1 ORDER BY name",
+                                                             (oid,)).fetchall()], "branch_id": branch_id}
 
 
 @app.get("/api/owner/finance")
 @require_roles("operador")
 def owner_finance():
     p_from, p_to = parse_period()
-    return jsonify(_finance_data(get_db(), p_from, p_to))
+    db = get_db()
+    return jsonify(_finance_data(db, p_from, p_to, _branch_of_fleet(db, request.args.get("branch_id"), fleet_owner_id())))
 
 
 @app.get("/api/owner/reports/channels.csv")
@@ -7159,6 +7214,217 @@ def report_channels_csv():
     return _csv_response(f"vendas-por-canal-{d['from']}-a-{d['to']}.csv",
                         ["Canal", "Pedidos", "Reservas", "Dias", "Valor (MT)", "Valor médio (MT)", "% do valor",
                          "Cancelamentos", "Faltas", "Taxas (MT)"], rows)
+
+
+# ---------------------------------------------------------------------------
+# Fase H — Definições da frota: logótipo, filiais, modelos de mensagens e registo de atividade
+# ---------------------------------------------------------------------------
+
+def _branch_of_fleet(db, branch_id, owner_id):
+    """Valida que a filial é desta frota (None = sem filial)."""
+    if branch_id in (None, "", 0, "0"):
+        return None
+    try:
+        bid = int(branch_id)
+    except (TypeError, ValueError):
+        raise ValidationError("Filial inválida.", "branch_id")
+    if not db.execute("SELECT 1 FROM branches WHERE id=? AND owner_id=?", (bid, owner_id)).fetchone():
+        raise ValidationError("Essa filial não é da sua frota.", "branch_id")
+    return bid
+
+
+def _logo_bytes(db, owner_id):
+    import base64
+    r = db.execute("SELECT data FROM company_logos WHERE owner_id=?", (owner_id,)).fetchone()
+    if not r:
+        return None
+    try:
+        return base64.b64decode(r["data"])
+    except ValueError:
+        return None
+
+
+def _templates_for(db, owner_id):
+    saved = {r["key"]: r["body"] for r in db.execute("SELECT key, body FROM message_templates WHERE owner_id=?", (owner_id,)).fetchall()}
+    return {k: {"label": t["label"], "when": t["when"], "default": t["default"], "body": saved.get(k)} for k, t in cset.TEMPLATES.items()}
+
+
+@app.get("/api/owner/settings")
+@require_roles("operador")
+def owner_settings():
+    db = get_db()
+    oid = fleet_owner_id()
+    owner = db.execute("SELECT owner_type FROM users WHERE id=?", (oid,)).fetchone()
+    branches = [row_to_dict(r) for r in db.execute(
+        "SELECT b.*, (SELECT COUNT(*) FROM vehicles v WHERE v.branch_id=b.id AND v.owner_id=b.owner_id) AS vehicles, "
+        "(SELECT COUNT(*) FROM business_members m WHERE m.branch_id=b.id AND m.owner_id=b.owner_id) AS members "
+        "FROM branches b WHERE b.owner_id=? ORDER BY b.active DESC, b.name", (oid,)).fetchall()]
+    logo = db.execute("SELECT updated_at FROM company_logos WHERE owner_id=?", (oid,)).fetchone()
+    return jsonify({"is_company": bool(owner and owner["owner_type"] == "company"), "company": company_display_name(oid),
+                    "branches": branches, "logo_url": f"/api/owners/{oid}/logo?v={logo['updated_at'].replace(' ', 'T')}" if logo else None,
+                    "templates": _templates_for(db, oid), "placeholders": cset.PLACEHOLDERS,
+                    "can_activity": has_perm("members") or team_context()["role"] == "dono"})
+
+
+@app.post("/api/owner/branches")
+@require_roles("operador")
+def create_branch():
+    db = get_db()
+    d = cset.clean_branch(request.get_json(force=True, silent=True) or {})
+    oid = fleet_owner_id()
+    if db.execute("SELECT 1 FROM branches WHERE owner_id=? AND LOWER(name)=LOWER(?)", (oid, d["name"])).fetchone():
+        raise ValidationError("Já tem uma filial com esse nome.", "name")
+    cur = db.execute("INSERT INTO branches (owner_id, name, city, address, phone, created_by) VALUES (?,?,?,?,?,?)",
+                     (oid, d["name"], d["city"], d["address"], d["phone"], g.current_user["id"]))
+    db.commit()
+    log_action(g.current_user["id"], "filial_criada", d["name"])
+    return jsonify({"id": cur.lastrowid}), 201
+
+
+@app.put("/api/owner/branches/<int:bid>")
+@require_roles("operador")
+def update_branch(bid):
+    db = get_db()
+    oid = fleet_owner_id()
+    if not db.execute("SELECT 1 FROM branches WHERE id=? AND owner_id=?", (bid, oid)).fetchone():
+        return jsonify({"error": "Filial não encontrada."}), 404
+    data = request.get_json(force=True, silent=True) or {}
+    if set(data) == {"active"}:
+        db.execute("UPDATE branches SET active=? WHERE id=?", (1 if data["active"] else 0, bid))
+    else:
+        d = cset.clean_branch(data)
+        if db.execute("SELECT 1 FROM branches WHERE owner_id=? AND LOWER(name)=LOWER(?) AND id<>?", (oid, d["name"], bid)).fetchone():
+            raise ValidationError("Já tem uma filial com esse nome.", "name")
+        db.execute("UPDATE branches SET name=?, city=?, address=?, phone=? WHERE id=?",
+                   (d["name"], d["city"], d["address"], d["phone"], bid))
+    db.commit()
+    log_action(g.current_user["id"], "filial_editada", f"id={bid}")
+    return jsonify({"ok": True})
+
+
+@app.get("/api/owner/branches")
+@require_roles("operador")
+def list_branches():
+    rows = get_db().execute("SELECT id, name, city, address, phone FROM branches WHERE owner_id=? AND active=1 ORDER BY name",
+                            (fleet_owner_id(),)).fetchall()
+    return jsonify([row_to_dict(r) for r in rows])
+
+
+@app.put("/api/vehicles/<int:vid>/branch")
+@require_roles("operador")
+def set_vehicle_branch(vid):
+    db = get_db()
+    vehicle, err = fleet_vehicle(db, vid)
+    if err:
+        return err
+    branch_id = _branch_of_fleet(db, (request.get_json(force=True, silent=True) or {}).get("branch_id"), fleet_owner_id())
+    db.execute("UPDATE vehicles SET branch_id=? WHERE id=?", (branch_id, vid))
+    db.commit()
+    log_action(g.current_user["id"], "veiculo_atualizado", f"veiculo id={vid} filial={branch_id}")
+    return jsonify({"ok": True, "branch_id": branch_id})
+
+
+@app.post("/api/owner/logo")
+@require_roles("operador")
+def upload_logo():
+    import base64
+    f = request.files.get("logo")
+    if not f:
+        raise ValidationError("Escolha a imagem do logótipo.", "logo")
+    content = f.read()
+    if not image_kind(content):
+        raise ValidationError("O logótipo tem de ser uma imagem JPG, PNG ou WEBP.", "logo")
+    if len(content) > 3 * 1024 * 1024:
+        raise ValidationError("A imagem é grande demais (máximo 3 MB).", "logo")
+    data, kind = optimize_image(content, 480)
+    db = get_db()
+    oid = fleet_owner_id()
+    now = _local_now().strftime("%Y-%m-%d %H:%M:%S")
+    db.execute("INSERT INTO company_logos (owner_id, mime, data, updated_by, updated_at) VALUES (?,?,?,?,?) "
+               "ON CONFLICT (owner_id) DO UPDATE SET mime=EXCLUDED.mime, data=EXCLUDED.data, updated_by=EXCLUDED.updated_by, "
+               "updated_at=EXCLUDED.updated_at",
+               (oid, "image/jpeg" if kind == "jpg" else f"image/{kind}", base64.b64encode(data).decode(), g.current_user["id"], now))
+    db.commit()
+    log_action(g.current_user["id"], "logotipo", f"{len(data)} bytes")
+    return jsonify({"ok": True, "logo_url": f"/api/owners/{oid}/logo?v={now.replace(' ', 'T')}"}), 201
+
+
+@app.delete("/api/owner/logo")
+@require_roles("operador")
+def delete_logo():
+    db = get_db()
+    db.execute("DELETE FROM company_logos WHERE owner_id=?", (fleet_owner_id(),))
+    db.commit()
+    log_action(g.current_user["id"], "logotipo", "removido")
+    return jsonify({"ok": True})
+
+
+@app.get("/api/owners/<int:oid>/logo")
+def owner_logo(oid):
+    """Logótipo público da empresa (aparece nos documentos e na ficha dos carros)."""
+    import base64
+    r = get_db().execute("SELECT mime, data FROM company_logos WHERE owner_id=?", (oid,)).fetchone()
+    if not r:
+        return jsonify({"error": "Sem logótipo."}), 404
+    resp = app.response_class(base64.b64decode(r["data"]), mimetype=r["mime"])
+    resp.headers["Cache-Control"] = "public, max-age=86400"
+    return resp
+
+
+@app.put("/api/owner/message-templates/<key>")
+@require_roles("operador")
+def save_message_template(key):
+    db = get_db()
+    oid = fleet_owner_id()
+    body = cset.clean_template(key, (request.get_json(force=True, silent=True) or {}).get("body"))
+    if body is None:
+        db.execute("DELETE FROM message_templates WHERE owner_id=? AND key=?", (oid, key))
+    else:
+        db.execute("INSERT INTO message_templates (owner_id, key, body, updated_by, updated_at) VALUES (?,?,?,?,?) "
+                   "ON CONFLICT (owner_id, key) DO UPDATE SET body=EXCLUDED.body, updated_by=EXCLUDED.updated_by, "
+                   "updated_at=EXCLUDED.updated_at", (oid, key, body, g.current_user["id"], _local_now().strftime("%Y-%m-%d %H:%M:%S")))
+    db.commit()
+    log_action(g.current_user["id"], "modelo_mensagem", key)
+    return jsonify({"ok": True, "body": body})
+
+
+@app.get("/api/owner/message-templates")
+@require_roles("operador")
+def owner_message_templates():
+    """Textos de WhatsApp que a equipa usa (o da empresa, ou o da RideMatch se não houver)."""
+    db = get_db()
+    oid = fleet_owner_id()
+    t = _templates_for(db, oid)
+    return jsonify({"templates": {k: v["body"] or v["default"] for k, v in t.items()}, "empresa": company_display_name(oid)})
+
+
+@app.get("/api/owner/activity")
+@require_roles("operador")
+def team_activity():
+    """Quem fez o quê na frota: o Dono e os funcionários. Só ações de trabalho; nunca dados de outra empresa."""
+    db = get_db()
+    oid = fleet_owner_id()
+    people = {oid: {"name": None, "role": "Dono"}}
+    for r in db.execute("SELECT bm.user_id, bm.role FROM business_members bm WHERE bm.owner_id=?", (oid,)).fetchall():
+        people[r["user_id"]] = {"role": TEAM_ROLE_LABELS.get(r["role"], r["role"])}
+    who = request.args.get("user_id")
+    ids = [int(who)] if who and who.isdigit() and int(who) in people else list(people)
+    actions = list(cset.ACTIONS)
+    try:
+        limit = max(10, min(300, int(request.args.get("limit", 100))))
+    except ValueError:
+        limit = 100
+    rows = db.execute(
+        f"SELECT s.user_id, s.action, s.detail, s.created_at, u.name FROM security_logs s JOIN users u ON u.id=s.user_id "
+        f"WHERE s.user_id IN ({','.join('?' * len(ids))}) AND s.action IN ({','.join('?' * len(actions))}) "
+        f"ORDER BY s.id DESC LIMIT ?", ids + actions + [limit]).fetchall()
+    plates = {r["id"]: r["plate"] for r in db.execute("SELECT id, plate FROM vehicles WHERE owner_id=?", (oid,)).fetchall()}
+    names = {r["id"]: r["name"] for r in db.execute(
+        f"SELECT id, name FROM users WHERE id IN ({','.join('?' * len(people))})", list(people)).fetchall()}
+    return jsonify({"items": [{"user_id": r["user_id"], "name": r["name"], "role": people[r["user_id"]]["role"],
+                               "action": r["action"], "label": cset.action_label(r["action"]),
+                               "detail": cset.clean_detail(r["detail"], plates), "created_at": r["created_at"]} for r in rows],
+                    "people": [{"id": k, "name": names.get(k), "role": v["role"]} for k, v in people.items()]})
 
 
 @app.get("/api/owner/profitability")
@@ -9256,7 +9522,7 @@ def booking_document_pdf(bid):
         datetime.date.fromisoformat(str(b["end_date"])[:10]), t["title"], render_contract(t["body"], fields),
         CONTRACT_LEGAL_NOTE, accepted, operation_summary(db, bid), inspections,
         signature_path=_signature_file(b["signature_path"]), signed_by=b["signed_by"],
-        closing=_closing_summary(b))
+        closing=_closing_summary(b), owner_logo=_logo_bytes(db, booking["vehicle_owner_id"]))
     log_action(g.current_user["id"], "documento_reserva_pdf", f"reserva id={bid}")
     return _pdf_response(f"reserva_{fields['contrato_numero']}.pdf", pdf)
 
@@ -10085,8 +10351,9 @@ def list_team_members():
     if err:
         return err
     rows = get_db().execute(
-        "SELECT bm.id, bm.role, bm.status, bm.created_at, u.id AS user_id, u.name, u.email, u.phone FROM business_members bm "
-        "JOIN users u ON u.id=bm.user_id WHERE bm.owner_id=? ORDER BY bm.status, u.name", (owner["id"],)).fetchall()
+        "SELECT bm.id, bm.role, bm.status, bm.created_at, bm.branch_id, br.name AS branch_name, u.id AS user_id, u.name, "
+        "u.email, u.phone FROM business_members bm JOIN users u ON u.id=bm.user_id LEFT JOIN branches br ON br.id=bm.branch_id "
+        "WHERE bm.owner_id=? ORDER BY bm.status, u.name", (owner["id"],)).fetchall()
     return jsonify({"company": company_display_name(owner["id"]), "members": [row_to_dict(r) for r in rows],
                     "roles": {k: v for k, v in TEAM_ROLE_LABELS.items() if k != "dono"}})
 
@@ -10149,7 +10416,10 @@ def update_team_member(member_user_id):
         raise ValidationError("Função ou estado inválido.", "role")
     if role == "admin_empresa" and me["role"] != "dono":
         return jsonify({"error": "Só o Dono da empresa pode nomear administradores."}), 403
-    db.execute("UPDATE business_members SET role=?, status=? WHERE id=?", (role, status, m["id"]))
+    branch_id = m["branch_id"]
+    if "branch_id" in data:
+        branch_id = _branch_of_fleet(db, data.get("branch_id"), owner["id"])
+    db.execute("UPDATE business_members SET role=?, status=?, branch_id=? WHERE id=?", (role, status, branch_id, m["id"]))
     if status == "suspenso" or role != "motorista":
         # motorista suspenso ou que mudou de função deixa de ter viagens futuras atribuídas
         db.execute("UPDATE bookings SET assigned_driver_id=NULL WHERE assigned_driver_id=? AND status IN ('pendente','confirmada')",
@@ -10622,6 +10892,7 @@ def invoice_pdf(iid):
         "lines": d["lines"], "subtotal": d["subtotal"], "vat_rate": d["vat_rate"], "vat_amount": d["vat_amount"],
         "vat_mode_label": "Sem IVA." if d["vat_mode"] == "sem" else None, "total": d["total"], "payment": d["payment"],
         "notes": d.get("notes"), "ridematch": d["from_ridematch"], "paid_info": paid_info,
+        "logo": None if d["from_ridematch"] else _logo_bytes(db, row["issuer_id"]),
         "footer": f"{d['title']} {d['number']} · " + ("RideMatch" if d["from_ridematch"]
                                                       else f"emitida por {d['issuer'].get('name')} através da RideMatch")})
     log_action(g.current_user["id"], "fatura_pdf", d["number"])

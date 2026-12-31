@@ -59,13 +59,34 @@ def _doc(buf, title):
     return doc, footer
 
 
-def _header(st, title, owner_name, period_from, period_to):
+def _owner_logo(data, width=44 * mm, height=18 * mm, align="RIGHT"):
+    """Logótipo da empresa (bytes). Devolve None se faltar ou não se conseguir ler."""
+    if not data:
+        return None
+    try:
+        img = Image(io.BytesIO(data), width=width, height=height, kind="proportional")
+        img.hAlign = align
+        return img
+    except Exception:  # noqa: BLE001 — logótipo estragado: o documento sai sem ele
+        return None
+
+
+def _header(st, title, owner_name, period_from, period_to, owner_logo=None):
     parts = []
+    mine = _owner_logo(owner_logo)
     if os.path.exists(LOGO):
         logo = Image(LOGO, width=46 * mm, height=13 * mm)
         logo.hAlign = "LEFT"
-        parts.append(logo)
+        if mine:
+            row = Table([[logo, mine]], colWidths=[90 * mm, 90 * mm])
+            row.setStyle(TableStyle([("VALIGN", (0, 0), (-1, -1), "MIDDLE"), ("LEFTPADDING", (0, 0), (-1, -1), 0),
+                                     ("RIGHTPADDING", (0, 0), (-1, -1), 0), ("ALIGN", (1, 0), (1, 0), "RIGHT")]))
+            parts.append(row)
+        else:
+            parts.append(logo)
         parts.append(Spacer(1, 4 * mm))
+    elif mine:
+        parts += [mine, Spacer(1, 4 * mm)]
     parts.append(Paragraph(title, st["title"]))
     parts.append(Paragraph(f"{owner_name} · período de {period_from.strftime('%d/%m/%Y')} a {period_to.strftime('%d/%m/%Y')}", st["sub"]))
     parts.append(Spacer(1, 5 * mm))
@@ -185,7 +206,7 @@ def _photo_grid(paths, cols=4, width=62 * mm):
 
 
 def booking_document_pdf(number, owner_name, period_from, period_to, contract_title, contract_text, legal_note,
-                         accepted, operation, inspections, signature_path=None, signed_by=None, closing=None):
+                         accepted, operation, inspections, signature_path=None, signed_by=None, closing=None, owner_logo=None):
     """Documento da reserva: contrato aceite + inspeções de entrega/devolução (com fotos) + comparação.
     inspections: [{label, created_at, odometer, fuel, accessories, damages, notes, customer_response, photo_paths}]"""
     from reportlab.lib.pagesizes import A4 as PORTRAIT
@@ -205,7 +226,7 @@ def booking_document_pdf(number, owner_name, period_from, period_to, contract_ti
     doc = SimpleDocTemplate(buf, pagesize=PORTRAIT, leftMargin=15 * mm, rightMargin=15 * mm, topMargin=12 * mm,
                             bottomMargin=16 * mm, title=title, author="RideMatch")
     global_width = PORTRAIT[0] - 30 * mm
-    story = _header(st, f"{_esc(contract_title)} — {number}", owner_name, period_from, period_to)
+    story = _header(st, f"{_esc(contract_title)} — {number}", owner_name, period_from, period_to, owner_logo)
     story.append(Paragraph(_esc(accepted), st["sub"]))
     story.append(Spacer(1, 4 * mm))
     for para in (contract_text or "").split("\n"):
@@ -307,6 +328,9 @@ def invoice_pdf(inv):
         return [Paragraph(label, st["h3"]), Paragraph("<br/>".join(lines), st["body"])]
 
     left = []
+    mine = None if inv.get("ridematch") else _owner_logo(inv.get("logo"), width=40 * mm, height=16 * mm, align="LEFT")
+    if mine:
+        left += [mine, Spacer(1, 2 * mm)]
     if inv.get("ridematch") and os.path.exists(LOGO):
         try:
             left.append(Image(LOGO, width=36 * mm, height=10 * mm, hAlign="LEFT", kind="proportional"))

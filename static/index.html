@@ -778,6 +778,15 @@ td.veh-actions .input.veh-status{ width:auto; max-width:128px; padding:5px 8px; 
 .cf-note-new{ display:flex; gap:8px; align-items:flex-start; margin:4px 0 8px; } .cf-note-new textarea{ flex:1; resize:vertical; }
 tr.row-danger td{ background:rgba(220,38,38,.05); } tr.row-muted td{ opacity:.6; }
 .cust-link{ color:inherit; text-decoration:underline dotted; }
+.st-logo{ display:flex; gap:18px; align-items:center; flex-wrap:wrap; }
+.st-logo img, .st-logo-empty{ width:200px; height:90px; object-fit:contain; border:1px dashed var(--border); border-radius:12px; background:#fff; }
+.st-logo-empty{ display:flex; align-items:center; justify-content:center; color:var(--text-soft); font-size:13px; }
+.st-file{ display:inline-flex; cursor:pointer; }
+.st-tpl{ padding:12px 0; border-top:1px solid var(--border); } .st-tpl:first-of-type{ border-top:0; }
+.st-tpl-h{ margin-bottom:6px; } .st-ph{ display:flex; flex-wrap:wrap; gap:5px; margin:6px 0; } .ph-chip{ padding:3px 8px; font-size:11.5px; font-family:ui-monospace,monospace; }
+.st-preview{ font-size:13px; padding:8px 10px; border-radius:10px; background:#e7f8ee; color:#123; } .st-tpl-a{ display:flex; gap:8px; margin-top:8px; }
+.st-acts{ display:flex; flex-direction:column; } .st-act{ display:flex; justify-content:space-between; gap:12px; padding:9px 0; border-top:1px solid var(--border); font-size:13.5px; }
+.fin-branch{ width:auto; padding:6px 10px; font-size:13px; }
 .fin-period{ display:flex; flex-wrap:wrap; align-items:center; gap:8px; margin-bottom:14px; }
 .fin-range{ display:inline-flex; align-items:center; gap:6px; margin-left:auto; font-size:13px; } .fin-range .input{ width:150px; padding:6px 10px; }
 .fin-kpis{ display:grid; grid-template-columns:repeat(auto-fit, minmax(210px, 1fr)); gap:12px; margin-bottom:14px; }
@@ -1785,6 +1794,7 @@ const NAV = {
     ["location","Localização", `<path d="M12 21s7-6.5 7-12a7 7 0 1 0-14 0c0 5.5 7 12 7 12z"/><circle cx="12" cy="9" r="2.5"/>`],
     ["team","Equipa", `<circle cx="9" cy="8" r="3.2"/><path d="M2.5 20c0-3.6 3-6 6.5-6s6.5 2.4 6.5 6M16 8.5a3 3 0 1 1 4 2.8M21.5 20c0-2.7-1.8-4.7-4-5.5"/>`],
     ["credit","Saldo RideMatch", `<rect x="2" y="6" width="20" height="13" rx="2"/><path d="M2 10h20M16 15h2"/>`],
+    ["settings","Definições", `<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/>`],
     ["plan","O meu plano", `<path d="M12 2l3 6.5 7 .9-5.1 4.8 1.3 7L12 17.8 5.8 21.2l1.3-7L2 9.4l7-.9z"/>`],
     ["profile","Perfil / Cadastro", `<circle cx="12" cy="8" r="4"/><path d="M4 21c0-4 3.5-7 8-7s8 3 8 7"/>`],
   ],
@@ -1799,7 +1809,7 @@ const NAV = {
 // RideMatch Business: cada função da equipa só vê o que pode usar (o servidor volta a verificar tudo)
 const NAV_PERM = {dashboard:'dashboard', profitability:'finance.reports', assistant:'finance.reports', wallet:'finance.wallet', vehicles:'vehicles.view',
   bookings:'bookings.view', calendar:'calendar', maintenance:'maintenance', fines:'fines', payments:'bookings.manage',
-  messages:'messages', reviews:'reviews', location:'location.view', team:'members', invoices:'invoices', clients:'bookings.manage', tariffs:'vehicles.view', finance:'finance.reports'};
+  messages:'messages', reviews:'reviews', location:'location.view', team:'members', invoices:'invoices', clients:'bookings.manage', tariffs:'vehicles.view', finance:'finance.reports', settings:'settings'};
 function teamInfo(){ return (state.user && state.user.team) || null; }
 function can(perm){ const t = teamInfo(); return !t || (t.permissions||[]).includes(perm); }
 function isTeamMember(){ const t = teamInfo(); return !!(t && t.member); }
@@ -1811,7 +1821,7 @@ function navItemsFor(role){
   const t = teamInfo();
   if(t && !t.active) return NAV.operador.filter(([id])=> id==='profile').map(it=> ['profile','O meu perfil',it[2]]);
   return NAV.operador.filter(([id])=> !billingOn() && (id==='wallet' || id==='payments') ? false
-      : id==='profile' ? true : id==='plan' ? !isTeamMember() : id==='credit' ? !isTeamMember() && !!APP_CONFIG.prepaid_active : id==='team' ? !!(t && t.is_company) && can('members') : can(NAV_PERM[id]))
+      : id==='profile' ? true : id==='tariffs' && t && t.role==='mecanico' ? false : id==='plan' ? !isTeamMember() : id==='credit' ? !isTeamMember() && !!APP_CONFIG.prepaid_active : id==='team' ? !!(t && t.is_company) && can('members') : can(NAV_PERM[id]))
     .map(it=> it[0]==='profile' && isTeamMember() ? ['profile','O meu perfil',it[2]]
             : it[0]==='bookings' && isDriver() ? ['bookings','As minhas viagens',it[2]] : it);
 }
@@ -1820,6 +1830,7 @@ const TEAM_ROLE_HELP = {
   gestor_frota: 'Veículos, reservas, calendário, manutenção e rentabilidade. Sem carteira nem equipa.',
   operador_reservas: 'Reservas, calendário, inspeções e mensagens. Sem finanças nem edição de veículos.',
   motorista: 'Só as viagens que lhe forem atribuídas: iniciar/concluir, inspeções, chat e GPS.',
+  mecanico: 'Oficina: vê a frota, regista manutenções e danos e consulta o calendário. Sem reservas, clientes nem valores.',
 };
 const GUEST = {role:'visitante', name:'Visitante', id:null};
 function isGuest(){ return !!(state.user && state.user.role==='visitante'); }
@@ -1837,6 +1848,7 @@ function requireLogin(intent, message){
 }
 
 function enterApp(startView){
+  window.__waTpl = null; window.__branches = null; loadWaTemplates();
   const landing = document.getElementById('screen-landing');
   if(landing) landing.classList.add('hidden');
   document.getElementById('screen-auth').classList.add('hidden');
@@ -1922,7 +1934,7 @@ async function setView(view){
   state.view = view;
   setActiveNav(view);
   if(window.__viewRefreshTimer){ clearInterval(window.__viewRefreshTimer); window.__viewRefreshTimer = null; }
-  const titles = {smartmatch:"Encontrar veículo", dashboard:"Painel", profitability:"Rentabilidade", overview:"Visão geral", vehicles:"Frota de veículos", bookings:"Reservas", calendar:"Calendário da frota", maintenance:"Manutenção da frota", customers:"Clientes", clients:"Clientes", tariffs:"Tarifas", finance:"Finanças", operators:"Donos", payouts:"Levantamentos", wallet:"A minha carteira", fines:"Multas", payments:"Pagamentos", coupons:"Cupões & descontos", messages:"Mensagens", emails:"Registo de emails", reviews:"Avaliações", location:"Localização da frota", security:"Segurança & auditoria", docrules:"Regras de documentos", team:"Equipa da empresa", billing:"Faturação e planos", plan:"O meu plano", credit:"Saldo RideMatch", assistant:"RideMatch AI", verifications:"Verificação de documentos", appeals:"Contestações", contract:"Modelo de contrato", browse:"Veículos disponíveis", mybookings:"Minhas reservas", myfines:"Multas e dívidas", profile:"Perfil"};
+  const titles = {smartmatch:"Encontrar veículo", dashboard:"Painel", profitability:"Rentabilidade", overview:"Visão geral", vehicles:"Frota de veículos", bookings:"Reservas", calendar:"Calendário da frota", maintenance:"Manutenção da frota", customers:"Clientes", clients:"Clientes", tariffs:"Tarifas", finance:"Finanças", settings:"Definições", operators:"Donos", payouts:"Levantamentos", wallet:"A minha carteira", fines:"Multas", payments:"Pagamentos", coupons:"Cupões & descontos", messages:"Mensagens", emails:"Registo de emails", reviews:"Avaliações", location:"Localização da frota", security:"Segurança & auditoria", docrules:"Regras de documentos", team:"Equipa da empresa", billing:"Faturação e planos", plan:"O meu plano", credit:"Saldo RideMatch", assistant:"RideMatch AI", verifications:"Verificação de documentos", appeals:"Contestações", contract:"Modelo de contrato", browse:"Veículos disponíveis", mybookings:"Minhas reservas", myfines:"Multas e dívidas", profile:"Perfil"};
   if(isDriver()) titles.bookings = "As minhas viagens";
   if(isTeamMember()) titles.profile = "O meu perfil";
   const pt = document.getElementById('pageTitle'); if(pt) pt.textContent = titles[view]||"";
@@ -3529,8 +3541,11 @@ RENDERERS.overview = async (el)=>{
 };
 
 RENDERERS.vehicles = async (el)=>{
-  const vehicles = await api('/api/vehicles');
   const isAdmin = state.user.role === 'admin';
+  const [allVehicles, branches] = await Promise.all([api('/api/vehicles'), isAdmin ? [] : loadBranches(true)]);
+  const bname = Object.fromEntries(branches.map(b=>[b.id, b.name]));
+  const bf = window.__vehBranch || '';
+  const vehicles = bf ? allVehicles.filter(v=> String(v.branch_id||'')===String(bf)) : allVehicles;
   const approvalBadge = (v)=>{
     const map = {pending:['warn','Não publicado'], approved:['ok','Publicado'], rejected:['danger','Rejeitado']};
     const [tone,label] = map[v.approval_status] || ['neutral', v.approval_status];
@@ -3539,21 +3554,23 @@ RENDERERS.vehicles = async (el)=>{
   };
   el.innerHTML = `
   <div class="sectionhead">
-    <div><h2>Frota de veículos</h2><p>${plural(vehicles.length,'veículo registado','veículos registados')}.</p></div>
+    <div><h2>Frota de veículos</h2><p>${plural(vehicles.length,'veículo registado','veículos registados')}${bf && bname[bf] ? ` na filial ${esc(bname[bf])}` : ''}.</p></div>
     ${can('vehicles.manage') ? `<div style="display:flex; gap:8px; flex-wrap:wrap;"><button class="btn-ghost" onclick="openImportVehicles()">Importar CSV</button><button class="btn-primary" id="addVehicleBtn">+ Adicionar veículo</button></div>` : ''}
   </div>
-  ${!isAdmin && vehicles.some(v=>v.approval_status!=='approved' || !v.cover_photo) ? `<div class="card notice">${IC.alert}
+  ${!isAdmin && can('vehicles.manage') && vehicles.some(v=>v.approval_status!=='approved' || !v.cover_photo) ? `<div class="card notice">${IC.alert}
     <b>${vehicles.filter(v=>v.approval_status!=='approved' || !v.cover_photo).length} veículo(s) ainda não aparecem aos clientes.</b>
     Carregue em <b>O que falta</b> ao lado de cada um — normalmente são as 3 fotos e a foto do BI.</div>` : ''}
+  ${branches.length ? `<div class="chips-row" id="vehBranches">${[['','Todas as filiais'], ...branches.map(b=>[String(b.id), b.name])].map(([k,l])=>
+    `<button class="chip-btn ${String(bf)===k?'active':''}" data-b="${k}">${esc(l)}</button>`).join('')}</div>` : ''}
   <div class="card">
     <table><thead><tr><th>Veículo</th><th>Matrícula</th><th>Categoria</th><th>Specs</th><th>Local</th><th>Preço/dia</th><th>Estado</th><th>Aprovação</th><th></th></tr></thead>
     <tbody>${vehicles.map(v=>`<tr>
-      <td><b>${v.marca? escapeHtml(v.marca)+' ' : ''}${escapeHtml(v.name)}</b>${v.review_count>0?`<br><span class="car-rating">★ ${v.avg_rating.toFixed(1)} <span>(${v.review_count})</span></span>`:''}</td>
+      <td><b>${v.marca? escapeHtml(v.marca)+' ' : ''}${escapeHtml(v.name)}</b>${v.branch_id && bname[v.branch_id] ? `<br><span class="badge neutral" style="margin-top:3px;">${esc(bname[v.branch_id])}</span>` : ''}${v.review_count>0?`<br><span class="car-rating">★ ${v.avg_rating.toFixed(1)} <span>(${v.review_count})</span></span>`:''}</td>
       <td class="mono" style="white-space:nowrap;">${esc(v.plate)}</td><td>${CAT_LABEL[v.category]||esc(v.category)}</td>
       <td style="font-size:12px; color:var(--text-soft);">${v.cilindrada? esc(v.cilindrada)+' · ' : ''}${v.seats||'—'} lug · ${SPEC_LABELS.transmission[v.transmission]||'—'}${v.cover_photo?'':'<br><span class="badge warn">Sem foto</span>'}</td>
       <td>${esc(v.provincia || v.location)}</td>
       <td class="mono">MT ${money(v.price_per_day)}</td><td>${badge(v.status)}</td>
-      <td>${approvalBadge(v)}${!isAdmin && (v.approval_status!=='approved' || !v.cover_photo) ? `<br><button class="btn-mini solid-primary" style="margin-top:4px;" onclick="openPublishChecklist(${v.id}, '${jsAttrEscape(v.name)}')">O que falta</button>` : ''}</td>
+      <td>${approvalBadge(v)}${!isAdmin && can('vehicles.manage') && (v.approval_status!=='approved' || !v.cover_photo) ? `<br><button class="btn-mini solid-primary" style="margin-top:4px;" onclick="openPublishChecklist(${v.id}, '${jsAttrEscape(v.name)}')">O que falta</button>` : ''}</td>
       <td class="row-actions veh-actions">
         ${!isAdmin ? `<button class="btn-mini solid-primary" onclick="openVehicleFile(${v.id})">Ficha</button>` : ''}
         ${isAdmin && v.approval_status!=='approved' ? `<button class="btn-mini solid-ok" onclick="approveVehicle(${v.id})">Aprovar</button>` : ''}
@@ -3565,6 +3582,7 @@ RENDERERS.vehicles = async (el)=>{
             can('vehicles.manage') ? `<button class="btn-mini" onclick="openManagePhotos(${v.id}, '${jsAttrEscape(v.name)}')">Fotos</button>` : '',
             can('vehicles.manage') ? `<button class="btn-mini" onclick="openBlocks(${v.id}, '${jsAttrEscape(v.name)}')">Datas indisponíveis</button>` : '',
             can('vehicles.manage') ? `<button class="btn-mini" onclick="openVehicleDocs(${v.id}, '${jsAttrEscape(v.name)}')">Documentos</button>` : '',
+            !isAdmin && can('vehicles.manage') && branches.length ? `<button class="btn-mini" onclick="openVehicleBranch(${v.id}, ${v.branch_id||'null'}, '${jsAttrEscape(v.name)}')">Filial</button>` : '',
             can('vehicles.view') || isAdmin ? `<button class="btn-mini" onclick="openInspectionHistory(${v.id})">Inspeções</button>` : '',
             can('location.share') ? `<button class="btn-mini" onclick="openShareLocation(${v.id}, '${jsAttrEscape(v.name)}')">${IC.pin}Partilhar GPS</button>` : '',
             isAdmin && v.approval_status!=='rejected' ? `<button class="btn-mini danger" onclick="rejectVehiclePrompt(${v.id})">Rejeitar</button>` : '',
@@ -3574,6 +3592,7 @@ RENDERERS.vehicles = async (el)=>{
     </tr>`).join('')}</tbody></table>
   </div>`;
   const addBtn = document.getElementById('addVehicleBtn'); if(addBtn) addBtn.onclick = ()=> openAddVehicle();
+  el.querySelectorAll('#vehBranches .chip-btn').forEach(x=> x.onclick = ()=>{ window.__vehBranch = x.dataset.b; setView('vehicles'); });
 };
 const BLOCK_REASON_LABEL = {uso_pessoal:'Uso pessoal', manutencao:'Manutenção', outro:'Outro'};
 window.openBlocks = (vid, vname)=>{
@@ -4219,7 +4238,7 @@ window.setVehicleInactive = (id, name, after)=>{
 window.openVehicleFile = async (vid)=>{
   let f;
   try{ f = await api(`/api/vehicles/${vid}/file`); }catch(err){ toast(err.message, true); return; }
-  const v = f.vehicle, m = f.money, manage = can('vehicles.manage');
+  const v = f.vehicle, m = f.money, manage = can('vehicles.manage'), dmgOk = state.user.role==='admin' || can('damages');
   const reload = ()=>{ document.querySelectorAll('.modal-backdrop').forEach(x=>x.remove()); openVehicleFile(vid); };
   const photo = v.photos.length ? `<img class="vf-photo" src="${esc(v.photos[0].thumb_url||v.photos[0].url)}" alt="">` : `<div class="vf-photo empty">${IC.car||''}</div>`;
   const st = v.status==='inativo' ? `<span class="badge neutral">Inativo${v.inactive_reason_label?' — '+esc(v.inactive_reason_label):''}</span>` : badge(v.status);
@@ -4232,9 +4251,9 @@ window.openVehicleFile = async (vid)=>{
         ${f.plans.some(p=>p.status==='atrasada')? '<span class="badge danger">Manutenção em atraso</span>' : f.plans.some(p=>p.status==='proxima')? '<span class="badge warn">Manutenção a chegar</span>' : ''}</div>
       ${v.status==='inativo' && v.inactive_since ? `<div class="sub" style="margin:6px 0 0;">Inativo desde ${fmtDate(v.inactive_since)}${v.inactive_note?' · '+esc(v.inactive_note):''}</div>`:''}
     </div><button class="btn-mini" data-close aria-label="Fechar">✕</button></div>
-    ${manage ? `<div class="vf-actions"><button class="btn-mini solid-primary" id="vf_dmg">+ Dano</button>${can('maintenance')?'<button class="btn-mini" id="vf_mt">+ Manutenção</button>':''}
-      <button class="btn-mini" id="vf_bl">Bloquear datas</button><button class="btn-mini" id="vf_edit">Editar dados</button>
-      ${v.status==='inativo' ? '<button class="btn-mini solid-ok" id="vf_act">Reativar</button>' : '<button class="btn-mini" id="vf_inact">Inativar</button>'}</div>` : ''}
+    ${manage || dmgOk || can('maintenance') ? `<div class="vf-actions">${dmgOk ? '<button class="btn-mini solid-primary" id="vf_dmg">+ Dano</button>' : ''}${can('maintenance')?'<button class="btn-mini" id="vf_mt">+ Manutenção</button>':''}
+      ${manage ? `<button class="btn-mini" id="vf_bl">Bloquear datas</button><button class="btn-mini" id="vf_edit">Editar dados</button>
+      ${v.status==='inativo' ? '<button class="btn-mini solid-ok" id="vf_act">Reativar</button>' : '<button class="btn-mini" id="vf_inact">Inativar</button>'}` : ''}</div>` : ''}
     ${m ? `<div class="kpis vf-kpis"><div class="kpi"><b>MT ${money(m.revenue)}</b><span>Faturado em ${m.year}</span></div>
       <div class="kpi"><b>MT ${money(m.expenses + m.maintenance)}</b><span>Despesas e manutenção</span></div>
       <div class="kpi"><b class="${m.result<0?'neg':''}">MT ${money(m.result)}</b><span>Resultado estimado</span></div>
@@ -4244,13 +4263,13 @@ window.openVehicleFile = async (vid)=>{
       + (f.maintenance.length ? `<details class="vf-more"><summary>Histórico (${f.maintenance.length})</summary>${f.maintenance.map(r=>`<div class="vf-row"><div>${esc(r.type_label)}${r.description?' — '+esc(r.description):''}<br><span class="sub" style="margin:0;">${r.done_at?'Feito em '+fmtDate(r.done_at):'Agendado para '+fmtDate(r.next_due_at)}${r.odometer_km!=null?' · '+kmFmt(r.odometer_km):''}</span></div>${r.cost?`<span class="mono">MT ${money(r.cost)}</span>`:''}</div>`).join('')}</details>` : ''))}
     ${sec('Danos', f.damages.length ? f.damages.map(d=>`<div class="vf-row"><div><b>${esc(d.description)}</b><br><span class="sub" style="margin:0;">${esc(d.part_label)} · ${esc(d.severity_label)} · ${fmtDate(d.created_at)}${d.booking_id?` · reserva RM-${String(d.booking_id).padStart(6,'0')}${d.customer_name?' ('+esc(d.customer_name)+')':''}`:''}${d.amount?` · cobrado MT ${money(d.amount)}`:''}${d.repair_cost?` · reparação MT ${money(d.repair_cost)}`:''}</span>
         ${d.photos.length?`<div class="vf-thumbs">${d.photos.slice(0,4).map(u=>`<a href="${esc(u)}" target="_blank" rel="noopener"><img src="${esc(u)}" alt="foto do dano"></a>`).join('')}</div>`:''}</div>
-        <div style="text-align:right;"><span class="badge ${DMG_TONE[d.status]}">${esc(d.status_label)}</span>${manage && d.open?`<br><button class="btn-mini" style="margin-top:4px;" data-dmg="${d.id}">Atualizar</button>`:''}</div></div>`).join('')
+        <div style="text-align:right;"><span class="badge ${DMG_TONE[d.status]}">${esc(d.status_label)}</span>${dmgOk && d.open?`<br><button class="btn-mini" style="margin-top:4px;" data-dmg="${d.id}">Atualizar</button>`:''}</div></div>`).join('')
       : '<div class="empty" style="padding:10px;">Sem danos registados.</div>')}
     ${sec('Documentos', f.documents.length ? f.documents.map(d=>`<div class="vf-row"><div>${esc(d.label)}${d.expires_at?`<br><span class="sub" style="margin:0;">Válido até ${fmtDate(d.expires_at)}</span>`:''}</div>
         <span class="badge ${d.expired?'danger':d.expiring?'warn':d.status==='verified'?'ok':'neutral'}">${d.expired?'Expirado':d.expiring?'A expirar':STATUS_LABEL[d.status]||esc(d.status)}</span></div>`).join('')
       : '<div class="empty" style="padding:10px;">Sem documentos do veículo.</div>', manage?`<button class="btn-mini" id="vf_docs">Gerir</button>`:'')}
     ${sec('Datas bloqueadas', f.blocks.length ? f.blocks.map(x=>`<div class="vf-row"><div>${fmtDate(x.start_date)}${x.end_date!==x.start_date?' a '+fmtDate(x.end_date):''}<br><span class="sub" style="margin:0;">${esc(BLOCK_REASON_LABEL[x.reason]||x.reason)}${x.notes?' · '+esc(x.notes):''}</span></div></div>`).join('') : '<div class="empty" style="padding:10px;">Nenhuma data bloqueada.</div>')}
-    ${sec(`Últimas reservas <span class="sub" style="font-weight:400;">(${f.counts.rentals} aluguer${f.counts.rentals===1?'':'es'} no total)</span>`, f.bookings.length ? f.bookings.map(x=>`<div class="vf-row"><div><b>${esc(x.customer_name)}</b><br><span class="sub" style="margin:0;">RM-${String(x.id).padStart(6,'0')} · ${fmtDate(x.start_date)} a ${fmtDate(x.end_date)}</span></div><div style="text-align:right;">${badge(x.status)}<br><span class="mono" style="font-size:12px;">MT ${money(x.total_price)}</span></div></div>`).join('') : '<div class="empty" style="padding:10px;">Ainda sem reservas.</div>')}`, true);
+    ${!can('bookings.view') && state.user.role!=='admin' ? '' : sec(`Últimas reservas <span class="sub" style="font-weight:400;">(${f.counts.rentals} aluguer${f.counts.rentals===1?'':'es'} no total)</span>`, f.bookings.length ? f.bookings.map(x=>`<div class="vf-row"><div><b>${esc(x.customer_name)}</b><br><span class="sub" style="margin:0;">RM-${String(x.id).padStart(6,'0')} · ${fmtDate(x.start_date)} a ${fmtDate(x.end_date)}</span></div><div style="text-align:right;">${badge(x.status)}<br><span class="mono" style="font-size:12px;">MT ${money(x.total_price)}</span></div></div>`).join('') : '<div class="empty" style="padding:10px;">Ainda sem reservas.</div>')}`, true);
   b.querySelector('.modal').classList.add('vf');
   const on = (id, fn)=>{ const x = b.querySelector('#'+id); if(x) x.onclick = (e)=>{ e.preventDefault(); fn(); }; };
   on('vf_dmg', ()=> openDamageForm(vid, f.bookings, reload));
@@ -4515,6 +4534,130 @@ window.openBusinessClientFile = async (id)=>{
   const a = b.querySelector('#bf_arch'); if(a) a.onclick = async ()=>{ try{ await api(`/api/owner/business-clients/${id}`, {method:'PUT', body:JSON.stringify({active:!x.active})}); toast(x.active?'Empresa arquivada.':'Empresa reativada.'); reload(); }catch(err){ toast(err.message, true); } };
 };
 
+/* ---------- Fase H: definições da frota — logótipo, filiais, mensagens de WhatsApp e registo de atividade ---------- */
+const WA_SAMPLE = {cliente:'Ana', carro:'Toyota Hilux (AAB-202-MP)', reserva:'1042', levantamento:'sexta, 10 jan às 09:00', devolucao:'segunda, 13 jan às 18:00',
+  local_levantamento:'Aeroporto de Maputo', local_devolucao:'Aeroporto de Maputo', empresa:''};
+const fillTpl = (body, d)=> String(body||'').replace(/\{([a-z_]+)\}/g, (m, k)=> d[k] != null ? d[k] : '');
+async function loadWaTemplates(){
+  if(state.user && state.user.role==='operador' && can('bookings.view')){
+    try{ const r = await api('/api/owner/message-templates'); window.__waTpl = r.templates; window.__waCompany = r.empresa; }catch(_e){}
+  }
+}
+window.__branches = null;
+async function loadBranches(force){
+  if(window.__branches && !force) return window.__branches;
+  try{ window.__branches = await api('/api/owner/branches'); }catch(_e){ window.__branches = []; }
+  return window.__branches;
+}
+RENDERERS.settings = async (el)=>{
+  const d = await api('/api/owner/settings');
+  WA_SAMPLE.empresa = d.company;
+  const phChips = Object.entries(d.placeholders).map(([k,l])=>`<button type="button" class="chip-btn ph-chip" data-ph="${k}" title="${esc(l)}">{${k}}</button>`).join('');
+  el.innerHTML = `<div class="sectionhead"><div><h2>Definições</h2><p>A cara da sua empresa nos documentos, as filiais e as mensagens que a equipa envia aos clientes.</p></div></div>
+  <div class="card tf-card"><h3 class="card-title">Logótipo</h3>
+    <div class="st-logo">${d.logo_url ? `<img src="${esc(d.logo_url)}" alt="Logótipo" id="stLogoImg">` : `<div class="st-logo-empty">Sem logótipo</div>`}
+      <div><p class="sub" style="margin-top:0;">Aparece nas suas faturas e no contrato/documento da reserva em PDF. Use uma imagem JPG ou PNG com fundo claro (até 3 MB).</p>
+        <label class="btn-primary st-file">${d.logo_url?'Trocar logótipo':'Carregar logótipo'}<input type="file" id="stLogo" accept="image/png,image/jpeg,image/webp" hidden></label>
+        ${d.logo_url ? '<button class="btn-ghost" id="stLogoDel" style="margin-left:6px;">Remover</button>' : ''}
+        <div id="stLogoErr" class="auth-error hidden"></div></div></div>
+  </div>
+  ${d.is_company ? `<div class="card tf-card"><div class="tf-head"><div><h3 class="card-title">Filiais</h3><p class="sub" style="margin:0;">Cada carro e cada funcionário pode ficar ligado a uma filial. Em Veículos e em Finanças pode ver só uma filial.</p></div>
+      <button class="btn-primary" id="stAddBranch">+ Filial</button></div>
+    ${d.branches.length ? `<table><thead><tr><th>Filial</th><th>Morada</th><th>Telefone</th><th>Carros</th><th>Equipa</th><th></th></tr></thead><tbody>
+      ${d.branches.map(b=>`<tr class="${b.active?'':'row-muted'}"><td><b>${esc(b.name)}</b><br><span class="sub" style="margin:0;">${esc(b.city)}</span>${b.active?'':' <span class="badge neutral">Desativada</span>'}</td>
+        <td>${esc(b.address||'—')}</td><td class="nowrap">${esc(b.phone||'—')}</td><td>${b.vehicles}</td><td>${b.members}</td>
+        <td class="row-actions"><button class="btn-mini" data-edit-branch="${b.id}">Editar</button><button class="btn-mini" data-toggle-branch="${b.id}" data-on="${b.active?0:1}">${b.active?'Desativar':'Ativar'}</button></td></tr>`).join('')}</tbody></table>`
+      : '<div class="empty" style="padding:14px;">Ainda sem filiais. Útil se tem carros em mais de um sítio (ex: Aeroporto e Baixa).</div>'}
+  </div>` : ''}
+  <div class="card tf-card"><h3 class="card-title">Mensagens de WhatsApp</h3>
+    <p class="sub">O texto que aparece quando a equipa carrega em "WhatsApp" numa reserva. Clique num campo para o juntar à mensagem; o cliente vê os dados reais da reserva.</p>
+    ${Object.entries(d.templates).map(([k,t])=>`<div class="st-tpl" data-key="${k}">
+      <div class="st-tpl-h"><b>${esc(t.label)}</b> <span class="sub" style="margin:0;">· ${esc(t.when)}</span>${t.body?' <span class="badge ok">Personalizada</span>':''}</div>
+      <textarea class="input" rows="3" maxlength="700" id="tpl_${k}">${esc(t.body || t.default)}</textarea>
+      <div class="st-ph">${phChips}</div>
+      <div class="st-preview"><span class="sub" style="margin:0;">Pré-visualização:</span> <span class="st-prev-txt"></span></div>
+      <div id="tpl_err_${k}" class="auth-error hidden"></div>
+      <div class="st-tpl-a"><button class="btn-mini solid-primary" data-save="${k}">Guardar</button>${t.body?`<button class="btn-mini" data-reset="${k}">Repor o texto da RideMatch</button>`:''}</div>
+    </div>`).join('')}
+  </div>
+  ${d.can_activity && d.is_company ? `<div class="card tf-card"><div class="tf-head"><div><h3 class="card-title">Registo de atividade</h3><p class="sub" style="margin:0;">Quem fez o quê na sua frota (as últimas 100 ações de trabalho).</p></div>
+      <select class="input" id="stWho" style="width:auto;"><option value="">Toda a equipa</option></select></div>
+    <div id="stActivity"><div class="empty">A carregar…</div></div></div>` : ''}`;
+  // logótipo
+  el.querySelector('#stLogo').onchange = async (e)=>{
+    const f = e.target.files[0]; if(!f) return;
+    const fd = new FormData(); fd.append('logo', f);
+    try{ await postForm('/api/owner/logo', fd); toast('Logótipo guardado.'); setView('settings'); }
+    catch(err){ const box = el.querySelector('#stLogoErr'); box.textContent = err.message; box.classList.remove('hidden'); }
+  };
+  const del = el.querySelector('#stLogoDel');
+  if(del) del.onclick = async ()=>{ if(!confirm('Remover o logótipo? Os próximos documentos saem sem ele.')) return;
+    try{ await api('/api/owner/logo', {method:'DELETE'}); toast('Logótipo removido.'); setView('settings'); }catch(err){ toast(err.message, true); } };
+  // filiais
+  const addB = el.querySelector('#stAddBranch'); if(addB) addB.onclick = ()=> openBranchForm(null);
+  el.querySelectorAll('[data-edit-branch]').forEach(x=> x.onclick = ()=> openBranchForm(d.branches.find(b=> b.id===+x.dataset.editBranch)));
+  el.querySelectorAll('[data-toggle-branch]').forEach(x=> x.onclick = async ()=>{
+    try{ await api(`/api/owner/branches/${x.dataset.toggleBranch}`, {method:'PUT', body:JSON.stringify({active: x.dataset.on==='1'})});
+      window.__branches = null; toast(x.dataset.on==='1' ? 'Filial ativada.' : 'Filial desativada (os carros continuam ligados a ela).'); setView('settings'); }
+    catch(err){ toast(err.message, true); } });
+  // modelos
+  el.querySelectorAll('.st-tpl').forEach(box=>{
+    const k = box.dataset.key, ta = box.querySelector('textarea'), prev = box.querySelector('.st-prev-txt');
+    const upd = ()=> prev.textContent = fillTpl(ta.value, WA_SAMPLE);
+    ta.oninput = upd; upd();
+    box.querySelectorAll('.ph-chip').forEach(c=> c.onclick = ()=>{ const p = ta.selectionStart ?? ta.value.length;
+      ta.value = ta.value.slice(0, p) + `{${c.dataset.ph}}` + ta.value.slice(ta.selectionEnd ?? p); ta.focus(); upd(); });
+    const save = async (body)=>{ const err = box.querySelector(`#tpl_err_${k}`); err.classList.add('hidden');
+      try{ await api(`/api/owner/message-templates/${k}`, {method:'PUT', body:JSON.stringify({body})}); await loadWaTemplates();
+        toast(body ? 'Mensagem guardada: a equipa já a usa.' : 'Voltou ao texto da RideMatch.'); setView('settings'); }
+      catch(e){ err.textContent = e.message; err.classList.remove('hidden'); } };
+    box.querySelector('[data-save]').onclick = ()=> save(ta.value);
+    const r = box.querySelector('[data-reset]'); if(r) r.onclick = ()=> save('');
+  });
+  // atividade
+  const act = el.querySelector('#stActivity');
+  if(act){
+    const load = async (who)=>{
+      const a = await api('/api/owner/activity' + (who ? `?user_id=${who}` : ''));
+      const sel = el.querySelector('#stWho');
+      if(sel.options.length === 1) a.people.forEach(p=> sel.insertAdjacentHTML('beforeend', `<option value="${p.id}">${esc(p.name||'')} — ${esc(p.role)}</option>`));
+      act.innerHTML = a.items.length ? `<div class="st-acts">${a.items.map(x=>`<div class="st-act"><div><b>${esc(x.name)}</b> <span class="sub" style="margin:0; display:inline;">${esc(x.role)}</span><br>
+          ${esc(x.label)}${x.detail?` <span class="sub" style="margin:0; display:inline;">· ${esc(x.detail)}</span>`:''}</div><span class="sub" style="margin:0; white-space:nowrap;">${esc(fmtDateTime(x.created_at))}</span></div>`).join('')}</div>`
+        : '<div class="empty">Sem atividade registada.</div>';
+    };
+    el.querySelector('#stWho').onchange = (e)=> load(e.target.value);
+    load('');
+  }
+};
+window.openBranchForm = (br)=>{
+  br = br || {};
+  const b = modalShell(`<h3>${br.id?'Editar':'Nova'} filial</h3>
+    <div class="form-row2"><div><label class="field-label">Nome</label><input class="input" id="br_name" maxlength="60" value="${esc(br.name||'')}" placeholder="ex: Aeroporto"></div>
+      <div><label class="field-label">Cidade</label><input class="input" id="br_city" maxlength="60" value="${esc(br.city||'')}" placeholder="ex: Maputo"></div></div>
+    <label class="field-label">Morada <span>(opcional)</span></label><input class="input" id="br_addr" maxlength="200" value="${esc(br.address||'')}">
+    <label class="field-label">Telefone <span>(opcional)</span></label><input class="input" id="br_phone" maxlength="30" value="${esc(br.phone||'')}" placeholder="+258 84 …">
+    <div id="br_err" class="auth-error hidden"></div>
+    <div style="display:flex; gap:10px; margin-top:18px;"><button class="btn-ghost" style="flex:1" data-close>Cancelar</button><button class="btn-primary" style="flex:1" id="br_ok">Guardar</button></div>`);
+  b.querySelector('#br_ok').onclick = async ()=>{
+    const q = id=> b.querySelector('#'+id).value;
+    try{ await api(br.id ? `/api/owner/branches/${br.id}` : '/api/owner/branches', {method: br.id?'PUT':'POST',
+        body:JSON.stringify({name:q('br_name'), city:q('br_city'), address:q('br_addr'), phone:q('br_phone')})});
+      b.remove(); window.__branches = null; toast(br.id ? 'Filial atualizada.' : 'Filial criada.'); setView('settings'); }
+    catch(err){ showFormError(b.querySelector('#br_err'), err, {name:'br_name', city:'br_city', address:'br_addr', phone:'br_phone'}, b); }
+  };
+};
+window.openVehicleBranch = async (vid, current, vname)=>{
+  const list = await loadBranches(true);
+  if(!list.length){ toast('Ainda não tem filiais. Crie-as em Definições.', true); return; }
+  const b = modalShell(`<h3>Filial — ${esc(vname)}</h3>
+    <select class="input" id="vb_sel"><option value="">Sem filial</option>${list.map(x=>`<option value="${x.id}" ${x.id===current?'selected':''}>${esc(x.name)} · ${esc(x.city)}</option>`).join('')}</select>
+    <div style="display:flex; gap:10px; margin-top:18px;"><button class="btn-ghost" style="flex:1" data-close>Cancelar</button><button class="btn-primary" style="flex:1" id="vb_ok">Guardar</button></div>`);
+  b.querySelector('#vb_ok').onclick = async ()=>{
+    try{ await api(`/api/vehicles/${vid}/branch`, {method:'PUT', body:JSON.stringify({branch_id: b.querySelector('#vb_sel').value || null})});
+      b.remove(); toast('Filial atualizada.'); setView('vehicles'); }catch(err){ toast(err.message, true); }
+  };
+};
+
 /* ---------- Fase G: finanças da frota — vendas por canal, faltas e tudo o que está por receber ---------- */
 const FINE_KINDS = {transito:'Infração de trânsito', estacionamento:'Estacionamento', portagem:'Portagem não paga', combustivel:'Combustível em falta',
   limpeza:'Limpeza', atraso:'Atraso na devolução', km_extra:'Quilómetros a mais', outro:'Outro'};
@@ -4533,7 +4676,7 @@ function finPeriod(key){
 RENDERERS.finance = async (el)=>{
   window.__finKey = window.__finKey || 'mes';
   const [from, to] = window.__finKey==='custom' ? window.__finRange : finPeriod(window.__finKey);
-  const d = await api(`/api/owner/finance?from=${from}&to=${to}`);
+  const d = await api(`/api/owner/finance?from=${from}&to=${to}${window.__finBranch ? `&branch_id=${window.__finBranch}` : ''}`);
   const t = d.totals, rec = d.receivable;
   const chips = [['mes','Este mês'],['anterior','Mês passado'],['90','Últimos 90 dias'],['ano','Este ano']];
   const maxV = Math.max(1, ...d.channels.map(c=>c.value));
@@ -4551,6 +4694,7 @@ RENDERERS.finance = async (el)=>{
   el.innerHTML = `<div class="sectionhead"><div><h2>Finanças</h2><p>De onde vêm as suas reservas, o que se perde em cancelamentos e faltas, e tudo o que os clientes ainda lhe devem.</p></div>
     <a class="btn-ghost" href="#" id="finCsv">${IC.download||''}Exportar CSV</a></div>
   <div class="fin-period">${chips.map(([k,l])=>`<button class="chip-btn ${window.__finKey===k?'active':''}" data-k="${k}">${l}</button>`).join('')}
+    ${d.branches.length ? `<select class="input fin-branch" id="finBranch" aria-label="Filial"><option value="">Todas as filiais</option>${d.branches.map(b=>`<option value="${b.id}" ${String(b.id)===String(window.__finBranch||'')?'selected':''}>${esc(b.name)}</option>`).join('')}</select>` : ''}
     <span class="fin-range"><input class="input" type="date" id="finFrom" value="${from}"> a <input class="input" type="date" id="finTo" value="${to}"> <button class="btn-mini" id="finGo">Ver</button></span></div>
   <div class="fin-kpis">
     <div class="card fin-kpi"><span>Valor reservado</span><b>MT ${money(t.value)}</b><small>${plural(t.bookings,'reserva','reservas')} · ${plural(t.days,'dia','dias')} · média MT ${money(t.avg)}</small></div>
@@ -4584,6 +4728,7 @@ RENDERERS.finance = async (el)=>{
   el.querySelectorAll('.fin-period [data-k]').forEach(b=> b.onclick = ()=>{ window.__finKey = b.dataset.k; setView('finance'); });
   el.querySelector('#finGo').onclick = ()=>{ const f = el.querySelector('#finFrom').value, x = el.querySelector('#finTo').value;
     if(!f || !x){ toast('Escolha as duas datas.', true); return; } window.__finKey = 'custom'; window.__finRange = [f, x]; setView('finance'); };
+  const fb = el.querySelector('#finBranch'); if(fb) fb.onchange = ()=>{ window.__finBranch = fb.value; setView('finance'); };
   el.querySelector('#finCsv').onclick = (e)=>{ e.preventDefault(); downloadFile(`/api/owner/reports/channels.csv?from=${from}&to=${to}`, `vendas-por-canal-${from}-a-${to}.csv`); };
 };
 window.settleCharge = (bid, what)=>{
@@ -4809,6 +4954,14 @@ function ownerWaText(b){
   const first = String(b.customer_name||'').split(' ')[0];
   const car = `${b.vehicle_name}${b.plate?' ('+b.plate+')':''}`, today = new Date().toISOString().slice(0,10);
   const pick = `${fmtDayPt(b.start_date)}${b.pickup_time?' às '+b.pickup_time:''}`, ret = `${fmtDayPt(b.end_date)}${b.return_time?' às '+b.return_time:''}`;
+  // Fase H: modelos da empresa (Definições → Mensagens de WhatsApp)
+  if(window.__waTpl){
+    const key = b.status==='em_curso' && String(b.end_date).slice(0,10) < today ? 'atraso' : b.status==='em_curso' ? 'lembrete_devolucao'
+      : b.status==='concluida' ? 'obrigado' : 'confirmada';
+    return fillTpl(window.__waTpl[key], {cliente:first, carro:car, reserva:b.id, levantamento:pick, devolucao:ret,
+      local_levantamento:b.pickup_location||'', local_devolucao:b.dropoff_location||b.pickup_location||'', empresa:window.__waCompany||''})
+      .replace(/ em \./g, '.').replace(/ em ,/g, ',').replace(/\s+/g, ' ').trim();
+  }
   if(b.status==='em_curso' && String(b.end_date).slice(0,10) < today)
     return `Olá ${first}, a devolução do ${car} estava prevista para ${ret}. Pode dizer-nos a que horas consegue devolver? Obrigado. (Reserva #${b.id} na RideMatch)`;
   if(b.status==='em_curso')
@@ -5357,19 +5510,21 @@ window.assignDriver = async (bid, driverId)=>{
 
 /* ================= BUSINESS — Equipa da empresa ================= */
 RENDERERS.team = async (el)=>{
-  const data = await api('/api/business/members');
+  const [data, branches] = await Promise.all([api('/api/business/members'), loadBranches(true)]);
   const meIsOwner = teamInfo() && teamInfo().role === 'dono';
   const roles = Object.entries(data.roles).filter(([k])=> meIsOwner || k !== 'admin_empresa');
   const locked = (m)=> m.user_id === state.user.id || (m.role === 'admin_empresa' && !meIsOwner);
   el.innerHTML = `<div class="sectionhead"><div><h2>Equipa de ${esc(data.company)}</h2>
       <p>Cada pessoa entra com a sua conta e só vê o que a função permite. Os dados da empresa nunca são partilhados com outras empresas.</p></div>
     <button class="btn-primary" id="addMemberBtn">+ Adicionar funcionário</button></div>
-  <div class="card">${data.members.length ? `<table><thead><tr><th>Nome</th><th>Contacto</th><th>Função</th><th>Acesso</th><th></th></tr></thead><tbody>
+  <div class="card">${data.members.length ? `<table><thead><tr><th>Nome</th><th>Contacto</th><th>Função</th>${branches.length?'<th>Filial</th>':''}<th>Acesso</th><th></th></tr></thead><tbody>
     ${data.members.map(m=>`<tr><td><b>${esc(m.name)}</b></td>
       <td>${esc(m.email)}${m.phone?`<br><span class="nowrap" style="color:var(--text-soft);font-size:12px;">${esc(m.phone)}</span>`:''}</td>
       <td>${locked(m) ? esc(data.roles[m.role]||m.role) : `<select class="input" style="padding:5px 8px; font-size:12.5px;" onchange="updateMember(${m.user_id}, {role:this.value})">
         ${roles.map(([k,l])=>`<option value="${k}" ${k===m.role?'selected':''}>${esc(l)}</option>`).join('')}</select>`}
         <div style="font-size:11.5px;color:var(--text-soft);margin-top:3px;max-width:260px;">${esc(TEAM_ROLE_HELP[m.role]||'')}</div></td>
+      ${branches.length ? `<td>${locked(m) ? esc(m.branch_name||'—') : `<select class="input" style="padding:5px 8px; font-size:12.5px;" aria-label="Filial" onchange="updateMember(${m.user_id}, {branch_id:this.value||null})">
+        <option value="">Todas / sem filial</option>${branches.map(b=>`<option value="${b.id}" ${b.id===m.branch_id?'selected':''}>${esc(b.name)}</option>`).join('')}</select>`}</td>` : ''}
       <td>${badge(m.status)}</td>
       <td>${locked(m) ? '' : (m.status==='ativo'
         ? `<button class="btn-mini danger" onclick="updateMember(${m.user_id}, {status:'suspenso'}, 'Suspender o acesso de ${jsAttrEscape(m.name)}? Deixa de conseguir entrar no painel da empresa.')">Suspender</button>`

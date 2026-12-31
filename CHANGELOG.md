@@ -1,5 +1,21 @@
 # Changelog
 
+## Fase H — Definições da empresa e equipa (Dezembro 2026)
+
+- **Novo ecrã "Definições"** (menu "Mais" do Dono e do administrador da empresa):
+  - **Logótipo** da empresa: aparece nas suas faturas e no contrato/documento da reserva em PDF. Fica guardado na base
+    de dados (não se perde quando o servidor reinicia).
+  - **Filiais** (ex: Aeroporto, Matola): cada carro e cada funcionário pode ficar ligado a uma filial. Em Veículos e
+    em Finanças pode ver só uma filial. Desativar uma filial não apaga nada.
+  - **Mensagens de WhatsApp**: a empresa escreve os seus textos (reserva confirmada, lembrete de devolução, atraso,
+    agradecimento) com campos como {cliente}, {carro}, {devolucao}; pré-visualização ao escrever; erros de escrita
+    num campo são apanhados antes de guardar. O botão WhatsApp das reservas passa a usar estes textos.
+  - **Registo de atividade**: quem fez o quê na frota (Dono e funcionários), com filtro por pessoa — em linguagem
+    simples, com matrículas e n.º de contrato, sem e-mails nem códigos internos.
+- **Nova função "Mecânico"** na equipa: vê a frota, regista manutenções e danos e consulta o calendário. Não vê
+  reservas, clientes, valores nem definições (o servidor recusa, testado). O gestor de frota também trata de danos.
+- Outra empresa não vê nem altera filiais, logótipo, mensagens ou atividade de outra (testado).
+
 ## Fase G — Finanças: multas ligadas ao contrato, faltas e vendas por canal (Dezembro 2026)
 
 - **Novo ecrã "Finanças"** (menu "Mais" do Dono): valor reservado, quanto a RideMatch trouxe, o que se perdeu em

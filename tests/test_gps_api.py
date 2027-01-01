@@ -1,6 +1,7 @@
 """Integração — Fase 5 (GPS): dispositivos, Traccar, histórico, trajetos, zonas e privacidade.
 Precisa de TEST_DATABASE_URL."""
 import datetime
+import time
 
 import pytest
 
@@ -146,7 +147,7 @@ def test_telemovel_no_carro_com_app_traccar_client(ctx):
     assert ident.startswith("rm-") and len(ident) == 19 and r.get_json()["server_url"].endswith("/api/gps/osmand")
     assert c.get("/api/gps/osmand?lat=1&lon=1").status_code == 400
     assert c.get("/api/gps/osmand?id=rm-desconhecido&lat=-25.9&lon=32.5").get_json()["stored"] is False
-    q = f"/api/gps/osmand?id={ident}&lat=-25.9500&lon=32.5900&timestamp={int(datetime.datetime.utcnow().timestamp()) + 290}&speed=12&accuracy=5"
+    q = f"/api/gps/osmand?id={ident}&lat=-25.9500&lon=32.5900&timestamp={int(time.time()) + 290}&speed=12&accuracy=5"
     assert c.post(q).get_json()["stored"] is True
     assert c.post("/api/gps/osmand", json={"device_id": ident, "location": {"timestamp": ts(5), "coords": {
         "latitude": -25.9400, "longitude": 32.5900, "speed": 8, "heading": 10, "accuracy": 7}}}).get_json()["stored"] is True

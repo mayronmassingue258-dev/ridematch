@@ -1,5 +1,13 @@
 # Changelog
 
+## Mudança para o Vercel e correção do "dia de hoje" (Janeiro 2027)
+
+- O site passa a poder correr no **Vercel** (o Render suspendeu a conta). Fotos, documentos e assinaturas ficam
+  guardados também na base de dados, porque o Vercel não tem disco permanente; o telemóvel reduz as fotos antes
+  de as enviar (poupa dados e respeita o limite de ~4 MB por envio).
+- **Corrigido:** entre a meia-noite e as 2h de Maputo o sistema ainda contava o dia anterior (levantamentos do dia,
+  prazos, "Não compareceu", calendário). O servidor passa a usar a hora de Moçambique para o "dia de hoje".
+
 ## Fase H — Definições da empresa e equipa (Dezembro 2026)
 
 - **Novo ecrã "Definições"** (menu "Mais" do Dono e do administrador da empresa):

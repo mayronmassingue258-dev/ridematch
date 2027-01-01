@@ -28,6 +28,12 @@ import urllib.error
 import urllib.parse
 import hmac
 import hashlib
+# O "dia de hoje" é o de Moçambique (UTC+2, sem horário de verão), em qualquer servidor (Render, Vercel…
+# correm em UTC). Sem isto, entre a meia-noite e as 2h de Maputo o sistema ainda achava que era "ontem"
+# (levantamentos do dia, prazos, "Não compareceu"). As horas guardadas continuam em UTC (utcnow/NOW() UTC).
+os.environ["TZ"] = os.environ.get("RIDEMATCH_TZ", "CAT-2")
+if hasattr(__import__("time"), "tzset"):
+    __import__("time").tzset()
 import io
 import re
 import difflib
